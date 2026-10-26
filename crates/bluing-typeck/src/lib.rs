@@ -39,6 +39,7 @@ mod unsafety;
 mod wf;
 
 pub use facts::{BodyEnv, adt_field_owners, body_context, container_module, field_count};
+pub use infer::visit as visit_ty;
 pub use results::{
     Adjustment, AssocValue, AutoBorrow, AutoDeref, BindingMode, CastKind, DerefStep,
     PointerCoercion, Safety, TypeckResults,

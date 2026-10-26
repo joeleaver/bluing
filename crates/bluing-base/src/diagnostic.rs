@@ -104,10 +104,13 @@ pub enum Code {
     /// do: call a function that is not `const`, use a trait's methods,
     /// compare pointers, drop a value whose destructor may not be `const`.
     NonConst,
+    /// A constant or static whose evaluation fails: it overflows, divides
+    /// by zero, indexes out of bounds, or ends in an invalid value.
+    ConstEval,
 }
 
 impl Code {
-    pub const ALL: [Code; 39] = [
+    pub const ALL: [Code; 40] = [
         Code::Syntax,
         Code::Unsafe,
         Code::Ffi,
@@ -147,6 +150,7 @@ impl Code {
         Code::TraitImpl,
         Code::Cast,
         Code::NonConst,
+        Code::ConstEval,
     ];
 
     /// The code whose [`Code::as_str`] is `name`.
@@ -196,6 +200,7 @@ impl Code {
             Code::TraitImpl => "trait-impl",
             Code::Cast => "cast",
             Code::NonConst => "non-const",
+            Code::ConstEval => "const-eval",
         }
     }
 }
@@ -301,6 +306,7 @@ mod tests {
             Code::TraitImpl => 36,
             Code::Cast => 37,
             Code::NonConst => 38,
+            Code::ConstEval => 39,
         }
     }
 

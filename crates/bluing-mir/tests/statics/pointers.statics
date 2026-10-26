@@ -1,0 +1,48 @@
+== A
+size 4, align 4: 07 00 00 00
+== REF
+size 4, align 4: <static A imm>
+== REF_FIELD
+size 4, align 4: <static PAIR+0x2 imm>
+== PAIR
+size 4, align 2: 01 __ 02 00
+== OWN
+size 4, align 4: <alloc0 imm>
+alloc0 size 4, align 4: 05 00 00 00
+== NESTED
+size 4, align 4: <alloc0 imm>
+alloc0 size 4, align 4: <alloc1 imm>
+alloc1 size 8, align 4: 01 __ __ __ <alloc2 imm>
+alloc2 size 1, align 1: 02
+== SLICE
+size 8, align 4: <alloc0 imm> 03 00 00 00
+alloc0 size 6, align 2: 01 00 02 00 03 00
+== STR
+size 8, align 4: <alloc0 imm> 06 00 00 00
+alloc0 size 6, align 1: 68 c3 a9 6c 6c 6f
+== BYTES
+size 4, align 4: <alloc0>
+alloc0 size 3, align 1: 61 62 63
+== OPTION_REF
+size 8, align 4: <static A imm> 00 00 00 00
+== LIST
+size 8, align 4: <alloc0 imm> 01 __ __ __
+alloc0 size 8, align 4: 00 00 00 00 02 __ __ __
+== CYCLE_A
+size 8, align 4: <static CYCLE_B imm> 01 __ __ __
+== CYCLE_B
+size 8, align 4: <static CYCLE_A imm> 02 __ __ __
+== FN
+size 4, align 4: <fn double>
+== COUNTER
+size 4, align 4: 03 00 00 00
+== BUFFER
+size 8, align 4: <alloc0> 02 00 00 00
+alloc0 size 2, align 1: 01 02
+== READ_MUT
+size 4, align 4: 04 00 00 00
+== UNSIZED
+size 8, align 4: <alloc0 imm> 02 00 00 00
+alloc0 size 6, align 2: 02 __ 05 00 06 00
+== INDEX
+size 2, align 2: 09 00

@@ -1,9 +1,11 @@
 //! The Bluing compiler driver. [`check`] runs every phase on a script crate:
 //! loading and parsing, name resolution, body lowering, signature types,
 //! type checking of bodies, and, for a crate without errors, building the
-//! MIR of every body.
+//! MIR of every body and evaluating its constants and statics.
 //!
 //! The standard library is embedded; hosts only supply the script's files.
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use bluing_base::Diagnostic;
 use bluing_hir::body::BodyOwner;
@@ -67,7 +69,20 @@ pub fn check(
     // Like rustc, which stops before checking expectations when it found
     // errors.
     if !diagnostics.iter().any(Diagnostic::is_error) {
-        build_mir(&mut types, &analysis.bodies, &results, &lint_levels.scopes);
+        let mir = build_mir(&mut types, &analysis.bodies, &results, &lint_levels.scopes);
+        let mut tainted = BTreeSet::new();
+        for (owner, body) in &mir {
+            let errors = bluing_mir::check_consts::check_escaping_mut_borrows(&types, body);
+            if !errors.is_empty() {
+                tainted.insert(*owner);
+            }
+            diagnostics.extend(errors);
+        }
+        let mut evaluator =
+            bluing_mir::interpret::Evaluator::new(&mut types, &mir, &lint_levels, &tainted);
+        evaluator.evaluate_crates(&crates);
+        let evaluated = std::mem::take(&mut evaluator.diagnostics);
+        diagnostics.extend(lint_levels.apply(evaluated));
         diagnostics.extend(lint_levels.unfulfilled_expectations());
     }
     let mut diagnostics = report_expansions_at_derives(&analysis.files, diagnostics);
@@ -82,10 +97,11 @@ pub fn check(
 /// that does not validate is a bug in MIR building.
 fn build_mir(
     cx: &mut bluing_ty::TyCx<'_>,
-    bodies: &std::collections::BTreeMap<BodyOwner, bluing_hir::body::Body>,
-    results: &std::collections::BTreeMap<BodyOwner, bluing_typeck::TypeckResults>,
+    bodies: &BTreeMap<BodyOwner, bluing_hir::body::Body>,
+    results: &BTreeMap<BodyOwner, bluing_typeck::TypeckResults>,
     lints: &bluing_hir::lint::LintScopes,
-) {
+) -> BTreeMap<BodyOwner, bluing_mir::mir::Body> {
+    let mut built = BTreeMap::new();
     for (owner, results) in results {
         let body = &bodies[owner];
         let scopes = bluing_mir::scope::scope_tree(body);
@@ -98,7 +114,9 @@ fn build_mir(
             "the MIR built for {owner:?} is invalid: {problems:#?}\n{}",
             bluing_mir::mir::print_body(&mir, cx, Some(env.generics()))
         );
+        built.insert(*owner, mir);
     }
+    built
 }
 
 /// Moves the problems found in the impls derives generate to the derives

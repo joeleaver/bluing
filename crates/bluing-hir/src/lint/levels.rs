@@ -141,6 +141,16 @@ impl LintLevels {
         (level, expectation)
     }
 
+    /// The level of `lint` at `range` in `file`.
+    pub fn level_at(&self, lint: Lint, file: FileId, range: TextRange) -> Level {
+        let scope = if lint.is_crate_level() {
+            self.scopes.crate_scope(file)
+        } else {
+            self.scopes.scope_at(file, range)
+        };
+        self.level(lint, scope).0
+    }
+
     /// Applies each lint's level where it is reported: drops allowed and
     /// expected ones (fulfilling the expectation), and makes the others
     /// warnings or errors.

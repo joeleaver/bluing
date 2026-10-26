@@ -1,0 +1,26 @@
+== STRUCT
+size 8, align 4: 02 00 00 00 03 00 01 __
+== REPR_C
+size 12, align 4: 01 __ __ __ 02 00 00 00 03 00 __ __
+== TUPLE
+size 8, align 2: 0a 00 01 __ 09 01 02 03
+== REPEAT
+size 10, align 2: 07 00 07 00 07 00 07 00 07 00
+== ENUM_A
+size 8, align 4: 00 __ __ __ __ __ __ __
+== ENUM_B
+size 8, align 4: 01 04 __ __ 05 00 00 00
+== ENUM_C
+size 8, align 4: 02 __ 06 00 __ __ __ __
+== DISCR
+size 12, align 4: fe ff ff ff ff __ __ __ 03 00 00 00
+== NICHE_BOOL
+size 3, align 1: 00 02 02
+== NICHE_CHAR
+size 8, align 4: 61 00 00 00 ff ff ff ff
+== NICHE_ENUM
+size 24, align 4: 00 01 __ __ 01 00 00 00 01 __ __ __ __ __ __ __ 02 __ __ __ __ __ __ __
+== RESULT
+size 8, align 2: 00 01 __ __ 01 __ 02 00
+== MATCHED
+size 12, align 4: 01 00 00 00 05 00 00 00 28 00 00 00

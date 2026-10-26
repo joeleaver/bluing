@@ -64,6 +64,9 @@ pub enum Lint {
     InvalidReferenceCasting,
     /// A default of a function's or impl's type parameter.
     InvalidTypeParamDefault,
+    /// A constant or static whose evaluation takes over 2,000,000 steps
+    /// (loop iterations and calls).
+    LongRunningConstEval,
     /// A literal out of its type's range.
     OverflowingLiterals,
     /// A `mut` parameter of a trait method without a body.
@@ -83,13 +86,14 @@ pub enum Lint {
 }
 
 impl Lint {
-    pub const ALL: [Lint; 13] = [
+    pub const ALL: [Lint; 14] = [
         Lint::AmbiguousAssociatedItems,
         Lint::BindingsWithVariantName,
         Lint::DerefNullptr,
         Lint::IllFormedAttributeInput,
         Lint::InvalidReferenceCasting,
         Lint::InvalidTypeParamDefault,
+        Lint::LongRunningConstEval,
         Lint::OverflowingLiterals,
         Lint::PatternsInFnsWithoutBody,
         Lint::StaticMutRefs,
@@ -107,6 +111,7 @@ impl Lint {
             Lint::IllFormedAttributeInput => "ill_formed_attribute_input",
             Lint::InvalidReferenceCasting => "invalid_reference_casting",
             Lint::InvalidTypeParamDefault => "invalid_type_param_default",
+            Lint::LongRunningConstEval => "long_running_const_eval",
             Lint::OverflowingLiterals => "overflowing_literals",
             Lint::PatternsInFnsWithoutBody => "patterns_in_fns_without_body",
             Lint::StaticMutRefs => "static_mut_refs",

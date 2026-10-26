@@ -4,6 +4,8 @@
 //! 4" in DESIGN.md.
 
 mod build;
+pub mod check_consts;
+pub mod interpret;
 pub mod mir;
 pub mod scope;
 pub mod thir;

@@ -17,6 +17,7 @@
 //! obligation that decides it later.
 
 mod builtin;
+mod instance;
 pub mod orphan;
 mod project;
 mod report;

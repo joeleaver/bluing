@@ -13,6 +13,7 @@ bluing-hir.workspace = true
 bluing-ty.workspace = true
 bluing-typeck.workspace = true
 la-arena.workspace = true
+rustc-hash.workspace = true
 
 [dev-dependencies]
 bluing-std.workspace = true

@@ -9,6 +9,7 @@
 //! cleanup path drops are live where a panic could start. Code generation
 //! leaves them out.
 
+mod cfg;
 mod place;
 mod print;
 mod validate;

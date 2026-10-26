@@ -615,15 +615,19 @@ too, in its borrow checker.
 
 Until milestone 4, programs that rustc rejects only because of constant
 evaluation are accepted, for the same reason: rustc evaluates constants by
-interpreting their MIR, and reports these from MIR passes. They are:
-constants and statics whose evaluation fails (overflow, division by zero,
-an index out of bounds), takes too long, or ends in a mutable reference to
-a temporary (`const X: &mut u8 = &mut 0;`); and the deny-by-default lints
+interpreting their MIR, and reports these from MIR passes. Constants and
+statics are evaluated now (step 3 of milestone 4, part 3); still accepted
+are programs rejected only by the deny-by-default lints
 `arithmetic_overflow` and `unconditional_panic`, which rustc reports from
-constant propagation in every body (`let x: u8 = 255; x + 1`). Constants
-whose value Bluing needs (array lengths, discriminants and constants in
-patterns that are not literals, constant items as generic arguments) are
-reported as not supported yet until then. Until code generation (its
+constant propagation in every body (`let x: u8 = 255; x + 1`, and so also
+an unused associated constant `const C: u8 = 255 + 1;`), until step 5.
+Until promotion (step 4), a constant whose evaluation uses memory no longer
+live (`const fn f() -> &'static u32 { &5 }`, also the true error of a
+pointer to a dead local in a final value) reports it as not supported
+yet: rustc may have promoted that memory to live as long as the program.
+Constants whose value Bluing needs (array lengths, discriminants and
+constants in patterns that are not literals, constant items as generic
+arguments) are reported as not supported yet until step 6. Until code generation (its
 part 4), programs that rustc rejects only because code generation lays
 out a value too big for wasm32 (`let x: [u8; 1 << 31];` in a public
 function) are accepted.
@@ -770,11 +774,63 @@ In parts, each complete for what it covers:
       too big for wasm32 are reported where code generation lays out the
       places of reachable functions (part 4); until then Bluing accepts
       what rustc rejects only for that.
-   3. **The interpreter**, as rustc's (`rustc_const_eval::interpret`):
-      allocations of bytes with provenance and initialization, places and
-      operands, calls of `const fn`, the final value's interning and
-      checks (no mutable reference to a temporary, validity), errors as
-      rustc reports them (E0080), and `long_running_const_eval`.
+   3. *(done)* **The interpreter**, as rustc's
+      (`rustc_const_eval::interpret`, in `bluing-mir/src/interpret/`),
+      run by the driver after MIR is built and valid, when checking
+      reported nothing:
+      - Memory: allocations of bytes, each initialized or not, with the
+        provenance of the pointers in them (a pointer read or written in
+        part is an error, as at compile time in rustc). Each local is an
+        allocation from `StorageLive` to `StorageDead`; a frame's return
+        place is its own `_0`, copied to the caller's place once the frame
+        is popped (so a static's frame cannot reach the static, but its
+        result goes there), and the root frame's locals stay for interning
+        (temporaries extended to the end of the program). Every access
+        checks provenance, liveness, bounds and alignment; writes check
+        the memory may be written (global memory may not: "writing to
+        allocN which is read-only", or for a mutable static "modifying a
+        static's initial value from another static's initializer") and
+        the pointer may (a shared reference's may not). A constant may not
+        read mutable global memory, a static may; a static reading itself
+        is an error. Pointers keep rustc's immutability: from shared
+        references and string constants.
+      - Operators, casts (float to integer saturating, NaN results the
+        preferred NaN), discriminants with direct and niche tags,
+        constructors and calls of `const fn`s (with their generic
+        arguments), and the assertions MIR has, whose failures are E0080
+        with rustc's messages. Fake reads, fake borrows and place mentions
+        do nothing and drops are of values that need none, as in rustc's
+        MIR after borrow checking.
+      - What is evaluated: every free constant and static, and the
+        constants any body uses (also generic and unused functions') that
+        do not depend on generic parameters; a trait's associated
+        constant is the impl's that proves the trait for the types, or
+        the trait's default (rustc's `Instance::resolve`, in
+        `bluing-typeck/src/traits/instance.rs`). E0080 is reported at the
+        root frame's statement, cycles as E0391.
+      - Interning and validity: the final value's memory, and all it
+        points to, moves to global memory, immutable but for a mutable
+        static's; then it is checked valid for its type (scalars
+        initialized and in range, enum tags, references aligned, not null
+        and to live memory, recursively but for other statics), with
+        rustc's paths (`at .b.<enum-tag>`). A pointer to memory no longer
+        live is reported after validity, as rustc does.
+      - E0764 (a mutable borrow of a temporary extended to the end of the
+        program in a constant's or immutable static's value) is rustc's
+        MIR const checking (`bluing-mir/src/check_consts.rs`, with
+        `MaybeStorageLive`), not interning; a body with such an error is
+        not evaluated, as rustc's tainted bodies.
+      - `long_running_const_eval`: steps are counted where rustc's
+        `CtfeLimit` pass puts counters (blocks ending in a call, or with a
+        back edge, on the graph without false edges); the lint fires at
+        2,000,000 steps, at the root frame's statement, and denied (its
+        default) stops the evaluation; past 4,000,000, a warning at each
+        power of two.
+      - `bluing-mir/tests/statics` compares evaluated statics with rustc's
+        byte for byte (`rustc-statics.py`, from `-Zdump-mir`).
+      - Until promotion (step 4), using memory no longer live is reported
+        as not supported yet (`EvalError::MaybePromoted`): it may be a
+        temporary rustc promotes. Step 4 removes that.
    4. **Promotion** of constant expressions behind references (`&3` lives
       as long as the program), as rustc's `promote_consts` does before
       borrow checking, and evaluation of the promoted constants.

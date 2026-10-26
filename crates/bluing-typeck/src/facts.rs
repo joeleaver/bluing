@@ -342,6 +342,16 @@ impl BodyEnv {
         self.solver(cx).callable_sig(callable, substs)
     }
 
+    /// See [`Solver::resolve_assoc_const`].
+    pub fn resolve_assoc_const(
+        &mut self,
+        cx: &mut TyCx<'_>,
+        id: bluing_hir::ConstId,
+        substs: Substs,
+    ) -> Option<(bluing_hir::ConstId, Substs)> {
+        self.solver(cx).resolve_assoc_const(id, substs)
+    }
+
     /// `ty` with its associated types normalized as far as the body's
     /// where clauses allow, and lifetimes erased.
     pub fn normalize(&mut self, cx: &mut TyCx<'_>, ty: Ty) -> Ty {

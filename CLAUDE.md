@@ -23,11 +23,13 @@ decisions and the roadmap; update it when a decision changes.
 
 The roadmap in DESIGN.md marks what is done. As of 2026-10-26: milestones 1
 to 3 and parts 1 and 2 of milestone 4 (THIR, region scopes and MIR
-building, in `bluing-mir`) are done, and steps 1 and 2 of part 3 (lint
-levels, attributes and MIR source scopes; layout); **next is step 3 of
-part 3, the interpreter** ("Milestone 4" in DESIGN.md). Until part 3 is
-done Bluing accepts programs rustc rejects only through constant
-evaluation; DESIGN.md lists them. Lints are diagnostics with a `bluing_base::lint::Lint`, whose levels
+building, in `bluing-mir`) are done, and steps 1 to 3 of part 3 (lint
+levels, attributes and MIR source scopes; layout; the interpreter, in
+`bluing-mir/src/interpret/`); **next is step 4 of part 3, promotion**
+("Milestone 4" in DESIGN.md), which also removes `EvalError::MaybePromoted`
+(using freed memory reported as not supported yet). Until part 3 is done
+Bluing accepts programs rustc rejects only through the known-panics lints;
+DESIGN.md lists them. Lints are diagnostics with a `bluing_base::lint::Lint`, whose levels
 `bluing_hir::lint` applies last ("Lints and attributes" in DESIGN.md);
 attribute checks are `bluing-syntax/src/attrs/`. The trait solver is `crates/bluing-typeck/src/traits/`; operators
 are `ops.rs` and `ops_overloaded.rs` there, coercions `coerce/`, casts
@@ -69,7 +71,8 @@ generate impl source in
    (`exhaustive/`).
 5. `bluing-mir`: region scopes (`scope/`), THIR (`thir/`) and MIR
    (`build/`, `mir/`) of each body without errors; the driver validates
-   every body's MIR.
+   every body's MIR, runs MIR const checking (`check_consts.rs`), then
+   evaluates constants and statics (`interpret/`).
 
 `bluing-std` embeds the standard library's Bluing sources; `bluing-base`
 holds file ids and the one list of diagnostic codes.

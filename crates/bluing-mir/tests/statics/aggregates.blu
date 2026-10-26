@@ -1,0 +1,48 @@
+// Structs, tuples, arrays and enums: field order, padding left
+// uninitialized, tags and niches.
+pub struct P {
+    pub a: u8,
+    pub b: u32,
+    pub c: u16,
+}
+pub static STRUCT: P = P { a: 1, b: 2, c: 3 };
+#[repr(C)]
+pub struct C {
+    pub a: u8,
+    pub b: u32,
+    pub c: u16,
+}
+pub static REPR_C: C = C { a: 1, b: 2, c: 3 };
+pub static TUPLE: (u8, (u16, bool), [u8; 3]) = (9, (10, true), [1, 2, 3]);
+pub static REPEAT: [u16; 5] = [7; 5];
+pub enum E {
+    A,
+    B(u8, u32),
+    C { x: u16 },
+}
+pub static ENUM_A: E = E::A;
+pub static ENUM_B: E = E::B(4, 5);
+pub static ENUM_C: E = E::C { x: 6 };
+pub enum D {
+    X = 3,
+    Y = -2,
+    Z,
+}
+pub static DISCR: (D, isize, isize) = (D::Z, D::Y as isize, D::X as isize);
+pub static NICHE_BOOL: (Option<bool>, Option<bool>, Option<Option<bool>>) = (Some(false), None, Some(None));
+pub static NICHE_CHAR: (Option<char>, Option<char>) = (Some('a'), None);
+pub enum N {
+    Big(u32, bool),
+    Small,
+    Other,
+}
+pub static NICHE_ENUM: [N; 3] = [N::Big(1, true), N::Small, N::Other];
+pub static RESULT: (Result<u8, u16>, Result<u8, u16>) = (Ok(1), Err(2));
+pub const fn pick(e: &E) -> u32 {
+    match e {
+        E::A => 1,
+        E::B(x, y) => *x as u32 + *y,
+        E::C { x } => *x as u32 * 10,
+    }
+}
+pub static MATCHED: (u32, u32, u32) = (pick(&E::A), pick(&E::B(2, 3)), pick(&E::C { x: 4 }));

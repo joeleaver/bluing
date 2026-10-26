@@ -1,0 +1,67 @@
+// bluing: const-eval, const-eval, const-eval, const-eval, const-eval, const-eval, const-eval, const-eval, const-eval, const-eval, const-eval, const-eval, const-eval, const-eval, const-eval
+// rustc: error
+// options: allow-unsafe
+// Evaluation errors (E0080), in constants and statics and the `const fn`s
+// they call, and the associated constants used by functions (also generic
+// and unused ones): arithmetic overflow, division by zero, failed bounds
+// checks, reading uninitialized memory or with too little alignment,
+// invalid final values (a `bool`, a `char`, an enum's tag, a reference
+// without memory), a constant reading a mutable static, and a static
+// writing one or reading itself.
+pub const fn add(a: u8, b: u8) -> u8 {
+    a + b
+}
+pub const OVERFLOW: u8 = add(200, 100);
+pub const fn divide(a: i32, b: i32) -> i32 {
+    a / b
+}
+pub const DIVISION: i32 = divide(1, 0);
+pub const fn negate(a: i8) -> i8 {
+    -a
+}
+pub const NEGATION: i8 = negate(-128);
+pub const fn shift(a: u32, b: u32) -> u32 {
+    a << b
+}
+pub const SHIFT: u32 = shift(1, 32);
+pub const fn get(a: [u8; 3], i: usize) -> u8 {
+    a[i]
+}
+pub static BOUNDS: u8 = get([1, 2, 3], 5);
+#[repr(C)]
+pub struct Padded {
+    pub a: u8,
+    pub b: u16,
+}
+pub const UNINIT: u8 = {
+    let s = Padded { a: 1, b: 2 };
+    unsafe { (*(&s as *const Padded as *const [u8; 4]))[1] }
+};
+pub const BYTES: [u8; 8] = [0; 8];
+pub const UNALIGNED: u32 = unsafe { *(&BYTES[1] as *const u8 as *const u32) };
+pub const BOOL: bool = unsafe { *(&3u8 as *const u8 as *const bool) };
+pub const CHAR: char = unsafe { *(&0xD800u32 as *const u32 as *const char) };
+#[derive(Clone, Copy)]
+pub enum Tag {
+    A,
+    B,
+}
+pub const TAG: Tag = unsafe { *(&5u8 as *const u8 as *const Tag) };
+pub const DANGLING: &i32 = unsafe { &*(4 as *const i32) };
+pub static mut MUTABLE: u32 = 5;
+pub const READS_MUTABLE: u32 = unsafe { MUTABLE };
+pub static WRITES_MUTABLE: u32 = unsafe {
+    MUTABLE = 6;
+    1
+};
+pub static ITSELF: u32 = {
+    let r: &u32 = &ITSELF;
+    *r + 1
+};
+pub struct Holder;
+impl Holder {
+    pub const BAD: u8 = get([1, 2, 3], 4);
+}
+pub fn generic_user<T>(_t: T) -> u8 {
+    Holder::BAD
+}

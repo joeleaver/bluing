@@ -117,3 +117,106 @@ fn body_owner(analysis: &Analysis, name: &str) -> BodyOwner {
         .expect("the item exists");
     BodyOwner::Static(id)
 }
+
+/// The values of the statics of `text`, evaluated, as
+/// `tests/statics/rustc-statics.py` prints rustc's: each static's size,
+/// alignment and bytes (`__` uninitialized), pointers by what they point
+/// to, and the memory of the static's own after it.
+pub fn statics_of(text: &str) -> String {
+    use bluing_mir::interpret::{Evaluator, GlobalAlloc};
+    let (analysis, graph, script) = analyze(text);
+    let mut cx = bluing_ty::collect(&analysis, &graph);
+    let results = bluing_typeck::typeck(&mut cx, &analysis.bodies, &[script]);
+    assert!(cx.diagnostics.is_empty(), "{:?}", cx.diagnostics);
+    let mut mir = std::collections::BTreeMap::new();
+    for (&owner, results) in &results {
+        let body = &analysis.bodies[&owner];
+        let tree = bluing_mir::scope::scope_tree(body);
+        let lints = &analysis.lint_levels.scopes;
+        let (thir, root) =
+            bluing_mir::thir::build_thir(&mut cx, &analysis.bodies, body, results, &tree, lints);
+        let mut env = bluing_typeck::BodyEnv::new(&mut cx, owner);
+        mir.insert(
+            owner,
+            bluing_mir::build_mir(&mut cx, &mut env, body, &thir, root, &tree),
+        );
+    }
+    let tainted = std::collections::BTreeSet::new();
+    let mut ev = Evaluator::new(&mut cx, &mir, &analysis.lint_levels, &tainted);
+    ev.evaluate_crates(&[script]);
+    assert!(ev.diagnostics.is_empty(), "{:?}", ev.diagnostics);
+    let mut statics: Vec<_> = analysis.hir.statics.iter().collect();
+    statics.sort_by_key(|(_, s)| s.loc.range.start());
+    let mut out = String::new();
+    for (id, s) in statics {
+        out.push_str(&format!("== {}\n", s.name));
+        let root = ev.globals.static_alloc(id);
+        let mut own = Vec::new();
+        out.push_str(&render(&ev.globals, root, &mut own, &analysis));
+        let mut index = 0;
+        while index < own.len() {
+            let line = render(&ev.globals, own[index], &mut own, &analysis);
+            out.push_str(&format!("alloc{index} {line}"));
+            index += 1;
+        }
+    }
+    return out;
+
+    fn render(
+        globals: &bluing_mir::interpret::Globals,
+        alloc: bluing_mir::interpret::AllocId,
+        own: &mut Vec<bluing_mir::interpret::AllocId>,
+        analysis: &Analysis,
+    ) -> String {
+        let Some(GlobalAlloc::Memory(memory)) = globals.allocs.get(&alloc) else {
+            panic!("{alloc} is evaluated memory");
+        };
+        let mut tokens = Vec::new();
+        let mut at = 0;
+        while at < memory.bytes.len() {
+            if let Some(provenance) = memory.provenance.get(&(at as u64)) {
+                let target = provenance.alloc;
+                let offset = memory.bytes[at..at + 4]
+                    .iter()
+                    .rev()
+                    .fold(0u64, |acc, &b| acc << 8 | u64::from(b));
+                let mut label = match (globals.static_of(target), globals.allocs.get(&target)) {
+                    (Some(id), _) => format!("static {}", analysis.hir.statics[id].name),
+                    (None, Some(GlobalAlloc::Function { callable, .. })) => match callable {
+                        bluing_ty::ty::CallableId::Fn(id) => {
+                            format!("fn {}", analysis.hir.functions[*id].name)
+                        }
+                        other => format!("fn {other:?}"),
+                    },
+                    _ => {
+                        if !own.contains(&target) {
+                            own.push(target);
+                        }
+                        let index = own.iter().position(|&a| a == target).expect("added");
+                        format!("alloc{index}")
+                    }
+                };
+                if offset != 0 {
+                    label.push_str(&format!("+{offset:#x}"));
+                }
+                if provenance.immutable {
+                    label.push_str(" imm");
+                }
+                tokens.push(format!("<{label}>"));
+                at += 4;
+            } else if memory.init[at] {
+                tokens.push(format!("{:02x}", memory.bytes[at]));
+                at += 1;
+            } else {
+                tokens.push("__".to_owned());
+                at += 1;
+            }
+        }
+        format!(
+            "size {}, align {}: {}\n",
+            memory.bytes.len(),
+            memory.align,
+            tokens.join(" ")
+        )
+    }
+}
