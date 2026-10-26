@@ -99,7 +99,10 @@ fn run_rustc(name: &str, fixture: &Fixture) -> Result<RustcOutcome, String> {
             "2024",
             "--crate-type",
             "lib",
-            "--emit=metadata",
+            // Code generation runs the lints that MIR passes report
+            // (`arithmetic_overflow`, `unconditional_panic`), which
+            // checking alone skips, and Bluing compiles to wasm too.
+            "--emit=obj",
             // Bluing targets wasm32, where `usize` is 32 bits.
             "--target",
             "wasm32-unknown-unknown",

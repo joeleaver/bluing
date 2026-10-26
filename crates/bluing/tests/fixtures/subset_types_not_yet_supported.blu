@@ -1,7 +1,7 @@
 // bluing: not-yet-supported, not-yet-supported, not-yet-supported
 // rustc: ok
 // Trait objects, `impl Trait` and constant items as generic arguments come
-// with milestones 7 and 3d.
+// with milestones 7 and 4 (constant evaluation).
 pub trait Shape {
     type Unit;
 }

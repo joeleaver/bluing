@@ -21,13 +21,13 @@ decisions and the roadmap; update it when a decision changes.
 
 ## Where things stand
 
-The roadmap in DESIGN.md marks what is done. As of 2026-10-26: milestones 1,
-2, 3a to 3c, parts 1 and 2 of 3d (coercions, casts) and const checking
-are done; **next is constant evaluation, the rest of 3d part 3**
-("Milestone 3: type checking" in DESIGN.md lists its scope). The trait
-solver is `crates/bluing-typeck/src/traits/`; operators are `ops.rs` and
-`ops_overloaded.rs` there, coercions `coerce/`, casts `cast.rs`, const
-checking `const_check.rs`. Derives generate impl source in
+The roadmap in DESIGN.md marks what is done. As of 2026-10-26: milestones 1
+to 3 are done; **next is milestone 4: MIR, constant evaluation (on MIR,
+moved there from 3d) and wasm codegen**. Until then Bluing accepts
+programs rustc rejects only through constant evaluation; DESIGN.md lists
+them. The trait solver is `crates/bluing-typeck/src/traits/`; operators
+are `ops.rs` and `ops_overloaded.rs` there, coercions `coerce/`, casts
+`cast.rs`, const checking `const_check.rs`. Derives generate impl source in
 `crates/bluing-hir/src/lower/derive/`. `std`'s generated impls come from
 `crates/bluing-std/build/generate.rs`.
 
@@ -56,7 +56,8 @@ holds file ids and the one list of diagnostic codes.
   yet is not "no method found").
 - **Ask rustc before implementing a rule.** When unsure how rustc behaves,
   write a tiny file and compile it with
-  `rustc --edition 2024 --crate-type lib --emit=metadata --target wasm32-unknown-unknown`,
+  `rustc --edition 2024 --crate-type lib --emit=obj --target wasm32-unknown-unknown`
+  (code generation, so MIR lints run too),
   then encode the answer as a fixture.
 - **Fixtures move as features land.** `accept_*` fixtures use only what is
   implemented; constructs from later milestones go in `subset_*` fixtures,

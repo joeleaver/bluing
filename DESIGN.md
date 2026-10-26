@@ -342,8 +342,8 @@ yet" rather than accepted unchecked.
     dereferences implicitly, and the struct or variant each pattern and
     struct literal names, for MIR building.
   - Not supported yet: patterns of generic types such as `Option` (3c);
-    constants in patterns whose initializer is not a literal (3d's constant
-    evaluation) or whose type is not a primitive or `&str` (3c, which checks
+    constants in patterns whose initializer is not a literal (constant
+    evaluation, milestone 4) or whose type is not a primitive or `&str` (3c, which checks
     their `PartialEq` impls); associated constants of primitive types such as
     `i8::MIN` (the standard library, milestone 6). rustc's warnings
     (`unreachable_patterns`, `irrefutable_let_patterns`) are not reported.
@@ -444,8 +444,8 @@ yet" rather than accepted unchecked.
        through `Deref` impls as well as references; results record each
        step and each overloaded operator's method.
      - Enum discriminants are checked: `isize` literals, counting up from
-       the previous one, never repeated (anything but a literal needs 3d's
-       constant evaluation).
+       the previous one, never repeated (anything but a literal needs
+       constant evaluation, milestone 4).
   4. *(done)* The built-in derives `Clone`, `Copy`, `PartialEq`, `Eq`,
      `PartialOrd`, `Ord` and `Default`, and `std::default::Default` with
      impls for primitives, `()`, tuples of up to twelve elements, arrays of
@@ -469,15 +469,14 @@ yet" rather than accepted unchecked.
        with the trait, and left out when the item itself has problems
        (which copies of its field types would only repeat).
      - Not supported yet: `derive(Debug)` and `derive(Hash)`, which need
-       `std::fmt` and `std::hash` (milestone 6). 3d's constant patterns of
-       script types will need to know which `PartialEq` impls are derived
+       `std::fmt` and `std::hash` (milestone 6). Constant patterns of
+       script types (milestone 4) will need to know which `PartialEq` impls are derived
        (rustc's structural equality): an impl is derived when its file is a
        derive's expansion (`FileData::origin`).
-- **3d: coercions, casts and constants.** Reborrowing, unsizing, deref and
-  function-pointer coercions, `as` casts, constant evaluation (array lengths
-  and constants beyond literals), and the deny-by-default lints that come
-  from evaluating constants (`unconditional_panic`, `arithmetic_overflow`).
-  In three parts:
+- **3d: coercions, casts and const checking.** *(done)* Reborrowing,
+  unsizing, deref and function-pointer coercions, `as` casts, and what
+  constant contexts may not do. Constant evaluation, planned here first,
+  moved to milestone 4 (see there). In three parts:
   1. *(done)* Coercions, at every coercion site (`let` with a type,
      arguments, returns, struct fields, array elements, assignments, the
      values of blocks, branches and `break`), in rustc's order (in
@@ -524,23 +523,16 @@ yet" rather than accepted unchecked.
        reference to an array, to a raw pointer to its first element;
        function items are reified first.
      - Results record each cast's kind, and the coercion of its operand.
-  3. Const checking, constant evaluation and the lints that come from it.
-     - *(done)* Const checking (`bluing-typeck/src/const_check.rs`), as
-       rustc's rejects code in constants, statics and `const fn` bodies
-       whether or not it runs: calls to functions that are not `const fn`
-       (every trait function, so overloaded operators and `Deref`, by
-       call, method, operator or deref coercion), function pointer calls,
-       pointer comparisons and pointer-to-integer casts. `const fn` in
-       traits and trait impls is rejected where it is written. Whether a
-       value of a type that may have a destructor (so far, one holding a
-       type parameter that is not `Copy`) is dropped needs move analysis:
-       a constant context with such a value is not supported yet until
-       milestone 5.
-     - Constant evaluation: array lengths, constants and discriminants
-       beyond literals, constants in patterns; the final value checks
-       (no `&mut` to a temporary extended to the end of the program, as in
-       `const X: &mut u8 = &mut 0;`, which Bluing accepts today); and the
-       lints evaluation reports.
+  3. *(done)* Const checking (`bluing-typeck/src/const_check.rs`), as
+     rustc's rejects code in constants, statics and `const fn` bodies
+     whether or not it runs: calls to functions that are not `const fn`
+     (every trait function, so overloaded operators and `Deref`, by call,
+     method, operator or deref coercion), function pointer calls, pointer
+     comparisons and pointer-to-integer casts. `const fn` in traits and
+     trait impls is rejected where it is written. Whether a value of a type
+     that may have a destructor (so far, one holding a type parameter that
+     is not `Copy`) is dropped needs move analysis: a constant context
+     with such a value is not supported yet until milestone 5.
 
 Macro calls in bodies (`println!`, `vec!`, `assert!`, ...) expand to calls
 into `std`, so they arrive with the standard library in milestone 6. Closures,
@@ -550,13 +542,26 @@ Until milestone 5, programs that rustc rejects only because of moves, borrows
 or assignments to immutable variables are accepted: rustc checks those on MIR
 too, in its borrow checker.
 
+Until milestone 4, programs that rustc rejects only because of constant
+evaluation are accepted, for the same reason: rustc evaluates constants by
+interpreting their MIR, and reports these from MIR passes. They are:
+constants and statics whose evaluation fails (overflow, division by zero,
+an index out of bounds), takes too long, or ends in a mutable reference to
+a temporary (`const X: &mut u8 = &mut 0;`); and the deny-by-default lints
+`arithmetic_overflow` and `unconditional_panic`, which rustc reports from
+constant propagation in every body (`let x: u8 = 255; x + 1`). Constants
+whose value Bluing needs (array lengths, discriminants and constants in
+patterns that are not literals, constant items as generic arguments) are
+reported as not supported yet until then.
+
 ## Testing
 
 - **The rustc oracle.** Each file in `crates/bluing/tests/fixtures` is a
   small crate (one or more files) with a header stating which diagnostics
   Bluing must report and whether rustc accepts it (and optionally
-  `// options: allow-unsafe`), compiled for `wasm32-unknown-unknown` like
-  Bluing's output. The test runs both
+  `// options: allow-unsafe`), compiled to an object file for
+  `wasm32-unknown-unknown` like Bluing's output (code generation runs the
+  lints MIR passes report, which `--emit=metadata` skips). The test runs both
   compilers on every fixture. It also enforces the subset rule directly: a
   fixture Bluing accepts and rustc rejects fails, whatever its header says.
   Fixtures named `subset_*` cover valid Rust that Bluing reports as
@@ -576,9 +581,16 @@ too, in its borrow checker.
 2. **Name resolution and HIR.** *(done)* All items and their signatures, the
    module tree, imports and visibility, and the start of `std`. See
    "Milestone 2 scope".
-3. **Type checking**, in four parts; see "Milestone 3: type checking".
-4. **MIR and wasm codegen** for integer and struct code; first runnable
-   scripts, verified against rustc.
+3. **Type checking.** *(done)* In four parts; see "Milestone 3: type
+   checking".
+4. **MIR, constant evaluation and wasm codegen** for integer and struct
+   code; first runnable scripts, verified against rustc. Constant
+   evaluation interprets MIR, as rustc does, rather than a HIR
+   interpreter that MIR would replace: constants, statics and the
+   constants types and patterns need (array lengths, const arguments,
+   discriminants), the final value checks, and the lints rustc reports
+   from MIR passes (`arithmetic_overflow`, `unconditional_panic`,
+   `long_running_const_eval`).
 5. **Borrow checking**: moves and initialization, then regions and NLL.
 6. **Standard library** in Bluing: `Vec`, `String`, `Option`, `Result`,
    `Box`, `Rc`, `RefCell`, iterators.
