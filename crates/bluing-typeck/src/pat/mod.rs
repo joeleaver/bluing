@@ -185,7 +185,8 @@ impl FnCtxt<'_, '_> {
                 expected
             }
             BindingMode::Ref(mutability) => {
-                self.intern(TyKind::Ref(Region::Erased, expected, mutability))
+                let region = self.infer.new_region();
+                self.intern(TyKind::Ref(region, expected, mutability))
             }
         };
         match self.results.local_tys.get(local) {
@@ -281,7 +282,8 @@ impl FnCtxt<'_, '_> {
             TyKind::Ref(_, pointee, found) if found == mutability => pointee,
             TyKind::Infer(InferTy::Ty(_)) => {
                 let pointee = self.new_var();
-                let reference = self.intern(TyKind::Ref(Region::Erased, pointee, mutability));
+                let region = self.infer.new_region();
+                let reference = self.intern(TyKind::Ref(region, pointee, mutability));
                 self.unify(expected, reference);
                 pointee
             }

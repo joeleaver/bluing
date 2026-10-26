@@ -12,15 +12,11 @@
 use bluing_base::{Code, TextRange};
 use bluing_hir::body::{BinaryOp, BodyOwner, Expr, ExprId, UnaryOp};
 use bluing_hir::hir::Container;
-use bluing_hir::resolve::FieldOwner;
 use bluing_hir::{FnId, Name};
-use bluing_ty::ty::{AdtId, CallableId, Const, Ty, TyKind};
+use bluing_ty::ty::{CallableId, Ty, TyKind};
 
 use crate::fn_ctxt::FnCtxt;
 use crate::results::{CastKind, DerefStep};
-
-/// How many levels of types [`FnCtxt::needs_drop`] looks through.
-const DROP_DEPTH: usize = 64;
 
 impl FnCtxt<'_, '_> {
     /// Checks the body if it is a constant context.
@@ -163,7 +159,7 @@ impl FnCtxt<'_, '_> {
         }
         values.sort_by_key(|(range, _)| (range.start(), range.end()));
         for (range, ty) in values {
-            if self.needs_drop(ty, 0) {
+            if self.solver().needs_drop(ty) {
                 let message = format!(
                     "a value of type `{}` in {context} may be dropped, and checking whether it \
                      is needs move analysis, which is not supported yet",
@@ -172,51 +168,6 @@ impl FnCtxt<'_, '_> {
                 self.error(range, Code::NotYetSupported, message);
                 return;
             }
-        }
-    }
-
-    /// Whether dropping a value of `ty` may run a destructor: so far only
-    /// type parameters and associated types can have one, as `std` has no
-    /// `Drop` yet.
-    fn needs_drop(&mut self, ty: Ty, depth: usize) -> bool {
-        if depth > DROP_DEPTH {
-            return false;
-        }
-        let is_copy = crate::traits::lang_predicate(self.cx, ty, "copy")
-            .is_some_and(|predicate| self.solver().holds(predicate));
-        if is_copy {
-            return false;
-        }
-        match self.cx.interner.kind(ty).clone() {
-            TyKind::Param(_) | TyKind::Alias(_) => true,
-            TyKind::Adt(adt, substs) => {
-                let owners: Vec<FieldOwner> = match adt {
-                    AdtId::Struct(id) => vec![FieldOwner::Struct(id)],
-                    AdtId::Enum(id) => self.cx.hir.enums[id]
-                        .variants
-                        .iter()
-                        .map(|&variant| FieldOwner::Variant(variant))
-                        .collect(),
-                };
-                owners.into_iter().any(|owner| {
-                    let fields = self.cx.items.fields[&owner].clone();
-                    fields.into_iter().any(|field| {
-                        let field = bluing_ty::fold::subst(&mut self.cx.interner, field, substs);
-                        let field = self.erase_regions(field);
-                        let field = self.solver().normalize(field, 0).0;
-                        self.needs_drop(field, depth + 1)
-                    })
-                })
-            }
-            TyKind::Tuple(list) => {
-                let tys = self.cx.interner.tys(list).to_vec();
-                tys.into_iter().any(|ty| self.needs_drop(ty, depth + 1))
-            }
-            TyKind::Array(_, Const::Value(0)) => false,
-            TyKind::Array(element, _) | TyKind::Slice(element) => {
-                self.needs_drop(element, depth + 1)
-            }
-            _ => false,
         }
     }
 }

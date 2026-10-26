@@ -4,7 +4,7 @@ mod support;
 
 use bluing_hir::body::Expr;
 use bluing_ty::ty::Mutability;
-use bluing_typeck::{AutoBorrow, CastKind, PointerCoercion};
+use bluing_typeck::{AutoBorrow, CastKind, PointerCoercion, Safety};
 
 use support::{let_init, show, with_results};
 
@@ -50,7 +50,7 @@ fn casts_record_their_kind_and_the_operand_adjustments() {
         };
         assert_eq!(
             results.adjustments[*g].pointer,
-            [PointerCoercion::ReifyFnPointer]
+            Some(PointerCoercion::ReifyFnPointer(Safety::Safe))
         );
 
         assert_eq!(results.casts[let_init(body, 3)], CastKind::Coercion);

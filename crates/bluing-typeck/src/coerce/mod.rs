@@ -13,44 +13,48 @@ mod unsize;
 
 use bluing_base::{Code, TextRange};
 use bluing_hir::body::ExprId;
-use bluing_ty::ty::{CallableId, FnSig, InferTy, Mutability, Region, Ty, TyKind};
+use bluing_ty::ty::{CallableId, FnSig, InferTy, Mutability, Ty, TyKind};
 
 pub use many::CoerceMany;
 
 use crate::fn_ctxt::FnCtxt;
-use crate::results::{Adjustment, AutoBorrow, AutoDeref, DerefStep, PointerCoercion};
+use crate::results::{Adjustment, AutoBorrow, AutoDeref, DerefStep, PointerCoercion, Safety};
 
-/// How a coercion converts a value, and the `Deref` or `DerefMut` impls
-/// its overloaded dereferences use (the type dereferenced and the lang
-/// item).
+/// How a coercion converts a value, the `Deref` or `DerefMut` impls its
+/// overloaded dereferences use (the type dereferenced and the lang item),
+/// and the type the value has after it.
 #[derive(Clone, Default)]
 pub struct Coercion {
     pub adjustment: Adjustment,
     pub requires: Vec<(Ty, &'static str)>,
+    /// The type the value has after the coercion, when relating the types
+    /// found one: the target itself, or in a least upper bound coercion
+    /// the bound. `None` is the target.
+    pub coerced: Option<Ty>,
 }
 
 impl Coercion {
-    fn pointer(coercions: Vec<PointerCoercion>) -> Coercion {
+    fn pointer(coercion: PointerCoercion) -> Coercion {
         Coercion {
             adjustment: Adjustment {
-                pointer: coercions,
+                pointer: Some(coercion),
                 ..Adjustment::default()
             },
-            requires: Vec::new(),
+            ..Coercion::default()
         }
     }
 
     /// Whether the value is left as it is (apart from `!`).
     pub fn is_identity(&self) -> bool {
         let a = &self.adjustment;
-        a.derefs.is_empty() && a.borrow.is_none() && a.pointer.is_empty()
+        a.derefs.is_empty() && a.borrow.is_none() && a.pointer.is_none()
     }
 
     /// Whether this is a reborrow: `&*x` or `&mut *x` keeping the pointer's
     /// mutability, which a later coercion of the value can replace.
     pub fn is_reborrow_of(&self, ty: TyKind) -> bool {
         let a = &self.adjustment;
-        match (a.derefs.as_slice(), a.borrow, a.pointer.is_empty(), ty) {
+        match (a.derefs.as_slice(), a.borrow, a.pointer.is_none(), ty) {
             (
                 [
                     AutoDeref {
@@ -115,6 +119,15 @@ impl FnCtxt<'_, '_> {
         let b = self.shallow(b);
         let (a_kind, b_kind) = (self.kind(a), self.kind(b));
         if matches!(a_kind, TyKind::Error) || matches!(b_kind, TyKind::Error) {
+            // As rustc, on the error path a variable is still made the
+            // error type, so it is not also reported unknown.
+            match (a_kind, b_kind) {
+                (TyKind::Infer(InferTy::Ty(var)), _) | (_, TyKind::Infer(InferTy::Ty(var))) => {
+                    let error = self.cx.interner.error();
+                    let _ = self.infer.bind(&mut self.cx.interner, var, error);
+                }
+                _ => {}
+            }
             return Some(Coercion::default());
         }
         if let TyKind::Never = a_kind {
@@ -129,7 +142,7 @@ impl FnCtxt<'_, '_> {
         }
         // Nothing is known of the value's type to coerce it by.
         if let TyKind::Infer(InferTy::Ty(_)) = a_kind {
-            return self.unify_then(a, b, Coercion::default());
+            return self.relate_then(a, b, Coercion::default());
         }
         if let Some(coercion) = self.coerce_unsized(a, b) {
             return Some(coercion);
@@ -145,14 +158,27 @@ impl FnCtxt<'_, '_> {
             TyKind::FnDef(callable, substs) => {
                 self.coerce_from_fn_item(a, b, callable, substs, range)
             }
-            TyKind::FnPtr(sig) => self.coerce_from_safe_fn(a, sig, b, Vec::new()),
-            _ => self.unify_then(a, b, Coercion::default()),
+            TyKind::FnPtr(sig) => self.coerce_from_fn_pointer(a, sig, b),
+            _ => self.relate_then(a, b, Coercion::default()),
         }
     }
 
-    /// `coercion` if `a` and `b` unify; inference is left as it was if not.
-    fn unify_then(&mut self, a: Ty, b: Ty, coercion: Coercion) -> Option<Coercion> {
-        self.unify_or_rollback(a, b).then_some(coercion)
+    /// The type a value of `a` has as one of `b`, as rustc's coercions
+    /// relate them: `a` a subtype of `b` (the result is `b`), or in a least
+    /// upper bound coercion their bound. Inference is left as it was if
+    /// there is none.
+    fn coerce_relate(&mut self, a: Ty, b: Ty) -> Option<Ty> {
+        if self.coerce_lub {
+            self.lub(b, a)
+        } else {
+            self.sub(a, b).then_some(b)
+        }
+    }
+
+    /// `coercion` if `a` relates to `b` (see [`Self::coerce_relate`]).
+    fn relate_then(&mut self, a: Ty, b: Ty, mut coercion: Coercion) -> Option<Coercion> {
+        coercion.coerced = Some(self.coerce_relate(a, b)?);
+        Some(coercion)
     }
 
     pub fn unify_or_rollback(&mut self, a: Ty, b: Ty) -> bool {
@@ -172,7 +198,7 @@ impl FnCtxt<'_, '_> {
         let (is_ref, pointee, from) = match self.kind(a) {
             TyKind::Ref(_, pointee, from) => (true, pointee, from),
             TyKind::RawPtr(pointee, from) => (false, pointee, from),
-            _ => return self.unify_then(a, b, Coercion::default()),
+            _ => return self.relate_then(a, b, Coercion::default()),
         };
         if !coerce_mutbls(from, to) {
             return None;
@@ -188,19 +214,22 @@ impl FnCtxt<'_, '_> {
                     borrow: Some(AutoBorrow::RawPtr(to)),
                     ..Adjustment::default()
                 },
-                requires: Vec::new(),
+                ..Coercion::default()
             }
         } else if from != to {
-            Coercion::pointer(vec![PointerCoercion::MutToConstPointer])
+            Coercion::pointer(PointerCoercion::MutToConstPointer)
         } else {
             Coercion::default()
         };
-        self.unify_then(raw, b, coercion)
+        self.relate_then(raw, b, coercion)
     }
 
     /// A reference to a reference: a reborrow, through as many
     /// dereferences (built-in or through `Deref`) as it takes for the
-    /// pointee to be the expected one.
+    /// pointee to be the expected one. As rustc's, the borrow's lifetime is
+    /// the target's (in a least upper bound coercion, the source's for a
+    /// single dereference), and `&*x` is left out when the result is `x`'s
+    /// very type (its lifetime the same, not only equal in name).
     fn coerce_borrowed_pointer(
         &mut self,
         a: Ty,
@@ -208,8 +237,11 @@ impl FnCtxt<'_, '_> {
         to: Mutability,
         range: TextRange,
     ) -> Option<Coercion> {
-        let TyKind::Ref(_, _, from) = self.kind(a) else {
-            return self.unify_then(a, b, Coercion::default());
+        let TyKind::Ref(r_a, _, from) = self.kind(a) else {
+            return self.relate_then(a, b, Coercion::default());
+        };
+        let TyKind::Ref(r_b, ..) = self.kind(b) else {
+            unreachable!("the target is a reference")
         };
         if !coerce_mutbls(from, to) {
             return None;
@@ -217,6 +249,7 @@ impl FnCtxt<'_, '_> {
         let mut ty = self.structurally_resolve(a);
         let mut derefs = Vec::new();
         let mut requires = Vec::new();
+        let mut borrow_region = None;
         loop {
             let (next, how) = self.deref_step(ty)?;
             if derefs.len() >= crate::autoderef::LIMIT {
@@ -242,25 +275,38 @@ impl FnCtxt<'_, '_> {
                 target: next,
             });
             ty = next;
-            let candidate = self.intern(TyKind::Ref(Region::Erased, ty, to));
-            if self.unify_or_rollback(candidate, b) {
-                // `&*x` for a shared reference `x` is `x` itself.
-                if derefs.len() == 1 && from == Mutability::Not && to == Mutability::Not {
-                    return Some(Coercion::default());
-                }
+            let region = if !self.coerce_lub {
+                r_b
+            } else if derefs.len() == 1 {
+                r_a
+            } else {
+                *borrow_region.get_or_insert_with(|| self.infer.new_region())
+            };
+            let candidate = self.intern(TyKind::Ref(region, ty, to));
+            let Some(coerced) = self.coerce_relate(candidate, b) else {
+                continue;
+            };
+            if coerced == a && from == Mutability::Not && derefs.len() == 1 {
+                // `&*x` would be `x` itself.
                 return Some(Coercion {
-                    adjustment: Adjustment {
-                        derefs,
-                        borrow: Some(AutoBorrow::Ref(to)),
-                        ..Adjustment::default()
-                    },
-                    requires,
+                    coerced: Some(coerced),
+                    ..Coercion::default()
                 });
             }
+            return Some(Coercion {
+                adjustment: Adjustment {
+                    derefs,
+                    borrow: Some(AutoBorrow::Ref(to)),
+                    ..Adjustment::default()
+                },
+                requires,
+                coerced: Some(coerced),
+            });
         }
     }
 
-    /// A function item to a function pointer of its signature.
+    /// A function item to a function pointer of its signature: `unsafe`
+    /// if the target is, in one step.
     fn coerce_from_fn_item(
         &mut self,
         a: Ty,
@@ -269,12 +315,18 @@ impl FnCtxt<'_, '_> {
         substs: bluing_ty::ty::Substs,
         range: TextRange,
     ) -> Option<Coercion> {
-        if !matches!(self.kind(b), TyKind::FnPtr(_)) {
-            return self.unify_then(a, b, Coercion::default());
-        }
-        let sig = self.fn_item_sig(callable, substs, range);
+        let TyKind::FnPtr(target) = self.kind(b) else {
+            return self.relate_then(a, b, Coercion::default());
+        };
+        let mut sig = self.fn_item_sig(callable, substs, range);
+        // A safe function may become an `unsafe` pointer; an `unsafe`
+        // function a safe one never (unifying then fails).
+        sig.is_unsafe |= target.is_unsafe;
         let pointer = self.intern(TyKind::FnPtr(sig));
-        self.coerce_from_safe_fn(pointer, sig, b, vec![PointerCoercion::ReifyFnPointer])
+        let coercion = Coercion::pointer(PointerCoercion::ReifyFnPointer(Safety::of(
+            target.is_unsafe,
+        )));
+        self.relate_then(pointer, b, coercion)
     }
 
     /// The signature of a function item, as a function pointer has it.
@@ -296,15 +348,9 @@ impl FnCtxt<'_, '_> {
         }
     }
 
-    /// A function pointer `a` of signature `sig` (reached by `before`) to
-    /// `b`, which may be the `unsafe` version of it.
-    fn coerce_from_safe_fn(
-        &mut self,
-        a: Ty,
-        sig: FnSig,
-        b: Ty,
-        mut before: Vec<PointerCoercion>,
-    ) -> Option<Coercion> {
+    /// A function pointer `a` of signature `sig` to `b`, which may be the
+    /// `unsafe` version of it.
+    fn coerce_from_fn_pointer(&mut self, a: Ty, sig: FnSig, b: Ty) -> Option<Coercion> {
         if let TyKind::FnPtr(target) = self.kind(b)
             && !sig.is_unsafe
             && target.is_unsafe
@@ -313,10 +359,10 @@ impl FnCtxt<'_, '_> {
                 is_unsafe: true,
                 ..sig
             }));
-            before.push(PointerCoercion::UnsafeFnPointer);
-            return self.unify_then(unsafe_ptr, b, Coercion::pointer(before));
+            let coercion = Coercion::pointer(PointerCoercion::UnsafeFnPointer);
+            return self.relate_then(unsafe_ptr, b, coercion);
         }
-        self.unify_then(a, b, Coercion::pointer(before))
+        self.relate_then(a, b, Coercion::default())
     }
 
     pub(crate) fn report_deref_limit(&mut self, ty: Ty, range: TextRange) {

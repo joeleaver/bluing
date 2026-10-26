@@ -71,8 +71,8 @@ pub enum FloatTy {
 pub struct ParamIndex(pub u32);
 
 /// A lifetime as far as types are concerned. Type checking does not infer
-/// lifetimes inside bodies (they are [`Region::Erased`]); borrow checking
-/// does.
+/// lifetimes inside bodies (borrow checking does): it only tells them apart
+/// ([`Region::Infer`]), and its results erase them ([`Region::Erased`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Region {
     Static,
@@ -86,6 +86,11 @@ pub enum Region {
     Anon(u32),
     /// A lifetime inside a body, left for borrow checking.
     Erased,
+    /// A lifetime inside a body while type checking it, where rustc's type
+    /// checking has a region variable: each one made is new. Type checking
+    /// only tells them apart, as rustc's decides by it whether a coercion of
+    /// a reference reborrows.
+    Infer(u32),
     Error,
 }
 

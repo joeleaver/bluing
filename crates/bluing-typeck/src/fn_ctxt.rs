@@ -2,8 +2,7 @@
 //! shares: errors, unification, coercion and expectations.
 
 use bluing_base::{Code, Diagnostic, TextRange};
-use bluing_hir::body::{Body, BodyOwner, BreakTarget, ExprId, LocalId};
-use bluing_hir::hir::Container;
+use bluing_hir::body::{Body, BreakTarget, ExprId, LocalId};
 use bluing_hir::{GenericOwner, ModuleId};
 use bluing_ty::TyCx;
 use bluing_ty::generics::{Generics, generics_of};
@@ -52,6 +51,13 @@ pub struct FnCtxt<'cx, 'a> {
     pub results: TypeckResults,
     /// The function's return type; `None` in a constant's initializer.
     pub ret_ty: Option<Ty>,
+    /// The values the function returns (its `return`s, then its body's
+    /// value), coerced to the return type together, as rustc does.
+    pub ret_coercion: Option<crate::coerce::CoerceMany>,
+    /// Whether the coercion being tried finds the least upper bound of two
+    /// values' types (rustc's `use_lub`): of the branches of an `if` or
+    /// `match` after the first.
+    pub coerce_lub: bool,
     pub breakables: Vec<Breakable>,
     /// Whether the code is inside an `unsafe` block or function.
     pub in_unsafe: bool,
@@ -82,28 +88,13 @@ pub struct FnCtxt<'cx, 'a> {
 impl<'cx, 'a> FnCtxt<'cx, 'a> {
     pub fn new(cx: &'cx mut TyCx<'a>, body: &'cx Body) -> Self {
         let hir = cx.hir;
-        let (module, generic_owner) = match body.owner {
-            BodyOwner::Fn(id) => (
-                container_module(hir, hir.functions[id].container),
-                Some(GenericOwner::Fn(id)),
-            ),
-            BodyOwner::Const(id) => {
-                let container = hir.consts[id].container;
-                let owner = match container {
-                    Container::Module(_) => None,
-                    Container::Trait(t) => Some(GenericOwner::Trait(t)),
-                    Container::Impl(i) => Some(GenericOwner::Impl(i)),
-                };
-                (container_module(hir, container), owner)
-            }
-            BodyOwner::Static(id) => (hir.statics[id].module, None),
-        };
+        let (module, generic_owner) = crate::facts::body_context(hir, body.owner);
         let generics = match generic_owner {
             Some(owner) => generics_of(hir, owner),
             None => Generics::default(),
         };
         let param_env = match generic_owner {
-            Some(owner) => crate::traits::param_env(cx, owner),
+            Some(owner) => crate::traits::param_env_with_regions(cx, owner),
             None => Vec::new(),
         };
         let reported_before = cx.diagnostics.len();
@@ -115,6 +106,8 @@ impl<'cx, 'a> FnCtxt<'cx, 'a> {
             infer: InferCtxt::default(),
             results: TypeckResults::default(),
             ret_ty: None,
+            ret_coercion: None,
+            coerce_lub: false,
             breakables: Vec::new(),
             in_unsafe: false,
             diverges: false,
@@ -187,7 +180,9 @@ impl<'cx, 'a> FnCtxt<'cx, 'a> {
     /// Requires the bounds of `owner` (and its parents) to hold for
     /// `substs`.
     pub fn register_predicates(&mut self, owner: GenericOwner, substs: Substs, range: TextRange) {
-        for (predicate, _) in crate::traits::instantiate_predicates(self.cx, owner, substs) {
+        for (predicate, _) in
+            crate::traits::instantiate_predicates_with_regions(self.cx, owner, substs)
+        {
             self.register(predicate, range);
         }
     }
@@ -200,7 +195,9 @@ impl<'cx, 'a> FnCtxt<'cx, 'a> {
         substs: Substs,
         range: TextRange,
     ) {
-        for (predicate, _) in crate::traits::instantiate_own_predicates(self.cx, owner, substs) {
+        for (predicate, _) in
+            crate::traits::instantiate_own_predicates_with_regions(self.cx, owner, substs)
+        {
             self.register(predicate, range);
         }
     }
@@ -316,10 +313,13 @@ impl<'cx, 'a> FnCtxt<'cx, 'a> {
     /// type not known yet gives none.
     pub fn adjust_for_branches(&mut self, expected: Expectation) -> Expectation {
         match expected {
-            Expectation::Has(ty) => match self.kind(ty) {
-                TyKind::Infer(bluing_ty::ty::InferTy::Ty(_)) => Expectation::None,
-                _ => Expectation::Has(ty),
-            },
+            Expectation::Has(ty) => {
+                let ty = self.structurally_resolve(ty);
+                match self.kind(ty) {
+                    TyKind::Infer(bluing_ty::ty::InferTy::Ty(_)) => Expectation::None,
+                    _ => Expectation::Has(ty),
+                }
+            }
             other => other,
         }
     }
@@ -358,13 +358,5 @@ impl Expectation {
             | Expectation::CastableTo(ty) => Some(ty),
             Expectation::None => None,
         }
-    }
-}
-
-fn container_module(hir: &bluing_hir::Hir, container: Container) -> ModuleId {
-    match container {
-        Container::Module(module) => module,
-        Container::Trait(id) => hir.traits[id].module,
-        Container::Impl(id) => hir.impls[id].module,
     }
 }

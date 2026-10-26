@@ -16,7 +16,7 @@ use bluing_base::TextRange;
 use bluing_hir::body::{ArithOp, CmpOp, Literal, LocalId, LogicOp};
 use bluing_hir::{ConstId, GenericParamId, StaticId, VariantId};
 use bluing_ty::ty::{AdtId, Const, Mutability, Substs, Ty};
-use bluing_typeck::{CastKind, PointerCoercion};
+use bluing_typeck::PointerCoercion;
 use la_arena::{Arena, Idx};
 
 pub use bluing_typeck::BindingMode;
@@ -110,9 +110,9 @@ pub enum ExprKind {
         op: UnaryOp,
         arg: ExprId,
     },
-    /// An `as` cast that converts the value.
+    /// An `as` cast that converts the value; MIR building picks the
+    /// conversion from the types.
     Cast {
-        kind: CastKind,
         source: ExprId,
     },
     /// A value used as it is: an `as` cast that is a coercion, or a
@@ -127,6 +127,8 @@ pub enum ExprKind {
     PointerCoercion {
         cast: PointerCoercion,
         source: ExprId,
+        /// Whether the code wrote it as an `as` cast.
+        is_from_as_cast: bool,
     },
     /// `loop`, or a desugared `while`; `body` is a [`ExprKind::Block`].
     Loop {
@@ -204,6 +206,11 @@ pub enum ExprKind {
         /// Whether the literal is negated (`-1` as a whole).
         neg: bool,
     },
+    /// A scalar the compiler computed, as bits of the expression's type:
+    /// the discriminant a unit variant cast to an integer has.
+    NonHirLiteral {
+        bits: u128,
+    },
     /// A value of a zero-sized type with nothing to evaluate: a function
     /// item.
     ZstLiteral,
@@ -215,7 +222,8 @@ pub enum ExprKind {
     ConstParam {
         param: GenericParamId,
     },
-    /// A reference (`&T`, or `*mut T` for a mutable static) to a static;
+    /// A reference (`&T`, its lifetime erased as all inside bodies, or
+    /// `*mut T` for a mutable static) to a static;
     /// a use of a static is a [`ExprKind::Deref`] of it.
     StaticRef {
         id: StaticId,
@@ -312,6 +320,8 @@ pub enum PatKind {
     Wild,
     Binding {
         local: LocalId,
+        /// The variable's type: the matched value's, or a reference to it.
+        var_ty: Ty,
         mode: BindingMode,
         /// Whether the binding is `mut` (by value).
         mutable: bool,

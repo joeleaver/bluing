@@ -1,0 +1,327 @@
+//! Facts about the final types of a body that the checks after inference
+//! (const checking, exhaustiveness) and MIR building ask: whether a type is
+//! `Copy`, whether dropping a value of it may run code, whether it has
+//! values, and the types of fields and callables.
+
+use bluing_hir::body::BodyOwner;
+use bluing_hir::hir::{Container, Fields};
+use bluing_hir::resolve::FieldOwner;
+use bluing_hir::{CrateId, GenericOwner, Hir, ModuleId};
+use bluing_ty::TyCx;
+use bluing_ty::fold::{erase_regions, subst};
+use bluing_ty::generics::{Generics, generics_of};
+use bluing_ty::predicates::Predicate;
+use bluing_ty::ty::{AdtId, CallableId, Const, Substs, Ty, TyKind};
+
+use crate::infer::InferCtxt;
+use crate::traits::{Solver, lang_predicate, param_env};
+
+/// How many levels of types [`Solver::needs_drop`] looks through.
+const DROP_DEPTH: usize = 64;
+
+impl Solver<'_, '_> {
+    /// Whether values of `ty` are copied rather than moved.
+    pub fn is_copy(&mut self, ty: Ty) -> bool {
+        lang_predicate(self.cx, ty, "copy").is_some_and(|predicate| self.holds(predicate))
+    }
+
+    /// Whether dropping a value of `ty` may run a destructor: so far only
+    /// type parameters and associated types can have one, as `std` has no
+    /// `Drop` yet. A `Copy` type never has one.
+    pub fn needs_drop(&mut self, ty: Ty) -> bool {
+        self.needs_drop_at(ty, 0)
+    }
+
+    fn needs_drop_at(&mut self, ty: Ty, depth: usize) -> bool {
+        if depth > DROP_DEPTH || self.is_copy(ty) {
+            return false;
+        }
+        match self.cx.interner.kind(ty).clone() {
+            TyKind::Param(_) | TyKind::Alias(_) => true,
+            TyKind::Adt(adt, substs) => {
+                adt_field_owners(self.cx.hir, adt).into_iter().any(|owner| {
+                    (0..field_count(self.cx.hir, owner)).any(|index| {
+                        let field = self.field_ty(owner, index, substs);
+                        self.needs_drop_at(field, depth + 1)
+                    })
+                })
+            }
+            TyKind::Tuple(list) => {
+                let tys = self.cx.interner.tys(list).to_vec();
+                tys.into_iter().any(|ty| self.needs_drop_at(ty, depth + 1))
+            }
+            TyKind::Array(_, Const::Value(0)) => false,
+            TyKind::Array(element, _) | TyKind::Slice(element) => {
+                self.needs_drop_at(element, depth + 1)
+            }
+            _ => false,
+        }
+    }
+
+    /// The type of field `index` of `owner` for `substs`, normalized, its
+    /// lifetimes erased.
+    pub fn field_ty(&mut self, owner: FieldOwner, index: usize, substs: Substs) -> Ty {
+        let ty = self.cx.items.fields[&owner][index];
+        let ty = subst(&mut self.cx.interner, ty, substs);
+        self.normalize_erased(ty)
+    }
+
+    /// `ty` normalized as far as possible, its lifetimes erased (also those
+    /// normalizing makes).
+    pub fn normalize_erased(&mut self, ty: Ty) -> Ty {
+        let ty = erase_regions(&mut self.cx.interner, ty);
+        let ty = self.normalize(ty, 0).0;
+        erase_regions(&mut self.cx.interner, ty)
+    }
+
+    /// The types of every field of `owner` for `substs`, normalized.
+    pub fn field_tys(&mut self, owner: FieldOwner, substs: Substs) -> Vec<Ty> {
+        (0..field_count(self.cx.hir, owner))
+            .map(|index| self.field_ty(owner, index, substs))
+            .collect()
+    }
+
+    /// Whether `ty` has no values, as far as code in `module` can see: a
+    /// struct field that is not visible there does not make its struct
+    /// empty, as in rustc. References always have values.
+    pub fn is_uninhabited_from(&mut self, ty: Ty, module: ModuleId) -> bool {
+        self.uninhabited(ty, module, &mut Vec::new())
+    }
+
+    /// Whether some field of `owner` has no values, as seen from `module`.
+    /// Only the visible fields of a struct count; an enum's fields are as
+    /// visible as the enum.
+    pub fn fields_uninhabited_from(
+        &mut self,
+        owner: FieldOwner,
+        substs: Substs,
+        module: ModuleId,
+    ) -> bool {
+        self.fields_uninhabited(owner, substs, module, &mut Vec::new())
+    }
+
+    fn uninhabited(&mut self, ty: Ty, module: ModuleId, visiting: &mut Vec<Ty>) -> bool {
+        // A type that contains itself (through an enum or array, since
+        // references are inhabited) has values only through other variants,
+        // which the outer check finds; assume it has values here.
+        if visiting.contains(&ty) {
+            return false;
+        }
+        visiting.push(ty);
+        let uninhabited = match self.cx.interner.kind(ty).clone() {
+            TyKind::Never => true,
+            TyKind::Tuple(list) => {
+                let tys = self.cx.interner.tys(list).to_vec();
+                tys.into_iter()
+                    .any(|ty| self.uninhabited(ty, module, visiting))
+            }
+            TyKind::Array(element, Const::Value(len)) => {
+                len > 0 && self.uninhabited(element, module, visiting)
+            }
+            TyKind::Adt(AdtId::Struct(id), substs) => {
+                self.fields_uninhabited(FieldOwner::Struct(id), substs, module, visiting)
+            }
+            TyKind::Adt(AdtId::Enum(id), substs) => {
+                let variants = self.cx.hir.enums[id].variants.clone();
+                variants.into_iter().all(|variant| {
+                    self.fields_uninhabited(FieldOwner::Variant(variant), substs, module, visiting)
+                })
+            }
+            _ => false,
+        };
+        visiting.pop();
+        uninhabited
+    }
+
+    fn fields_uninhabited(
+        &mut self,
+        owner: FieldOwner,
+        substs: Substs,
+        module: ModuleId,
+        visiting: &mut Vec<Ty>,
+    ) -> bool {
+        let check_visibility = matches!(owner, FieldOwner::Struct(_));
+        let tys = self.field_tys(owner, substs);
+        tys.into_iter().enumerate().any(|(index, ty)| {
+            let visible = !check_visibility || {
+                let vis = self.cx.resolutions.field_visibilities[&owner][index];
+                vis.is_accessible_from(self.cx.hir, module)
+            };
+            visible && self.uninhabited(ty, module, visiting)
+        })
+    }
+
+    /// The parameter and return types of a function or constructor for
+    /// `substs`, normalized.
+    pub fn callable_sig(&mut self, callable: CallableId, substs: Substs) -> (Vec<Ty>, Ty) {
+        let hir = self.cx.hir;
+        let (owner, adt) = match callable {
+            CallableId::Fn(id) => {
+                let sig = self.cx.items.fn_sigs[id];
+                let all = self.cx.interner.tys(sig.inputs_and_output).to_vec();
+                let mut all: Vec<Ty> = all
+                    .into_iter()
+                    .map(|ty| {
+                        let ty = subst(&mut self.cx.interner, ty, substs);
+                        self.normalize_erased(ty)
+                    })
+                    .collect();
+                let output = all.pop().expect("a signature has a return type");
+                return (all, output);
+            }
+            CallableId::StructCtor(id) => (FieldOwner::Struct(id), AdtId::Struct(id)),
+            CallableId::VariantCtor(id) => (
+                FieldOwner::Variant(id),
+                AdtId::Enum(hir.variants[id].parent),
+            ),
+        };
+        let inputs = self.field_tys(owner, substs);
+        (inputs, self.cx.interner.intern(TyKind::Adt(adt, substs)))
+    }
+}
+
+/// The structs and variants whose fields make up values of `adt`.
+pub fn adt_field_owners(hir: &Hir, adt: AdtId) -> Vec<FieldOwner> {
+    match adt {
+        AdtId::Struct(id) => vec![FieldOwner::Struct(id)],
+        AdtId::Enum(id) => hir.enums[id]
+            .variants
+            .iter()
+            .map(|&variant| FieldOwner::Variant(variant))
+            .collect(),
+    }
+}
+
+/// How many fields `owner` has.
+pub fn field_count(hir: &Hir, owner: FieldOwner) -> usize {
+    let fields = match owner {
+        FieldOwner::Struct(id) => &hir.structs[id].fields,
+        FieldOwner::Variant(id) => &hir.variants[id].fields,
+    };
+    match fields {
+        Fields::Record(fields) | Fields::Tuple(fields) => fields.len(),
+        Fields::Unit => 0,
+    }
+}
+
+/// The module a body's code is in, and the item whose generics it sees.
+pub fn body_context(hir: &Hir, owner: BodyOwner) -> (ModuleId, Option<GenericOwner>) {
+    match owner {
+        BodyOwner::Fn(id) => (
+            container_module(hir, hir.functions[id].container),
+            Some(GenericOwner::Fn(id)),
+        ),
+        BodyOwner::Const(id) => {
+            let container = hir.consts[id].container;
+            let generic_owner = match container {
+                Container::Module(_) => None,
+                Container::Trait(t) => Some(GenericOwner::Trait(t)),
+                Container::Impl(i) => Some(GenericOwner::Impl(i)),
+            };
+            (container_module(hir, container), generic_owner)
+        }
+        BodyOwner::Static(id) => (hir.statics[id].module, None),
+    }
+}
+
+/// The module an item in `container` is in.
+pub fn container_module(hir: &Hir, container: Container) -> ModuleId {
+    match container {
+        Container::Module(module) => module,
+        Container::Trait(t) => hir.traits[t].module,
+        Container::Impl(i) => hir.impls[i].module,
+    }
+}
+
+/// The where clauses of a type-checked body, for asking about its types
+/// once type checking is done: in MIR building and later phases.
+pub struct BodyEnv {
+    module: ModuleId,
+    crate_id: CrateId,
+    generics: Generics,
+    param_env: Vec<Predicate>,
+    infer: InferCtxt,
+}
+
+impl BodyEnv {
+    pub fn new(cx: &mut TyCx<'_>, owner: BodyOwner) -> BodyEnv {
+        let (module, generic_owner) = body_context(cx.hir, owner);
+        let (generics, param_env) = match generic_owner {
+            Some(generic_owner) => (
+                generics_of(cx.hir, generic_owner),
+                param_env(cx, generic_owner),
+            ),
+            None => (Generics::default(), Vec::new()),
+        };
+        BodyEnv {
+            module,
+            crate_id: cx.hir.modules[module].krate,
+            generics,
+            param_env,
+            infer: InferCtxt::default(),
+        }
+    }
+
+    /// The module the body is in.
+    pub fn module(&self) -> ModuleId {
+        self.module
+    }
+
+    pub fn generics(&self) -> &Generics {
+        &self.generics
+    }
+
+    fn solver<'s, 'a>(&'s mut self, cx: &'s mut TyCx<'a>) -> Solver<'s, 'a> {
+        Solver {
+            cx,
+            infer: &mut self.infer,
+            param_env: &self.param_env,
+            generics: &self.generics,
+            crate_id: self.crate_id,
+            intercrate: false,
+        }
+    }
+
+    /// See [`Solver::is_copy`].
+    pub fn is_copy(&mut self, cx: &mut TyCx<'_>, ty: Ty) -> bool {
+        self.solver(cx).is_copy(ty)
+    }
+
+    /// See [`Solver::needs_drop`].
+    pub fn needs_drop(&mut self, cx: &mut TyCx<'_>, ty: Ty) -> bool {
+        self.solver(cx).needs_drop(ty)
+    }
+
+    /// Whether `ty` has no values, as seen from the body's module.
+    pub fn is_uninhabited(&mut self, cx: &mut TyCx<'_>, ty: Ty) -> bool {
+        let module = self.module;
+        self.solver(cx).is_uninhabited_from(ty, module)
+    }
+
+    /// See [`Solver::field_ty`].
+    pub fn field_ty(
+        &mut self,
+        cx: &mut TyCx<'_>,
+        owner: FieldOwner,
+        index: usize,
+        substs: Substs,
+    ) -> Ty {
+        self.solver(cx).field_ty(owner, index, substs)
+    }
+
+    /// See [`Solver::callable_sig`].
+    pub fn callable_sig(
+        &mut self,
+        cx: &mut TyCx<'_>,
+        callable: CallableId,
+        substs: Substs,
+    ) -> (Vec<Ty>, Ty) {
+        self.solver(cx).callable_sig(callable, substs)
+    }
+
+    /// `ty` with its associated types normalized as far as the body's
+    /// where clauses allow, and lifetimes erased.
+    pub fn normalize(&mut self, cx: &mut TyCx<'_>, ty: Ty) -> Ty {
+        self.solver(cx).normalize_erased(ty)
+    }
+}

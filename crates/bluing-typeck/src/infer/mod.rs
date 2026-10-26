@@ -4,9 +4,11 @@
 //! unsuffixed literals and can only become integer or float types; if
 //! nothing decides them they fall back to `i32` and `f64`, as in Rust.
 
+mod regions;
+
 use bluing_ty::fold::{TyFolder, super_fold_ty};
 use bluing_ty::ty::{
-    Const, FloatTy, GenericArg, InferTy, IntTy, Interner, Substs, Ty, TyKind, UintTy,
+    Const, FloatTy, GenericArg, InferTy, IntTy, Interner, Region, Substs, Ty, TyKind, UintTy,
 };
 use ena::unify::{InPlace, InPlaceUnificationTable, NoError, Snapshot, UnifyKey, UnifyValue};
 
@@ -122,6 +124,11 @@ pub struct InferCtxt {
     ints: InPlaceUnificationTable<IntVid>,
     floats: InPlaceUnificationTable<FloatVid>,
     consts: InPlaceUnificationTable<ConstVid>,
+    /// How many lifetimes [`InferCtxt::new_region`] has made.
+    regions: u32,
+    /// The lifetime made for the least upper bound (`true`) or greatest
+    /// lower bound of two others: one per pair, as rustc's.
+    combined: Vec<(bool, Region, Region, Region)>,
 }
 
 impl InferCtxt {
@@ -368,7 +375,7 @@ impl InferCtxt {
         }
     }
 
-    fn bind(&mut self, interner: &mut Interner, var: u32, ty: Ty) -> Result<(), Mismatch> {
+    pub fn bind(&mut self, interner: &mut Interner, var: u32, ty: Ty) -> Result<(), Mismatch> {
         if self.occurs(interner, var, ty) {
             return Err(Mismatch);
         }

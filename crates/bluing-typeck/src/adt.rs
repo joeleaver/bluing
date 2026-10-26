@@ -100,17 +100,7 @@ impl FnCtxt<'_, '_> {
     ) -> Ty {
         let ty = self.cx.items.fields[&owner][index];
         let ty = subst(&mut self.cx.interner, ty, substs);
-        let ty = self.erase_regions(ty);
         self.normalize(ty, range)
-    }
-
-    /// [`Self::field_ty`] once the body's types are final: associated types
-    /// are normalized as far as possible, and nothing more is required.
-    pub fn final_field_ty(&mut self, owner: FieldOwner, index: usize, substs: Substs) -> Ty {
-        let ty = self.cx.items.fields[&owner][index];
-        let ty = subst(&mut self.cx.interner, ty, substs);
-        let ty = self.erase_regions(ty);
-        self.solver().normalize(ty, 0).0
     }
 
     pub fn check_field_visible(
@@ -181,7 +171,6 @@ impl FnCtxt<'_, '_> {
                     }
                     _ => unreachable!("matched above"),
                 };
-                let ty = self.erase_regions(ty);
                 self.register_wf(ty, range);
                 return match self.kind(ty) {
                     TyKind::Adt(AdtId::Struct(id), substs) => Some(Named {

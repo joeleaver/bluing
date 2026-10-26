@@ -33,22 +33,22 @@ impl FnCtxt<'_, '_> {
             prefix.extend_from_slice(&self.cx.interner.args(fresh)[own_start..]);
             return self.cx.interner.substs(prefix);
         };
+        let first_region = self.infer.region_count();
         let infer = &mut self.infer;
         let mut new_var = |interner: &mut bluing_ty::ty::Interner| infer.new_ty_var(interner);
         let mut cx = LowerCtx::new(
             self.body.file,
             PathSource::Body(self.body),
             Some(&self.generics),
-            RegionMode::Erased,
+            RegionMode::Infer(first_region),
             Placeholder::Infer(&mut new_var),
         );
         let substs = self
             .cx
             .generic_args(&mut cx, owner, Some(args), range, prefix);
-        let substs = bluing_ty::fold::fold_substs(
-            &mut bluing_ty::fold::EraseRegions(&mut self.cx.interner),
-            substs,
-        );
+        let regions = cx.next_anon;
+        drop(cx);
+        self.infer.reserve_regions(regions);
         // Types written in the arguments must be well-formed too.
         for arg in self.cx.interner.args(substs).to_vec() {
             if let GenericArg::Ty(ty) = arg {

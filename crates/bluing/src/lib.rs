@@ -1,10 +1,12 @@
 //! The Bluing compiler driver. [`check`] runs every phase on a script crate:
-//! loading and parsing, name resolution, body lowering, signature types, and
-//! type checking of bodies.
+//! loading and parsing, name resolution, body lowering, signature types,
+//! type checking of bodies, and, for a crate without errors, building the
+//! MIR of every body.
 //!
 //! The standard library is embedded; hosts only supply the script's files.
 
 use bluing_base::Diagnostic;
+use bluing_hir::body::BodyOwner;
 use bluing_hir::hir::Loc;
 use bluing_hir::{CrateData, CrateGraph, CrateKind, Files, Layered, Name};
 
@@ -57,7 +59,10 @@ pub fn check(
     } else {
         vec![script]
     };
-    bluing_typeck::typeck(&mut types, &analysis.bodies, &crates);
+    let results = bluing_typeck::typeck(&mut types, &analysis.bodies, &crates);
+    if analysis.diagnostics.is_empty() && types.diagnostics.is_empty() {
+        build_mir(&mut types, &analysis.bodies, &results);
+    }
     let mut diagnostics = analysis.diagnostics.clone();
     diagnostics.extend(types.diagnostics);
     let mut diagnostics = report_expansions_at_derives(&analysis.files, diagnostics);
@@ -66,6 +71,28 @@ pub fn check(
         files: analysis.files,
         diagnostics,
     })
+}
+
+/// Builds and validates the MIR of every body type checking checked. A body
+/// that does not validate is a bug in MIR building.
+fn build_mir(
+    cx: &mut bluing_ty::TyCx<'_>,
+    bodies: &std::collections::BTreeMap<BodyOwner, bluing_hir::body::Body>,
+    results: &std::collections::BTreeMap<BodyOwner, bluing_typeck::TypeckResults>,
+) {
+    for (owner, results) in results {
+        let body = &bodies[owner];
+        let scopes = bluing_mir::scope::scope_tree(body);
+        let (thir, root) = bluing_mir::thir::build_thir(cx, bodies, body, results, &scopes);
+        let mut env = bluing_typeck::BodyEnv::new(cx, *owner);
+        let mir = bluing_mir::build_mir(cx, &mut env, body, &thir, root, &scopes);
+        let problems = bluing_mir::mir::validate(&mir, cx, &mut env);
+        assert!(
+            problems.is_empty(),
+            "the MIR built for {owner:?} is invalid: {problems:#?}\n{}",
+            bluing_mir::mir::print_body(&mir, cx, Some(env.generics()))
+        );
+    }
 }
 
 /// Moves the problems found in the impls derives generate to the derives

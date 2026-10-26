@@ -1,0 +1,89 @@
+fn f(_1: u8, _2: i32, _3: u32) -> i32 {
+    debug x => _1;
+    debug y => _2;
+    debug s => _3;
+    debug a => _4;
+    debug b => _7;
+    let mut _0: i32;
+    let _4: u8;
+    let mut _5: u8;
+    let mut _6: (u8, bool);
+    let _7: i32;
+    let mut _8: i32;
+    let mut _9: bool;
+    let mut _10: i32;
+    let mut _11: i32;
+    let mut _12: u8;
+    let mut _13: i32;
+    let mut _14: bool;
+    let mut _15: bool;
+    let mut _16: bool;
+    let mut _17: bool;
+    let mut _18: u32;
+    let mut _19: bool;
+
+    bb0: {
+        StorageLive(_4);
+        StorageLive(_5);
+        _5 = copy _1;
+        _6 = AddWithOverflow(copy _5, const 1_u8);
+        assert(!move (_6.1: bool), "attempt to compute `{} + {}`, which would overflow", move _5, const 1_u8) -> [success: bb1, unwind: bb6];
+    }
+
+    bb1: {
+        _4 = move (_6.0: u8);
+        StorageDead(_5);
+        FakeRead(ForLet(None), _4);
+        StorageLive(_7);
+        StorageLive(_8);
+        _8 = copy _2;
+        _9 = Eq(copy _8, const i32::MIN);
+        assert(!move _9, "attempt to negate `{}`, which would overflow", copy _8) -> [success: bb2, unwind: bb6];
+    }
+
+    bb2: {
+        _7 = Neg(move _8);
+        StorageDead(_8);
+        FakeRead(ForLet(None), _7);
+        StorageLive(_10);
+        StorageLive(_11);
+        StorageLive(_12);
+        _12 = copy _4;
+        _11 = move _12 as i32 (IntToInt);
+        StorageDead(_12);
+        StorageLive(_13);
+        _13 = copy _7;
+        _14 = Eq(copy _13, const 0_i32);
+        assert(!move _14, "attempt to divide `{}` by zero", copy _11) -> [success: bb3, unwind: bb6];
+    }
+
+    bb3: {
+        _15 = Eq(copy _13, const -1_i32);
+        _16 = Eq(copy _11, const i32::MIN);
+        _17 = BitAnd(move _15, move _16);
+        assert(!move _17, "attempt to compute `{} / {}`, which would overflow", copy _11, copy _13) -> [success: bb4, unwind: bb6];
+    }
+
+    bb4: {
+        _10 = Div(move _11, move _13);
+        StorageDead(_13);
+        StorageDead(_11);
+        StorageLive(_18);
+        _18 = copy _3;
+        _19 = Lt(copy _18, const 32_u32);
+        assert(move _19, "attempt to shift left by `{}`, which would overflow", copy _18) -> [success: bb5, unwind: bb6];
+    }
+
+    bb5: {
+        _0 = Shl(move _10, move _18);
+        StorageDead(_18);
+        StorageDead(_10);
+        StorageDead(_7);
+        StorageDead(_4);
+        return;
+    }
+
+    bb6 (cleanup): {
+        resume;
+    }
+}

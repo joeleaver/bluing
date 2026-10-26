@@ -7,7 +7,7 @@ mod block;
 mod expr;
 mod pat;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use bluing_hir::body::{Body, BodyOwner, ExprId as HirExprId};
 use bluing_hir::hir::{AssocItem, Fields};
@@ -30,12 +30,21 @@ pub fn build_thir(
     results: &TypeckResults,
     scopes: &ScopeTree,
 ) -> (Thir, ExprId) {
+    let cast_operands = body
+        .exprs
+        .iter()
+        .filter_map(|(_, expr)| match expr {
+            bluing_hir::body::Expr::Cast { expr, .. } => Some(*expr),
+            _ => None,
+        })
+        .collect();
     let mut builder = Builder {
         cx,
         bodies,
         body,
         results,
         scopes,
+        cast_operands,
         thir: Thir::default(),
     };
     builder.params();
@@ -49,6 +58,8 @@ struct Builder<'a, 'cx> {
     body: &'a Body,
     results: &'a TypeckResults,
     scopes: &'a ScopeTree,
+    /// The operands of `as` casts, whose pointer coercions the code wrote.
+    cast_operands: HashSet<HirExprId>,
     thir: Thir,
 }
 

@@ -85,7 +85,7 @@ impl FnCtxt<'_, '_> {
         adjustment.borrow = pick.autoref.map(AutoBorrow::Ref);
         adjustment.two_phase = pick.autoref == Some(Mutability::Mut);
         if pick.unsize {
-            adjustment.pointer.push(PointerCoercion::Unsize);
+            adjustment.pointer = Some(PointerCoercion::Unsize);
             adjustment.target = Some(pick.receiver);
         }
         if pick.autoref == Some(Mutability::Mut) {
@@ -188,7 +188,8 @@ impl FnCtxt<'_, '_> {
                 let wanted = match autoref {
                     None => step,
                     Some(mutability) => {
-                        self.intern(TyKind::Ref(bluing_ty::ty::Region::Erased, step, mutability))
+                        let region = self.infer.new_region();
+                        self.intern(TyKind::Ref(region, step, mutability))
                     }
                 };
                 let pick = |method, source| Pick {

@@ -18,6 +18,7 @@ pub mod lower;
 mod params;
 pub mod predicates;
 pub mod ty;
+pub mod variance;
 
 pub use coherence::{SimplifiedType, TraitRef};
 pub use collect::ItemTypes;
@@ -53,6 +54,8 @@ pub struct TyCx<'a> {
     param_bounds_in_progress: std::collections::BTreeSet<GenericParamId>,
     impl_trait_refs_lowered: std::collections::BTreeSet<ImplId>,
     default_state: BTreeMap<GenericParamId, collect::Lazy<ty::GenericArg>>,
+    /// The variances of every struct, enum and function, once asked for.
+    variances: Option<BTreeMap<bluing_hir::GenericOwner, Vec<variance::Variance>>>,
     /// Diagnostics reported so far.
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -75,6 +78,7 @@ pub fn collect<'a>(analysis: &'a Analysis, graph: &'a CrateGraph) -> TyCx<'a> {
         param_bounds_in_progress: Default::default(),
         impl_trait_refs_lowered: Default::default(),
         default_state: BTreeMap::new(),
+        variances: None,
         diagnostics: Vec::new(),
     };
     cx.collect_items();

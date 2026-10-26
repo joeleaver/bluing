@@ -155,7 +155,7 @@ fn conditions_drop_their_temporaries_before_the_branches() {
         };
         assert_eq!(
             tree.temporary_scope(t),
-            Some(Scope::node(ScopeNode::DropTemps(*condition)))
+            Some(Scope::node(ScopeNode::Expr(*condition)))
         );
     });
 }
@@ -243,4 +243,42 @@ fn constants_extend_borrowed_temporaries_to_the_end_of_the_program() {
     let tree = scope_tree(body);
     let t = call_of(body, "t");
     assert_eq!(tree.temporary_scope(t), None);
+}
+
+#[test]
+fn guard_bindings_and_temporaries_live_in_the_guard_scope() {
+    tree(
+        "pub fn f(o: Option<u8>) -> u8 { match o { Some(y) if let 1 = *id(&t()) => y, _ => 0 } }",
+        "f",
+        |body, tree| {
+            let t = call_of(body, "t");
+            let Some((matched, _)) = body
+                .exprs
+                .iter()
+                .find(|(_, e)| matches!(e, Expr::Match { .. }))
+            else {
+                panic!("a match")
+            };
+            let guard = Scope {
+                node: ScopeNode::Arm {
+                    match_expr: matched,
+                    index: 0,
+                },
+                data: ScopeData::MatchGuard,
+            };
+            assert_eq!(tree.temporary_scope(t), Some(guard));
+            let (y, _) = body
+                .locals
+                .iter()
+                .find(|(_, local)| local.name.as_str() == "y")
+                .expect("a binding");
+            assert_eq!(
+                tree.var_scope(y),
+                Some(Scope::node(ScopeNode::Arm {
+                    match_expr: matched,
+                    index: 0
+                }))
+            );
+        },
+    );
 }

@@ -265,7 +265,8 @@ impl FnCtxt<'_, '_> {
         } else {
             Mutability::Not
         };
-        self.intern(TyKind::Ref(Region::Erased, inner_ty, mutability))
+        let region = self.infer.new_region();
+        self.intern(TyKind::Ref(region, inner_ty, mutability))
     }
 }
 

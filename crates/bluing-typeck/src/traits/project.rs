@@ -84,9 +84,11 @@ impl Solver<'_, '_> {
                 // A missing item was reported with the impl.
                 let ty = match value {
                     Some(value) => {
+                        // The impl's lifetimes are new, as its other
+                        // arguments are.
                         let ty = self.cx.alias_ty(value);
-                        let ty = bluing_ty::fold::subst(&mut self.cx.interner, ty, substs);
-                        bluing_ty::fold::erase_regions(&mut self.cx.interner, ty)
+                        let ty = self.infer.instantiate_regions(&mut self.cx.interner, &[ty])[0];
+                        bluing_ty::fold::subst(&mut self.cx.interner, ty, substs)
                     }
                     None => self.cx.interner.error(),
                 };

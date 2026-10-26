@@ -1,0 +1,8 @@
+// `while`, a `loop` with a value, a labeled block.
+// mir: f
+pub fn f(n: u8) -> u8 {
+    let mut i = 0;
+    while i < n { i += 1; }
+    let v = loop { if i > 3 { break i; } i += 2; };
+    'a: { if v == 2 { break 'a 7; } 8 }
+}

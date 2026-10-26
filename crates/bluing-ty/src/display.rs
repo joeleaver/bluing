@@ -47,7 +47,7 @@ impl TyDisplay<'_> {
                 self.param(f, index.0)?;
                 write!(f, " ")
             }
-            Region::Anon(_) | Region::Erased | Region::Error => Ok(()),
+            Region::Anon(_) | Region::Erased | Region::Infer(_) | Region::Error => Ok(()),
         }
     }
 

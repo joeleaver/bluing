@@ -1,0 +1,6 @@
+// `let ... else` with a refutable pattern.
+// mir: f
+pub fn f(o: Option<(u8, u8)>) -> u8 {
+    let Some((a, 1..=3)) = o else { return 0 };
+    a
+}

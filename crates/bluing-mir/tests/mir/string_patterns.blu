@@ -1,0 +1,5 @@
+// String constants compared with `PartialEq`, byte strings and slice patterns.
+// mir: f
+pub fn f(s: &str, b: &[u8]) -> u8 {
+    match s { "ab" => 1, _ => match b { b"xy" => 2, [first, .., 0] => *first, _ => 0 } }
+}

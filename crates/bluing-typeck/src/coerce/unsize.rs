@@ -43,10 +43,10 @@ impl FnCtxt<'_, '_> {
                     .into_iter()
                     .collect(),
                 borrow,
-                pointer: vec![PointerCoercion::Unsize],
+                pointer: Some(PointerCoercion::Unsize),
                 ..Adjustment::default()
             },
-            requires: Vec::new(),
+            ..Coercion::default()
         })
     }
 

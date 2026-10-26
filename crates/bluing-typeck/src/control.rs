@@ -4,7 +4,7 @@
 use bluing_base::Code;
 use bluing_hir::body::{Block, BreakTarget, ExprId, LoopSource, Stmt};
 use bluing_ty::lower::{LowerCtx, PathSource, Placeholder, RegionMode};
-use bluing_ty::ty::{Ty, TyKind};
+use bluing_ty::ty::{Mutability, Ty, TyKind};
 
 use crate::coerce::CoerceMany;
 use crate::fn_ctxt::{Breakable, Expectation, FnCtxt};
@@ -80,19 +80,30 @@ impl FnCtxt<'_, '_> {
                 else_branch,
                 ..
             } => {
-                let declared = ty.as_ref().map(|ty| self.lower_body_ty(ty));
-                let init_ty = init.map(|init| match declared {
-                    Some(declared) => {
-                        let ty = self.check_expr_with(init, Expectation::Has(declared));
-                        self.coerce(init, ty, declared);
-                        declared
-                    }
-                    None => self.check_expr(init),
-                });
-                let ty = match declared.or(init_ty) {
-                    Some(ty) => ty,
+                // As in rustc: the pattern matches a value of the written
+                // type or a new variable, which the initializer coerces to;
+                // a pattern that binds by `ref` takes the initializer's own
+                // type instead (it is not coerced).
+                let ty = match ty {
+                    Some(ty) => self.lower_body_ty(ty),
                     None => self.new_var(),
                 };
+                if let Some(init) = *init {
+                    match self.explicit_ref_binding(*pat) {
+                        Some(mutability) => {
+                            let init_ty = self.check_expr(init);
+                            if mutability == Mutability::Mut {
+                                self.mark_mutable_place(init);
+                            }
+                            let range = self.expr_range(init);
+                            self.demand_eq(range, ty, init_ty);
+                        }
+                        None => {
+                            let init_ty = self.check_expr_with(init, Expectation::Has(ty));
+                            self.coerce(init, init_ty, ty);
+                        }
+                    }
+                }
                 self.check_pat_top(*pat, ty);
                 if let Some(else_branch) = *else_branch {
                     let outer = self.diverges;
@@ -113,18 +124,46 @@ impl FnCtxt<'_, '_> {
         }
     }
 
+    /// The mutability of the explicit `ref` bindings of a pattern, if it
+    /// has any: `Mut` if one is `ref mut`.
+    fn explicit_ref_binding(&self, pat: bluing_hir::body::PatId) -> Option<Mutability> {
+        let body = self.body;
+        let mut found = match &body.pats[pat] {
+            bluing_hir::body::Pat::Bind { annotation, .. } if annotation.by_ref => {
+                Some(if annotation.mutable {
+                    Mutability::Mut
+                } else {
+                    Mutability::Not
+                })
+            }
+            _ => None,
+        };
+        body.walk_child_pats(pat, |child| {
+            found = match (found, self.explicit_ref_binding(child)) {
+                (Some(Mutability::Mut), _) | (_, Some(Mutability::Mut)) => Some(Mutability::Mut),
+                (Some(m), _) | (None, Some(m)) => Some(m),
+                (None, None) => None,
+            };
+        });
+        found
+    }
+
     /// Lowers a type written in the body, where `_` is inferred.
     pub fn lower_body_ty(&mut self, ty: &bluing_hir::hir::TypeRef) -> Ty {
+        let first_region = self.infer.region_count();
         let infer = &mut self.infer;
         let mut fresh = |interner: &mut bluing_ty::ty::Interner| infer.new_ty_var(interner);
         let mut cx = LowerCtx::new(
             self.body.file,
             PathSource::Body(self.body),
             Some(&self.generics),
-            RegionMode::Erased,
+            RegionMode::Infer(first_region),
             Placeholder::Infer(&mut fresh),
         );
         let lowered = self.cx.lower_ty(&mut cx, ty);
+        let regions = cx.next_anon;
+        drop(cx);
+        self.infer.reserve_regions(regions);
         let lowered = self.normalize(lowered, ty.range);
         self.register_wf(lowered, ty.range);
         lowered
@@ -151,8 +190,10 @@ impl FnCtxt<'_, '_> {
                 unit
             }
             Some(else_branch) => {
-                let mut coerce = CoerceMany::new(self, expected.only_has_type());
+                // As rustc: the branches coerce to the expected type unless
+                // it is still unknown, then to a new variable.
                 let expected = self.adjust_for_branches(expected);
+                let mut coerce = CoerceMany::new(self, expected.only_has_type());
                 let then_ty = self.check_expr_with(then_branch, expected);
                 let then_diverges = std::mem::replace(&mut self.diverges, false);
                 let range = self.expr_range(then_branch);
@@ -231,17 +272,28 @@ impl FnCtxt<'_, '_> {
         self.intern(TyKind::Never)
     }
 
+    /// A value the function returns: a `return`'s, or the body's. As in
+    /// rustc, every one coerces into the function's [`CoerceMany`] for its
+    /// return type, in the order they are checked.
+    pub fn check_return_or_body_tail(&mut self, value: ExprId) {
+        let ret = self.ret_ty.expect("in a function");
+        let ty = self.check_expr_with(value, Expectation::Has(ret));
+        let range = self.expr_range(value);
+        let mut coercion = self.ret_coercion.take().expect("in a function");
+        coercion.push(self, Some(value), ty, range);
+        self.ret_coercion = Some(coercion);
+    }
+
     pub fn check_return(&mut self, expr: ExprId, value: Option<ExprId>) -> Ty {
-        if let Some(ret) = self.ret_ty {
+        if self.ret_coercion.is_some() {
             match value {
-                Some(value) => {
-                    let ty = self.check_expr_with(value, Expectation::Has(ret));
-                    self.coerce(value, ty, ret);
-                }
+                Some(value) => self.check_return_or_body_tail(value),
                 None => {
                     let unit = self.cx.interner.unit();
                     let range = self.expr_range(expr);
-                    self.demand_eq(range, ret, unit);
+                    let mut coercion = self.ret_coercion.take().expect("checked above");
+                    coercion.push(self, None, unit, range);
+                    self.ret_coercion = Some(coercion);
                 }
             }
         } else if let Some(value) = value {

@@ -12,7 +12,7 @@ use bluing_ty::ty::{FnSig, Ty, TyKind};
 
 use super::Coercion;
 use crate::fn_ctxt::FnCtxt;
-use crate::results::PointerCoercion;
+use crate::results::{PointerCoercion, Safety};
 
 /// Collects values that must all coerce to one type: the expected type,
 /// or, without one, a fresh type variable (as in rustc), which the first
@@ -87,7 +87,10 @@ impl CoerceMany {
 
 impl FnCtxt<'_, '_> {
     /// The common type of earlier values `prev` (of type `prev_ty`) and
-    /// `new`, adjusting them to it, or `None` if there is none.
+    /// `new`, adjusting them to it, or `None` if there is none: rustc's
+    /// least upper bound coercion. The new value coerces to the earlier
+    /// ones' type if it can (and is not adjusted already), or else the
+    /// earlier ones, adjusted only by reborrows yet, to its type.
     fn coercion_lub(
         &mut self,
         prev: &[ExprId],
@@ -101,12 +104,13 @@ impl FnCtxt<'_, '_> {
         {
             return self.reify_both(prev, prev_ty, new, new_ty);
         }
-        if let Some(coercion) = self.try_coerce(new_ty, prev_ty, new_range) {
-            self.apply_coercion(new, coercion, prev_ty, new_range);
-            return Some(prev_ty);
+        if self.results.adjustments.get(new).is_none()
+            && let Some(coercion) = self.try_coerce_lub(new_ty, prev_ty, new_range)
+        {
+            let target = coercion.coerced.unwrap_or(prev_ty);
+            self.apply_coercion(new, coercion, target, new_range);
+            return Some(target);
         }
-        // The earlier values may coerce to the new type instead, if nothing
-        // but reborrows adjusted them yet.
         for &expr in prev {
             let unadjusted = match self.results.adjustments.get(expr).cloned() {
                 None => true,
@@ -116,7 +120,7 @@ impl FnCtxt<'_, '_> {
                     let kind = self.kind(ty);
                     let coercion = Coercion {
                         adjustment,
-                        requires: Vec::new(),
+                        ..Coercion::default()
                     };
                     coercion.is_identity() || coercion.is_reborrow_of(kind)
                 }
@@ -125,7 +129,8 @@ impl FnCtxt<'_, '_> {
                 return None;
             }
         }
-        let coercion = self.try_coerce(prev_ty, new_ty, new_range)?;
+        let coercion = self.try_coerce_lub(prev_ty, new_ty, new_range)?;
+        let target = coercion.coerced.unwrap_or(new_ty);
         let adjusted: Vec<ExprId> = prev
             .iter()
             .copied()
@@ -138,9 +143,17 @@ impl FnCtxt<'_, '_> {
             if index > 0 {
                 coercion.requires.clear();
             }
-            self.apply_coercion(expr, coercion, new_ty, range);
+            self.apply_coercion(expr, coercion, target, range);
         }
-        Some(new_ty)
+        Some(target)
+    }
+
+    /// [`Self::try_coerce`] finding the least upper bound.
+    fn try_coerce_lub(&mut self, a: Ty, b: Ty, range: TextRange) -> Option<Coercion> {
+        let outer = std::mem::replace(&mut self.coerce_lub, true);
+        let coercion = self.try_coerce(a, b, range);
+        self.coerce_lub = outer;
+        coercion
     }
 
     /// Two different function items become function pointers of their
@@ -162,21 +175,17 @@ impl FnCtxt<'_, '_> {
         if !self.unify_or_rollback(pointer, new_pointer) {
             return None;
         }
-        let coercion = |sig: FnSig| {
-            let mut pointer = vec![PointerCoercion::ReifyFnPointer];
-            if is_unsafe && !sig.is_unsafe {
-                pointer.push(PointerCoercion::UnsafeFnPointer);
-            }
-            Coercion::pointer(pointer)
-        };
+        // Each reified straight to the common pointer, `unsafe` if either
+        // function is.
+        let coercion = Coercion::pointer(PointerCoercion::ReifyFnPointer(Safety::of(is_unsafe)));
         for &expr in prev {
             if self.is_never_coerced(expr) {
                 continue;
             }
             let range = self.coercion_range(expr);
-            self.apply_coercion(expr, coercion(prev_sig), pointer, range);
+            self.apply_coercion(expr, coercion.clone(), pointer, range);
         }
-        self.apply_coercion(new, coercion(new_sig), pointer, range);
+        self.apply_coercion(new, coercion, pointer, range);
         Some(pointer)
     }
 

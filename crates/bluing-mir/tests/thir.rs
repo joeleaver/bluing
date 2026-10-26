@@ -109,8 +109,7 @@ Block: u8
     Loop: ()
       Block: ()
         If: ()
-          Use: bool
-            VarRef 0: bool
+          VarRef 0: bool
           NeverToAny: ()
             Block: !
               Stmt
@@ -118,19 +117,19 @@ Block: u8
           NeverToAny: ()
             Block: !
               Stmt
-                Break: !
+                NeverToAny: ()
+                  Break: !
   Let
     PatBinding 1 Move: u8
     If: u8
-      Use: bool
-        VarRef 0: bool
+      VarRef 0: bool
       Block: u8
         NeverToAny: u8
           Return: !
             Literal Int { value: 2, suffix: None }: u8
       Block: u8
         Deref: u8
-          StaticRef: &'static u8
+          StaticRef: &u8
   VarRef 1: u8",
     );
 }
@@ -174,9 +173,7 @@ Scope Destruction
           If: ()
             Scope Destruction
               Scope Node
-                Use: bool
-                  Scope Node
-                    VarRef 0: bool
+                VarRef 0: bool
             Scope Destruction
               Scope Node
                 Block: ()

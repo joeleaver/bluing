@@ -215,7 +215,7 @@ impl MatchCx<'_, '_, '_> {
                     .into_iter()
                     .map(|variant| {
                         let owner = FieldOwner::Variant(variant);
-                        (variant, self.fields_uninhabited(owner, substs, false))
+                        (variant, self.variant_uninhabited(owner, substs))
                     })
                     .collect();
                 CtorSet::Variants(variants)

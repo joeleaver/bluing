@@ -55,8 +55,10 @@ pub enum RegionMode {
     FnOutput(Option<Region>),
     /// Impl headers: each is a new anonymous lifetime.
     Fresh,
-    /// Inside bodies, where lifetimes are left for borrow checking.
-    Erased,
+    /// Inside bodies, while type checking them: each elided lifetime a new
+    /// [`Region::Infer`], numbered from this one on (counted by
+    /// [`LowerCtx::next_anon`]).
+    Infer(u32),
 }
 
 /// What `_` means here.
@@ -271,7 +273,11 @@ impl TyCx<'_> {
                 cx.next_anon += 1;
                 region
             }
-            RegionMode::Erased => Region::Erased,
+            RegionMode::Infer(first) => {
+                let region = Region::Infer(first + cx.next_anon);
+                cx.next_anon += 1;
+                region
+            }
         }
     }
 

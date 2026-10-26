@@ -219,8 +219,9 @@ impl FnCtxt<'_, '_> {
         }
     }
 
-    /// A fully resolved type; anything still unknown becomes an error type
-    /// (and was reported).
+    /// A fully resolved type, its lifetimes erased (left for borrow
+    /// checking); anything still unknown becomes an error type (and was
+    /// reported).
     fn final_ty(&mut self, ty: Ty) -> Ty {
         let resolved = self.resolve(ty);
         let mut has_var = !unknown_vars(&self.cx.interner, resolved).is_empty();
@@ -230,7 +231,7 @@ impl FnCtxt<'_, '_> {
         if has_var {
             self.cx.interner.error()
         } else {
-            resolved
+            self.erase_regions(resolved)
         }
     }
 
@@ -246,7 +247,7 @@ impl FnCtxt<'_, '_> {
                     Const::Infer(_) => GenericArg::Const(Const::Error),
                     value => GenericArg::Const(value),
                 },
-                region => region,
+                GenericArg::Region(_) => GenericArg::Region(bluing_ty::ty::Region::Erased),
             })
             .collect();
         self.cx.interner.substs(args)

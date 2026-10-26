@@ -1,0 +1,208 @@
+fn f(_1: u8) -> u8 {
+    debug n => _1;
+    debug i => _2;
+    debug v => _12;
+    let mut _0: u8;
+    let mut _2: u8;
+    let _3: ();
+    let mut _4: ();
+    let mut _5: bool;
+    let mut _6: u8;
+    let mut _7: u8;
+    let mut _8: (u8, bool);
+    let mut _9: !;
+    let _10: ();
+    let mut _11: !;
+    let _12: u8;
+    let _13: ();
+    let mut _14: bool;
+    let mut _15: u8;
+    let mut _16: !;
+    let mut _17: (u8, bool);
+    let _18: ();
+    let mut _19: bool;
+    let mut _20: u8;
+    let mut _21: !;
+
+    bb0: {
+        StorageLive(_2);
+        _2 = const 0_u8;
+        FakeRead(ForLet(None), _2);
+        StorageLive(_3);
+        goto -> bb1;
+    }
+
+    bb1: {
+        falseUnwind -> [real: bb2, unwind: bb30];
+    }
+
+    bb2: {
+        StorageLive(_5);
+        StorageLive(_6);
+        _6 = copy _2;
+        StorageLive(_7);
+        _7 = copy _1;
+        _5 = Lt(move _6, move _7);
+        switchInt(move _5) -> [0: bb4, otherwise: bb3];
+    }
+
+    bb3: {
+        StorageDead(_7);
+        StorageDead(_6);
+        _8 = AddWithOverflow(copy _2, const 1_u8);
+        assert(!move (_8.1: bool), "attempt to compute `{} + {}`, which would overflow", copy _2, const 1_u8) -> [success: bb5, unwind: bb30];
+    }
+
+    bb4: {
+        goto -> bb6;
+    }
+
+    bb5: {
+        _2 = move (_8.0: u8);
+        _4 = const ();
+        goto -> bb10;
+    }
+
+    bb6: {
+        StorageDead(_7);
+        StorageDead(_6);
+        StorageLive(_10);
+        _3 = const ();
+        goto -> bb11;
+    }
+
+    bb7: {
+        unreachable;
+    }
+
+    bb8: {
+        StorageDead(_10);
+        unreachable;
+    }
+
+    bb9: {
+        goto -> bb10;
+    }
+
+    bb10: {
+        StorageDead(_5);
+        goto -> bb1;
+    }
+
+    bb11: {
+        StorageDead(_10);
+        StorageDead(_5);
+        StorageDead(_3);
+        StorageLive(_12);
+        goto -> bb12;
+    }
+
+    bb12: {
+        falseUnwind -> [real: bb13, unwind: bb30];
+    }
+
+    bb13: {
+        StorageLive(_13);
+        StorageLive(_14);
+        StorageLive(_15);
+        _15 = copy _2;
+        _14 = Gt(move _15, const 3_u8);
+        switchInt(move _14) -> [0: bb15, otherwise: bb14];
+    }
+
+    bb14: {
+        StorageDead(_15);
+        _12 = copy _2;
+        goto -> bb21;
+    }
+
+    bb15: {
+        goto -> bb18;
+    }
+
+    bb16: {
+        unreachable;
+    }
+
+    bb17: {
+        goto -> bb19;
+    }
+
+    bb18: {
+        StorageDead(_15);
+        _13 = const ();
+        goto -> bb19;
+    }
+
+    bb19: {
+        StorageDead(_14);
+        StorageDead(_13);
+        _17 = AddWithOverflow(copy _2, const 2_u8);
+        assert(!move (_17.1: bool), "attempt to compute `{} + {}`, which would overflow", copy _2, const 2_u8) -> [success: bb20, unwind: bb30];
+    }
+
+    bb20: {
+        _2 = move (_17.0: u8);
+        _4 = const ();
+        goto -> bb12;
+    }
+
+    bb21: {
+        StorageDead(_14);
+        StorageDead(_13);
+        FakeRead(ForLet(None), _12);
+        StorageLive(_18);
+        StorageLive(_19);
+        StorageLive(_20);
+        _20 = copy _12;
+        _19 = Eq(move _20, const 2_u8);
+        switchInt(move _19) -> [0: bb23, otherwise: bb22];
+    }
+
+    bb22: {
+        StorageDead(_20);
+        _0 = const 7_u8;
+        goto -> bb28;
+    }
+
+    bb23: {
+        goto -> bb26;
+    }
+
+    bb24: {
+        unreachable;
+    }
+
+    bb25: {
+        goto -> bb27;
+    }
+
+    bb26: {
+        StorageDead(_20);
+        _18 = const ();
+        goto -> bb27;
+    }
+
+    bb27: {
+        StorageDead(_19);
+        StorageDead(_18);
+        _0 = const 8_u8;
+        goto -> bb29;
+    }
+
+    bb28: {
+        StorageDead(_19);
+        StorageDead(_18);
+        goto -> bb29;
+    }
+
+    bb29: {
+        StorageDead(_12);
+        StorageDead(_2);
+        return;
+    }
+
+    bb30 (cleanup): {
+        resume;
+    }
+}

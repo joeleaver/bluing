@@ -4,9 +4,11 @@ use bluing_hir::DefId;
 use bluing_hir::body::{
     BinaryOp, Expr as HirExpr, ExprId as HirExprId, Literal, PathExpr, UnaryOp as HirUnaryOp,
 };
+use bluing_hir::hir::Fields;
 use bluing_hir::resolve::{FieldOwner, Res, SelfTyOf};
-use bluing_ty::ty::{AdtId, CallableId, Mutability, Region, Ty, TyKind};
-use bluing_typeck::{AssocValue, CastKind};
+use bluing_ty::layout;
+use bluing_ty::ty::{AdtId, CallableId, IntTy, Mutability, Region, Ty, TyKind};
+use bluing_typeck::{AssocValue, CastKind, PointerCoercion};
 
 use super::Builder;
 use crate::scope::{Scope, ScopeNode};
@@ -51,7 +53,7 @@ impl Builder<'_, '_> {
                     node: ScopeNode::Expr(*then_branch),
                     data: crate::scope::ScopeData::IfThenRescope,
                 },
-                condition: self.mirror_cond(*condition),
+                condition: self.mirror_expr(*condition),
                 then_branch: self.mirror_expr(*then_branch),
                 else_branch: else_branch.map(|e| self.mirror_expr(e)),
             },
@@ -136,13 +138,7 @@ impl Builder<'_, '_> {
                 },
                 arg: self.mirror_expr(*expr),
             },
-            HirExpr::Cast { expr, .. } => {
-                let source = self.mirror_expr(*expr);
-                match self.results.casts[hir] {
-                    CastKind::Coercion => ExprKind::Use { source },
-                    kind => ExprKind::Cast { kind, source },
-                }
-            }
+            HirExpr::Cast { expr, .. } => self.mirror_cast(hir, *expr),
             HirExpr::Unary { op, expr } => self.mirror_unary(hir, *op, *expr),
             HirExpr::Binary { op, lhs, rhs } => {
                 if let BinaryOp::Logic(op) = op {
@@ -177,6 +173,55 @@ impl Builder<'_, '_> {
                 }
             }
         }
+    }
+
+    /// An `as` cast: a coercion is a use of the coerced value, a reference
+    /// to an array cast to a pointer to its element a pointer coercion,
+    /// and a unit variant cast to an integer its discriminant, converted.
+    fn mirror_cast(&mut self, hir: HirExprId, source: HirExprId) -> ExprKind {
+        match self.results.casts[hir] {
+            CastKind::Coercion => ExprKind::Use {
+                source: self.mirror_expr(source),
+            },
+            CastKind::ArrayPtr => ExprKind::PointerCoercion {
+                cast: PointerCoercion::ArrayToPointer,
+                source: self.mirror_expr(source),
+                is_from_as_cast: true,
+            },
+            CastKind::Enum if let Some(variant) = self.unit_variant_value(source) => {
+                // rustc uses the constant of the last written discriminant
+                // and the offset from it; Bluing's written discriminants
+                // are literals whose values are known (until constant
+                // evaluation makes them constants, see DESIGN.md).
+                let discriminant = self.cx.items.discriminants[variant];
+                let isize = self.cx.interner.intern(TyKind::Int(IntTy::Isize));
+                let mask = (1u128 << layout::POINTER_BITS) - 1;
+                let bits = (discriminant as u128) & mask;
+                let literal = self.expr_for(hir, ExprKind::NonHirLiteral { bits }, isize);
+                ExprKind::Cast {
+                    source: self.push(literal),
+                }
+            }
+            _ => ExprKind::Cast {
+                source: self.mirror_expr(source),
+            },
+        }
+    }
+
+    /// The unit variant `expr` is a path to, if it is one.
+    fn unit_variant_value(&self, expr: HirExprId) -> Option<bluing_hir::VariantId> {
+        let HirExpr::Path(PathExpr::Item(path)) = &self.body.exprs[expr] else {
+            return None;
+        };
+        let variant = match self.results.assoc_values.get(expr) {
+            Some(AssocValue::Variant(id)) => *id,
+            Some(_) => return None,
+            None => match self.body.path_res(path)?.base {
+                Res::Def(DefId::Variant(id)) => id,
+                _ => return None,
+            },
+        };
+        matches!(self.cx.hir.variants[variant].fields, Fields::Unit).then_some(variant)
     }
 
     /// The scope `break` and `continue` name: the loop's, or the labeled
@@ -235,7 +280,7 @@ impl Builder<'_, '_> {
                 let pointer = if is_mut {
                     TyKind::RawPtr(ty, Mutability::Mut)
                 } else {
-                    TyKind::Ref(Region::Static, ty, Mutability::Not)
+                    TyKind::Ref(Region::Erased, ty, Mutability::Not)
                 };
                 let pointer = self.cx.interner.intern(pointer);
                 let static_ref = self.expr_for(hir, ExprKind::StaticRef { id }, pointer);

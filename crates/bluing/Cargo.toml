@@ -10,6 +10,7 @@ repository.workspace = true
 [dependencies]
 bluing-base.workspace = true
 bluing-hir.workspace = true
+bluing-mir.workspace = true
 bluing-std.workspace = true
 bluing-ty.workspace = true
 bluing-typeck.workspace = true

@@ -36,10 +36,6 @@ pub enum ScopeNode {
         match_expr: ExprId,
         index: u32,
     },
-    /// The temporaries of a condition that is not a let chain, which
-    /// rustc's lowering wraps in `DropTemps` (so they are dropped before
-    /// the branches run).
-    DropTemps(ExprId),
     /// The whole body (for its call site and arguments scopes).
     Body,
 }
@@ -56,6 +52,9 @@ pub enum ScopeData {
     /// The `then` branch of an `if`, and its condition: in edition 2024
     /// the condition's temporaries are dropped before the `else` branch.
     IfThenRescope,
+    /// The guard of a match arm and the arm's body after it: where the
+    /// bindings of a guard's `let` live.
+    MatchGuard,
     /// The rest of a block from the `let` statement at this index.
     Remainder(u32),
 }
@@ -128,7 +127,7 @@ impl ScopeTree {
         while let Some(parent) = self.parent(scope) {
             match parent.data {
                 ScopeData::Destruction => return Some(scope),
-                ScopeData::IfThenRescope => return Some(parent),
+                ScopeData::IfThenRescope | ScopeData::MatchGuard => return Some(parent),
                 _ => scope = parent,
             }
         }

@@ -2,7 +2,7 @@
 //! a scope for each node.
 
 use bluing_hir::DefId;
-use bluing_hir::body::{BinaryOp, Body, BodyOwner, Expr, ExprId, LogicOp, Pat, PatId, Stmt};
+use bluing_hir::body::{BinaryOp, Body, BodyOwner, Expr, ExprId, Pat, PatId, Stmt};
 use bluing_hir::resolve::{Res, SelfTyOf};
 
 use super::{Scope, ScopeData, ScopeNode, ScopeTree};
@@ -81,11 +81,15 @@ impl Resolver<'_> {
         }
         match body.owner {
             BodyOwner::Fn(_) => self.resolve_expr(body.root, true),
-            // Only functions drop their temporaries at the end; a constant's
-            // may live to the end of the program, by the rules that extend
-            // a `let` initializer's.
+            // A constant's temporaries are dropped at its end too, but
+            // those the rules that extend a `let` initializer's extend,
+            // which live to the end of the program.
             BodyOwner::Const(_) | BodyOwner::Static(_) => {
                 self.cx.var_parent = None;
+                self.enter_scope(Scope {
+                    node: ScopeNode::Expr(body.root),
+                    data: ScopeData::Destruction,
+                });
                 self.resolve_local(None, Some(body.root));
             }
         }
@@ -224,9 +228,18 @@ impl Resolver<'_> {
                     self.cx.var_parent = self.cx.parent;
                     self.resolve_pat(arm.pat);
                     if let Some(guard) = arm.guard {
+                        // The guard's bindings and temporaries live in a
+                        // scope of their own, through the arm's body, so
+                        // they are dropped before the pattern's bindings.
+                        self.enter_scope(Scope {
+                            node,
+                            data: ScopeData::MatchGuard,
+                        });
+                        self.cx.var_parent = self.cx.parent;
                         self.resolve_cond(guard);
                     }
-                    self.resolve_expr(arm.body, true);
+                    // The arm's scope drops the body's temporaries.
+                    self.resolve_expr(arm.body, false);
                     self.cx = arm_cx;
                 }
             }
@@ -248,31 +261,20 @@ impl Resolver<'_> {
         self.cx = outer;
     }
 
-    /// The condition of an `if` (or a `while`'s) or a match guard. One that
-    /// is not a let chain is wrapped, as rustc's lowering wraps it, in a
-    /// scope that drops its temporaries before the branches run.
+    /// The condition of an `if` (or a `while`'s) or a match guard drops
+    /// its temporaries before the branch runs, but those of a `let`, which
+    /// live into the success branch, and those of `&&` and `||`, whose
+    /// operands drop their own.
     fn resolve_cond(&mut self, condition: ExprId) {
-        if self.is_let_chain(condition) {
-            // A `let`'s temporaries live into the success branch; a chain's
-            // operands are handled by `&&`.
-            return self.resolve_expr(condition, false);
-        }
-        let outer = self.cx;
-        self.enter_node_scope_with_dtor(ScopeNode::DropTemps(condition), true);
-        self.resolve_local(None, Some(condition));
-        self.cx = outer;
-    }
-
-    fn is_let_chain(&self, expr: ExprId) -> bool {
-        match &self.body.exprs[expr] {
-            Expr::Let { .. } => true,
-            Expr::Binary {
-                op: BinaryOp::Logic(LogicOp::And),
-                lhs,
-                rhs,
-            } => self.is_let_chain(*lhs) || self.is_let_chain(*rhs),
-            _ => false,
-        }
+        let terminate = !matches!(
+            self.body.exprs[condition],
+            Expr::Let { .. }
+                | Expr::Binary {
+                    op: BinaryOp::Logic(_),
+                    ..
+                }
+        );
+        self.resolve_expr(condition, terminate);
     }
 
     /// A `let` (or anything with its temporary rules): temporaries the

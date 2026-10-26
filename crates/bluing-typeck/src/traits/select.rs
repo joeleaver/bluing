@@ -6,7 +6,9 @@ use bluing_ty::fold::{EraseRegions, fold_substs, subst_substs};
 use bluing_ty::predicates::Predicate;
 use bluing_ty::ty::{GenericArg, InferTy, TyKind};
 
-use super::{RECURSION_LIMIT, Selection, Solver, fresh_substs, instantiate_predicates};
+use super::{
+    RECURSION_LIMIT, Selection, Solver, fresh_substs, instantiate_predicates_with_regions,
+};
 
 /// A way an obligation could be proved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -229,7 +231,7 @@ impl Solver<'_, '_> {
         self.infer
             .unify_args(&mut self.cx.interner, impl_substs, trait_ref.substs)
             .ok()?;
-        let nested = instantiate_predicates(self.cx, owner, substs);
+        let nested = instantiate_predicates_with_regions(self.cx, owner, substs);
         Some((
             substs,
             nested.into_iter().map(|(nested, _)| nested).collect(),

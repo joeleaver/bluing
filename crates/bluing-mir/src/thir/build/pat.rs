@@ -3,6 +3,7 @@
 
 use std::collections::HashSet;
 
+use bluing_base::TextRange;
 use bluing_hir::DefId;
 use bluing_hir::body::{
     BodyOwner, Expr as HirExpr, ExprId as HirExprId, Literal, LocalId, Pat as HirPat, PatId,
@@ -10,7 +11,7 @@ use bluing_hir::body::{
 };
 use bluing_hir::resolve::{FieldOwner, Res};
 use bluing_ty::layout;
-use bluing_ty::ty::{Ty, TyKind};
+use bluing_ty::ty::{Ty, TyKind, UintTy};
 use bluing_typeck::AssocValue;
 
 use super::Builder;
@@ -46,11 +47,13 @@ impl Builder<'_, '_> {
 
     fn pat_kind(&mut self, pat: PatId, ty: Ty, seen: &mut HashSet<LocalId>) -> PatKind {
         let body = self.body;
+        let range = body.pat_ranges.get(pat).copied().unwrap_or_default();
         match &body.pats[pat] {
             HirPat::Missing => unreachable!("THIR is only built for bodies without errors"),
             HirPat::Wild => PatKind::Wild,
             HirPat::Bind { local, subpat, .. } => PatKind::Binding {
                 local: *local,
+                var_ty: self.results.local_tys[*local],
                 mode: self.results.binding_modes[pat],
                 mutable: body.locals[*local].mutable,
                 subpattern: subpat.map(|sub| Box::new(self.pat(sub, seen))),
@@ -84,13 +87,15 @@ impl Builder<'_, '_> {
             }
             HirPat::Path(expr) => match self.results.pat_owners.get(pat) {
                 Some(&owner) => self.owner_pat(owner, ty, Vec::new()),
-                None => PatKind::Constant {
-                    value: self.const_value(*expr, ty),
-                },
+                None => {
+                    let value = self.const_value(*expr, ty);
+                    self.const_pat(value, ty, range)
+                }
             },
-            HirPat::Lit(expr) => PatKind::Constant {
-                value: self.const_value(*expr, ty),
-            },
+            HirPat::Lit(expr) => {
+                let value = self.const_value(*expr, ty);
+                self.const_pat(value, ty, range)
+            }
             HirPat::Range {
                 start,
                 end,
@@ -168,6 +173,52 @@ impl Builder<'_, '_> {
                     subpatterns,
                 }
             }
+        }
+    }
+
+    /// The pattern a constant of type `ty` is, as rustc makes it: a string
+    /// matches the `str` its reference points to, and a byte string the
+    /// array or slice of its bytes.
+    fn const_pat(&mut self, value: ConstValue, ty: Ty, range: TextRange) -> PatKind {
+        let pointee = match self.cx.interner.kind(ty) {
+            TyKind::Ref(_, pointee, _) => *pointee,
+            _ => return PatKind::Constant { value },
+        };
+        let kind = match value {
+            ConstValue::Str(_) => PatKind::Constant { value },
+            ConstValue::ByteStr(bytes) => {
+                let u8_ty = self.cx.interner.intern(TyKind::Uint(UintTy::U8));
+                let prefix = bytes
+                    .into_iter()
+                    .map(|byte| Pat {
+                        ty: u8_ty,
+                        range,
+                        kind: PatKind::Constant {
+                            value: ConstValue::Int(u128::from(byte)),
+                        },
+                    })
+                    .collect();
+                match self.cx.interner.kind(pointee) {
+                    TyKind::Array(..) => PatKind::Array {
+                        prefix,
+                        slice: None,
+                        suffix: Vec::new(),
+                    },
+                    _ => PatKind::Slice {
+                        prefix,
+                        slice: None,
+                        suffix: Vec::new(),
+                    },
+                }
+            }
+            other => unreachable!("a constant {other:?} of reference type"),
+        };
+        PatKind::Deref {
+            subpattern: Box::new(Pat {
+                ty: pointee,
+                range,
+                kind,
+            }),
         }
     }
 

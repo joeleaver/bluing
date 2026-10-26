@@ -28,7 +28,7 @@ use bluing_ty::TraitRef;
 use bluing_ty::TyCx;
 use bluing_ty::generics::{Generics, ParamKind, generics_of};
 use bluing_ty::predicates::{Clause, Predicate};
-use bluing_ty::ty::{GenericArg, Region, Substs, Ty, TyKind};
+use bluing_ty::ty::{GenericArg, Substs, Ty, TyKind};
 
 use crate::infer::InferCtxt;
 
@@ -88,9 +88,19 @@ impl Fulfillment {
         self.pending.push(obligation);
     }
 
-    /// Whether `obligation` failing at `predicate` is new, to report.
-    fn first_failure(&mut self, obligation: &Obligation, predicate: Predicate) -> bool {
-        let key = (predicate, obligation.file, obligation.range);
+    /// Whether `obligation` failing at `predicate` is new, to report (as
+    /// far as types go: lifetimes do not tell failures apart).
+    fn first_failure(
+        &mut self,
+        cx: &mut TyCx<'_>,
+        obligation: &Obligation,
+        predicate: Predicate,
+    ) -> bool {
+        let key = (
+            predicate.erase_regions(cx),
+            obligation.file,
+            obligation.range,
+        );
         if self.reported.contains(&key) {
             return false;
         }
@@ -119,13 +129,13 @@ impl Fulfillment {
                     Selection::Ambiguous => self.pending.push(obligation),
                     Selection::Unsatisfied => {
                         progress = true;
-                        if self.first_failure(&obligation, predicate) {
+                        if self.first_failure(solver.cx, &obligation, predicate) {
                             solver.report_unsatisfied(&obligation, predicate);
                         }
                     }
                     Selection::Overflow => {
                         progress = true;
-                        if self.first_failure(&obligation, predicate) {
+                        if self.first_failure(solver.cx, &obligation, predicate) {
                             solver.report_overflow(&obligation, predicate);
                         }
                     }
@@ -207,14 +217,14 @@ impl Solver<'_, '_> {
 }
 
 /// Fresh arguments for the generic parameters of `owner` (its parents'
-/// included): erased lifetimes, and new type and constant variables.
+/// included): new lifetimes, and new type and constant variables.
 pub fn fresh_substs(cx: &mut TyCx<'_>, infer: &mut InferCtxt, owner: GenericOwner) -> Substs {
     let generics = generics_of(cx.hir, owner);
     let args = generics
         .params
         .iter()
         .map(|param| match param.kind {
-            ParamKind::Lifetime => GenericArg::Region(Region::Erased),
+            ParamKind::Lifetime => GenericArg::Region(infer.new_region()),
             ParamKind::Type { .. } => GenericArg::Ty(infer.new_ty_var(&mut cx.interner)),
             ParamKind::Const { .. } => GenericArg::Const(infer.new_const_var()),
         })
@@ -230,7 +240,18 @@ pub fn instantiate_predicates(
     substs: Substs,
 ) -> Vec<(Predicate, TextRange)> {
     let clauses = cx.predicates_with_parents(owner);
-    instantiate_clauses(cx, clauses, substs)
+    instantiate_clauses(cx, clauses, substs, true)
+}
+
+/// [`instantiate_predicates`] keeping the lifetimes, as type checking a
+/// body does: they may flow into its types (a projection's value).
+pub fn instantiate_predicates_with_regions(
+    cx: &mut TyCx<'_>,
+    owner: GenericOwner,
+    substs: Substs,
+) -> Vec<(Predicate, TextRange)> {
+    let clauses = cx.predicates_with_parents(owner);
+    instantiate_clauses(cx, clauses, substs, false)
 }
 
 /// The predicates `owner` states itself, without its parent's, with
@@ -241,18 +262,35 @@ pub fn instantiate_own_predicates(
     substs: Substs,
 ) -> Vec<(Predicate, TextRange)> {
     let clauses = cx.own_predicates(owner);
-    instantiate_clauses(cx, clauses, substs)
+    instantiate_clauses(cx, clauses, substs, true)
+}
+
+/// [`instantiate_own_predicates`] keeping the lifetimes, as type checking
+/// a body does.
+pub fn instantiate_own_predicates_with_regions(
+    cx: &mut TyCx<'_>,
+    owner: GenericOwner,
+    substs: Substs,
+) -> Vec<(Predicate, TextRange)> {
+    let clauses = cx.own_predicates(owner);
+    instantiate_clauses(cx, clauses, substs, false)
 }
 
 fn instantiate_clauses(
     cx: &mut TyCx<'_>,
     clauses: Vec<Clause>,
     substs: Substs,
+    erase: bool,
 ) -> Vec<(Predicate, TextRange)> {
     clauses
         .into_iter()
         .map(|clause| {
-            let predicate = clause.predicate.subst(cx, substs).erase_regions(cx);
+            let predicate = clause.predicate.subst(cx, substs);
+            let predicate = if erase {
+                predicate.erase_regions(cx)
+            } else {
+                predicate
+            };
             (predicate, clause.range)
         })
         .collect()
@@ -271,6 +309,17 @@ pub fn param_env(cx: &mut TyCx<'_>, owner: GenericOwner) -> Vec<Predicate> {
         .into_iter()
         .map(|predicate| predicate.erase_regions(cx))
         .collect()
+}
+
+/// [`param_env`] keeping the lifetimes (the item's own), as type checking
+/// its body does: a projection's value from a where clause keeps them.
+pub fn param_env_with_regions(cx: &mut TyCx<'_>, owner: GenericOwner) -> Vec<Predicate> {
+    let identity = cx.identity_substs(owner);
+    let predicates = instantiate_predicates_with_regions(cx, owner, identity)
+        .into_iter()
+        .map(|(predicate, _)| predicate)
+        .collect();
+    cx.elaborate(predicates)
 }
 
 /// Whether `ty` is (or contains) the error type, which every obligation on

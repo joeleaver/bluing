@@ -64,11 +64,16 @@ impl Printer<'_> {
             ExprKind::Compare { op, lhs, rhs } => (format!("Compare {op:?}"), vec![*lhs, *rhs]),
             ExprKind::LogicalOp { op, lhs, rhs } => (format!("LogicalOp {op:?}"), vec![*lhs, *rhs]),
             ExprKind::Unary { op, arg } => (format!("Unary {op:?}"), vec![*arg]),
-            ExprKind::Cast { kind, source } => (format!("Cast {kind:?}"), vec![*source]),
+            ExprKind::Cast { source } => ("Cast".into(), vec![*source]),
             ExprKind::Use { source } => ("Use".into(), vec![*source]),
             ExprKind::NeverToAny { source } => ("NeverToAny".into(), vec![*source]),
-            ExprKind::PointerCoercion { cast, source } => {
-                (format!("PointerCoercion {cast:?}"), vec![*source])
+            ExprKind::PointerCoercion {
+                cast,
+                source,
+                is_from_as_cast,
+            } => {
+                let as_cast = if *is_from_as_cast { " (as cast)" } else { "" };
+                (format!("PointerCoercion {cast:?}{as_cast}"), vec![*source])
             }
             ExprKind::Loop { body } => ("Loop".into(), vec![*body]),
             ExprKind::Let { expr, pat } => {
@@ -147,6 +152,7 @@ impl Printer<'_> {
                 let sign = if *neg { "-" } else { "" };
                 (format!("Literal {sign}{lit:?}"), Vec::new())
             }
+            ExprKind::NonHirLiteral { bits } => (format!("NonHirLiteral {bits}"), Vec::new()),
             ExprKind::ZstLiteral => ("ZstLiteral".into(), Vec::new()),
             ExprKind::NamedConst { .. } => ("NamedConst".into(), Vec::new()),
             ExprKind::ConstParam { .. } => ("ConstParam".into(), Vec::new()),

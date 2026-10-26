@@ -4,7 +4,7 @@ mod support;
 
 use bluing_hir::body::Expr;
 use bluing_ty::ty::Mutability;
-use bluing_typeck::{Adjustment, AutoBorrow, DerefStep, PointerCoercion};
+use bluing_typeck::{Adjustment, AutoBorrow, DerefStep, PointerCoercion, Safety};
 
 use support::{let_init, show, steps, with_results};
 
@@ -25,8 +25,30 @@ fn reborrows_dereference_then_borrow_again() {
         assert_eq!(show(cx, shared.target.expect("a coercion")), "&u8");
         let unique = &results.adjustments[let_init(body, 1)];
         assert_eq!(parts(unique), reborrow(Mutability::Mut));
-        // A shared reference coerced to its own type is left alone.
-        assert!(results.adjustments.get(let_init(body, 2)).is_none());
+        // Even a shared reference coerced to its type is reborrowed: its
+        // lifetime and the annotation's are different ones.
+        let fresh = &results.adjustments[let_init(body, 2)];
+        assert_eq!(parts(fresh), reborrow(Mutability::Not));
+    });
+}
+
+#[test]
+fn a_reference_already_of_the_targets_lifetime_is_not_reborrowed() {
+    // As in rustc: the tail has the return type's lifetime, and so does the
+    // block once its tail coerced to it; `y`'s is new (`let` gives it one).
+    let text = "
+        pub fn f(x: &u8) -> &u8 { x }
+        pub fn g(x: &u8) -> &u8 { let y = x; y }";
+    with_results(text, "f", |_, _, results| {
+        assert!(results.adjustments.iter().next().is_none());
+    });
+    with_results(text, "g", |_, body, results| {
+        let Expr::Block(block) = &body.exprs[body.root] else {
+            panic!("a block")
+        };
+        let tail = block.tail.expect("a tail");
+        assert_eq!(parts(&results.adjustments[tail]), reborrow(Mutability::Not));
+        assert!(results.adjustments.get(body.root).is_none());
     });
 }
 
@@ -80,14 +102,17 @@ fn unsizing_and_pointer_coercions_record_their_kind() {
     with_results(text, "f", |cx, body, results| {
         let unsized_ = &results.adjustments[let_init(body, 0)];
         assert_eq!(parts(unsized_), reborrow(Mutability::Not));
-        assert_eq!(unsized_.pointer, [PointerCoercion::Unsize]);
+        assert_eq!(unsized_.pointer, Some(PointerCoercion::Unsize));
         assert_eq!(show(cx, unsized_.target.expect("a coercion")), "&[u8]");
         let raw = &results.adjustments[let_init(body, 1)];
         assert_eq!(raw.borrow, Some(AutoBorrow::RawPtr(Mutability::Not)));
         let to_const = &results.adjustments[let_init(body, 2)];
-        assert_eq!(to_const.pointer, [PointerCoercion::MutToConstPointer]);
+        assert_eq!(to_const.pointer, Some(PointerCoercion::MutToConstPointer));
         let reified = &results.adjustments[let_init(body, 3)];
-        assert_eq!(reified.pointer, [PointerCoercion::ReifyFnPointer]);
+        assert_eq!(
+            reified.pointer,
+            Some(PointerCoercion::ReifyFnPointer(Safety::Safe))
+        );
     });
 }
 
@@ -112,7 +137,7 @@ fn branches_of_different_functions_both_become_pointers() {
         for branch in [*then_branch, *else_branch] {
             assert_eq!(
                 results.adjustments[branch].pointer,
-                [PointerCoercion::ReifyFnPointer]
+                Some(PointerCoercion::ReifyFnPointer(Safety::Safe))
             );
         }
     });
@@ -129,7 +154,7 @@ fn earlier_branches_coerce_to_a_later_unsized_type() {
         };
         assert_eq!(
             results.adjustments[*then_branch].pointer,
-            [PointerCoercion::Unsize]
+            Some(PointerCoercion::Unsize)
         );
     });
 }
@@ -150,6 +175,6 @@ fn array_receivers_unsize_to_slices() {
         let adjustment = &results.adjustments[*receiver];
         assert!(adjustment.derefs.is_empty());
         assert_eq!(adjustment.borrow, Some(AutoBorrow::Ref(Mutability::Not)));
-        assert_eq!(adjustment.pointer, [PointerCoercion::Unsize]);
+        assert_eq!(adjustment.pointer, Some(PointerCoercion::Unsize));
     });
 }

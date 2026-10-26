@@ -3,5 +3,9 @@
 //! everything type checking decided is explicit), then MIR. See "Milestone
 //! 4" in DESIGN.md.
 
+mod build;
+pub mod mir;
 pub mod scope;
 pub mod thir;
+
+pub use build::build_mir;

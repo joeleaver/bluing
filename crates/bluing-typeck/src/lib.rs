@@ -17,6 +17,7 @@ mod const_check;
 mod control;
 mod exhaustive;
 mod expr;
+mod facts;
 mod finish;
 mod fn_ctxt;
 mod impl_check;
@@ -27,15 +28,17 @@ mod ops;
 mod ops_overloaded;
 mod pat;
 mod path_args;
+mod relate;
 mod results;
 mod scope;
 mod traits;
 mod unsafety;
 mod wf;
 
+pub use facts::{BodyEnv, adt_field_owners, body_context, container_module, field_count};
 pub use results::{
     Adjustment, AssocValue, AutoBorrow, AutoDeref, BindingMode, CastKind, DerefStep,
-    PointerCoercion, TypeckResults,
+    PointerCoercion, Safety, TypeckResults,
 };
 
 use std::collections::BTreeMap;
@@ -45,6 +48,7 @@ use bluing_hir::body::{Body, BodyOwner};
 use bluing_ty::TyCx;
 use bluing_ty::ty::TyKind;
 
+use crate::coerce::CoerceMany;
 use crate::fn_ctxt::FnCtxt;
 
 /// Checks the items and bodies of the crates in `crates`, reporting errors
@@ -88,13 +92,7 @@ fn check_body(cx: &mut TyCx<'_>, body: &Body, bodies: &BTreeMap<BodyOwner, Body>
             fcx.in_unsafe = sig.is_unsafe;
             let all: Vec<_> = fcx.cx.interner.tys(sig.inputs_and_output).to_vec();
             let range = fcx.cx.hir.functions[id].loc.range;
-            let all: Vec<_> = all
-                .into_iter()
-                .map(|ty| {
-                    let ty = fcx.erase_regions(ty);
-                    fcx.normalize(ty, range)
-                })
-                .collect();
+            let all: Vec<_> = all.into_iter().map(|ty| fcx.normalize(ty, range)).collect();
             let (output, mut inputs) = all
                 .split_last()
                 .map(|(o, i)| (*o, i.iter().copied()))
@@ -118,18 +116,17 @@ fn check_body(cx: &mut TyCx<'_>, body: &Body, bodies: &BTreeMap<BodyOwner, Body>
                 fcx.require_sized(range, output);
             }
             fcx.ret_ty = Some(output);
-            fcx.check_expr_coercible(body.root, output);
+            fcx.ret_coercion = Some(CoerceMany::new(&mut fcx, Some(output)));
+            fcx.check_return_or_body_tail(body.root);
         }
         BodyOwner::Const(id) => {
             let ty = fcx.cx.items.const_tys[id];
-            let ty = fcx.erase_regions(ty);
             let range = fcx.cx.hir.consts[id].loc.range;
             let ty = fcx.normalize(ty, range);
             fcx.check_expr_coercible(body.root, ty);
         }
         BodyOwner::Static(id) => {
             let ty = fcx.cx.items.static_tys[id];
-            let ty = fcx.erase_regions(ty);
             fcx.check_expr_coercible(body.root, ty);
         }
     }
@@ -145,12 +142,7 @@ pub(crate) fn owner_crate(
     owner: bluing_hir::GenericOwner,
 ) -> bluing_hir::CrateId {
     use bluing_hir::GenericOwner;
-    use bluing_hir::hir::Container;
-    let container_module = |container: Container| match container {
-        Container::Module(module) => module,
-        Container::Trait(id) => hir.traits[id].module,
-        Container::Impl(id) => hir.impls[id].module,
-    };
+    let container_module = |container| facts::container_module(hir, container);
     let module = match owner {
         GenericOwner::Struct(id) => hir.structs[id].module,
         GenericOwner::Enum(id) => hir.enums[id].module,

@@ -22,38 +22,33 @@ decisions and the roadmap; update it when a decision changes.
 ## Where things stand
 
 The roadmap in DESIGN.md marks what is done. As of 2026-10-26: milestones 1
-to 3 and part 1 of milestone 4 (THIR and region scopes, in `bluing-mir`)
-are done; **next is part 2, MIR building** ("Milestone 4" in DESIGN.md).
-Until constant evaluation (part 3) Bluing accepts programs rustc rejects
-only through constant evaluation; DESIGN.md lists them. The trait solver
-is `crates/bluing-typeck/src/traits/`; operators are `ops.rs` and
-`ops_overloaded.rs` there, coercions `coerce/`, casts `cast.rs`, const
-checking `const_check.rs`. Derives generate impl source in
+to 3 and parts 1 and 2 of milestone 4 (THIR, region scopes and MIR
+building, in `bluing-mir`) are done; **next is part 3, constant
+evaluation** ("Milestone 4" in DESIGN.md). Until then Bluing accepts
+programs rustc rejects only through constant evaluation; DESIGN.md lists
+them. The trait solver is `crates/bluing-typeck/src/traits/`; operators
+are `ops.rs` and `ops_overloaded.rs` there, coercions `coerce/`, casts
+`cast.rs`, const checking `const_check.rs`, region variables `infer/` and
+`relate.rs`. Derives generate impl source in
 `crates/bluing-hir/src/lower/derive/`. `std`'s generated impls come from
 `crates/bluing-std/build/generate.rs`.
 
-### Starting MIR building (milestone 4, part 2)
+### MIR
 
-- Build MIR from THIR (`bluing_mir::thir::build_thir`), following rustc's
-  `rustc_mir_build` (`as_place`, `as_operand`, `as_rvalue`, `into`,
-  `matches/`), not a design of our own: borrow checking (milestone 5) must
-  agree with NLL, which depends on MIR's exact shape (temporaries and
-  their `StorageLive`/`StorageDead`, fake reads and borrows in `match`,
-  two-phase borrows, `FalseEdge`/`FalseUnwind`).
-- Decided already (DESIGN.md, "Milestone 4"): no unwinding or cleanup
-  blocks (panics abort); overflow, division and bounds checks as `Assert`
-  terminators; drops only of values whose type may need them (so far only
-  generic ones, as `std` has no `Drop` yet). Add a MIR validator (types
-  of every assignment and call) and a printer for tests, as THIR has.
-- THIR is only built for bodies without errors; the driver should build
-  MIR only when checking reported none.
+- MIR (`bluing-mir/src/mir/`) is built from THIR (`build/`) as rustc's
+  `rustc_mir_build` builds it, function by function; keep it that way.
+  Borrow checking (milestone 5) must agree with NLL, which depends on
+  MIR's exact shape.
+- `crates/bluing-mir/tests/mir` holds programs whose MIR must print as
+  rustc's; `tests/mir/rustc-mir.py` gives rustc's, with
+  `RUSTC=~/.rustup/toolchains/nightly-2026-05-28-x86_64-unknown-linux-gnu/bin/rustc`.
+  When changing type checking or MIR building, compare new programs this
+  way: it is how shape differences in type checking were found.
+- Type checking tells lifetimes apart as rustc's region variables
+  (`Region::Infer`), because reborrows and coercions in MIR depend on it;
+  final types erase them.
 - Where MIR needs something type checking did not record, record it in
-  `TypeckResults` as rustc's typeck results do (that is how deref targets,
-  two-phase borrows and struct update field types got there), rather than
-  recomputing it.
-- Printing THIR for small programs and comparing with what rustc would
-  produce found four places where Bluing's type checking differed from
-  rustc's in shape; do the same with MIR.
+  `TypeckResults` as rustc's typeck results do, rather than recomputing it.
 
 ## How the compiler fits together
 
@@ -68,9 +63,9 @@ checking `const_check.rs`. Derives generate impl source in
    checking of bodies (`pat/` for patterns, `traits/` for the trait
    solver), then exhaustiveness and refutability on the final types
    (`exhaustive/`).
-5. `bluing-mir`: region scopes (`scope/`) and THIR (`thir/`) of each body
-   (only its tests build them until MIR building, which comes next, joins
-   the driver).
+5. `bluing-mir`: region scopes (`scope/`), THIR (`thir/`) and MIR
+   (`build/`, `mir/`) of each body without errors; the driver validates
+   every body's MIR.
 
 `bluing-std` embeds the standard library's Bluing sources; `bluing-base`
 holds file ids and the one list of diagnostic codes.

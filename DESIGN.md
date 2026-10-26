@@ -568,9 +568,16 @@ statics by reference), and THIR becomes MIR. The new crate `bluing-mir`
 holds both.
 
 The runtime model, as rustc's for `wasm32-unknown-unknown`: panics abort
-(`-C panic=abort` is the target's default), so MIR has no unwinding and no
-cleanup blocks; and integer overflow is checked (`-C overflow-checks=on`,
-as a debug build), so that a script behaves the same however it is built.
+(`-C panic=abort` is the target's default), and integer overflow is
+checked (`-C overflow-checks=on`, as a debug build), so that a script
+behaves the same however it is built. MIR still has rustc's unwind paths
+(cleanup blocks dropping what is live when a call, assertion or drop
+panics, ending in `UnwindResume`): rustc builds them whatever the panic
+strategy and removes them only after borrow checking, which sees the
+values they drop as used. With `struct D<'a>(&'a mut i32)` implementing
+`Drop`, `let _d = D(&mut s); s += 1;` before a `panic!()` or an endless
+`loop` is E0503 for rustc on `wasm32-unknown-unknown` too, because of the
+unwind path alone. Codegen (part 4) leaves them out.
 
 In parts, each complete for what it covers:
 
@@ -579,8 +586,11 @@ In parts, each complete for what it covers:
    them live longer: `let x = &temp();`), and THIR built from typed bodies.
    - Region scopes (`bluing-mir/src/scope/`) follow rustc 1.98's region
      resolution for edition 2024: destruction scopes for statements, block
-     tails, branches, arms and conditions (a condition that is not a let
-     chain gets rustc's `DropTemps` scope), `if let` scrutinees living
+     tails, branches, arms and conditions (a condition or guard that is
+     not a `let`, `&&` or `||` is a terminating scope; a guard and the
+     arm's body after it share a `MatchGuard` scope for the guard's
+     bindings; a constant's body is a destruction scope), `if let`
+     scrutinees living
      through the `then` branch, and extended temporaries (`&temp` and
      `ref` bindings in `let` initializers, through struct, tuple, array and
      tuple constructor fields, casts, block tails, `if` and `match`
@@ -602,12 +612,51 @@ In parts, each complete for what it covers:
      desugared as rustc does; each automatic dereference records its type,
      automatic `&mut` borrows whether they are two-phase, and struct
      updates their field types.
-2. **MIR building** for everything type checking supports: locals, places
-   and temporaries with their storage, operators with overflow and bounds
-   checks, control flow, calls, `match` lowered to a decision tree with
-   the fake reads and borrows borrow checking needs, `let ... else`, and
-   drops of values whose type may need them. A MIR validator checks every
-   body's types; a printer gives readable MIR for tests.
+2. *(done)* **MIR building** for everything type checking supports
+   (`bluing-mir/src/build/`, MIR itself in `bluing-mir/src/mir/`), ported
+   from rustc 1.98's `rustc_mir_build` function by function, so that each
+   body's MIR is rustc's (`-Zdump-mir=built`) up to printing: locals,
+   places and temporaries with their `StorageLive`/`StorageDead`, overflow,
+   division, shift, negation and bounds checks as `Assert` terminators,
+   `FalseEdge`/`FalseUnwind`, `PlaceMention`, two-phase borrows, calls
+   whose return type is uninhabited having no return edge, `match` lowered
+   to rustc's decision tree (candidates, buckets, or-patterns expanded into
+   subcandidates, guards with by-reference bindings and the fake borrows
+   that keep guards from changing what was tested), `let ... else`, the
+   drop trees of `break`, `continue`, `return` and conditions, and drops
+   of values whose type may need them. The driver builds MIR when
+   checking reported nothing, and validates it: the validator
+   (`mir/validate/`) checks every block, place projection, assignment,
+   call, switch and assertion; a problem is a compiler bug.
+   - Region identity in type checking. Which reborrows, coercions and
+     least upper bounds MIR has depends on whether two lifetimes are the
+     same region variable in rustc's type checking: a `&mut` coerced to
+     itself is reborrowed (`&*x`) only when the target type differs from
+     the source's, which with region variables it usually does. So type
+     checking now makes lifetimes as rustc makes region variables
+     (`Region::Infer`: fresh ones for elided lifetimes in the body, each
+     use of a signature's late-bound or elided lifetimes, each autoref and
+     reborrow) and relates them as rustc does without solving anything:
+     subtyping generalizes a type variable's value with fresh lifetimes
+     but in invariant positions (variances, `bluing-ty/src/variance.rs`,
+     are computed as rustc's), least upper and greatest lower bounds make
+     one new lifetime per pair. Regions are erased only in final types.
+     One approximation: generalizing leaves a nested unresolved type
+     variable shared, where rustc makes a new one related by a subtype
+     obligation; no difference in MIR has come from it.
+   - Coercion sites as rustc's: a `let` initializer coerces to a fresh
+     type variable (an explicit `ref` binding makes it equal instead),
+     return expressions and the body's tail share one `CoerceMany` with
+     the return type, `if` and `match` branches coerce to the expected
+     type adjusted for branches (a `match` does not coerce to `()`), and
+     the `break` of a desugared `while` is a statement without semicolon,
+     so its `!` is coerced to `()`. A reified function pointer records
+     whether it is `unsafe`, and an unsizing autoref its pointer coercion.
+   - Still to come: written enum discriminants in casts (`E::A as isize`
+     adds the variant's offset to a discriminant constant, part 3); user
+     type annotations (milestone 5); source scopes and lint levels, which
+     part 3's MIR lints need. String patterns call `<str as
+     PartialEq>::eq`, which `std` has to implement before codegen.
 3. **Constant evaluation**, interpreting MIR: constants, statics, the
    constants types and patterns need (array lengths, const arguments,
    discriminants), the final value checks, and the lints rustc reports from
@@ -635,6 +684,11 @@ In parts, each complete for what it covers:
 - **Type checking results.** `crates/bluing-typeck/tests` checks the types,
   method resolutions and adjustments recorded for bodies, which later
   phases rely on.
+- **MIR against rustc's.** Each program in `crates/bluing-mir/tests/mir`
+  names items whose MIR must print exactly as rustc's built MIR of the same
+  program, which `tests/mir/rustc-mir.py` produces with a nightly rustc of
+  the version Bluing follows (`RUSTC=...`). Printing small programs and
+  comparing is also how differences in type checking's shape are found.
 - Behavior that rustc decides was checked against rustc 1.98 while writing
   the resolver; when in doubt, add a fixture rather than reasoning about it.
 

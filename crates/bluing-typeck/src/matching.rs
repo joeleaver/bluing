@@ -25,8 +25,13 @@ impl FnCtxt<'_, '_> {
             self.diverges = true;
             return self.intern(TyKind::Never);
         }
-        let mut coerce = CoerceMany::new(self, expected.only_has_type());
+        // As rustc: the arms coerce to the expected type unless it is still
+        // unknown or `()` (so that a `match` used as a statement may have any
+        // type), then to a new variable.
         let expected = self.adjust_for_branches(expected);
+        let unit = self.cx.interner.unit();
+        let target = expected.only_has_type().filter(|&ty| ty != unit);
+        let mut coerce = CoerceMany::new(self, target);
         let mut all_diverge = true;
         for arm in arms {
             self.diverges = false;

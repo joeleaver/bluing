@@ -16,7 +16,6 @@ use bluing_base::{Code, TextRange};
 use bluing_hir::DefId;
 use bluing_hir::body::{Body, BodyOwner, Expr, ExprId, PatId, PathExpr, Stmt, UnaryOp};
 use bluing_hir::resolve::Res;
-use bluing_ty::ty::Ty;
 
 use crate::fn_ctxt::FnCtxt;
 use usefulness::{DeconPat, Place};
@@ -28,8 +27,6 @@ pub struct MatchCx<'f, 'cx, 'a> {
     /// Whether a pattern being taken apart had an error reported already;
     /// the patterns it belongs to are then not checked.
     tainted: bool,
-    /// The types whose inhabitedness is being decided.
-    visiting: Vec<Ty>,
 }
 
 /// Where a pattern that must be irrefutable is.
@@ -49,7 +46,6 @@ impl FnCtxt<'_, '_> {
             fcx: self,
             bodies,
             tainted: false,
-            visiting: Vec::new(),
         };
         for &param in &body.params {
             mcx.check_irrefutable(param, true, Irrefutable::Param);

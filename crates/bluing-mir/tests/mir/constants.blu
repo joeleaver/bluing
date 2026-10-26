@@ -1,0 +1,5 @@
+// The bodies of a constant and a static, with extended temporaries.
+// mir: C, R
+pub const fn id(x: u8) -> u8 { x }
+pub const C: u8 = { let a = 1; let b = &id(2); a + *b };
+pub static R: &u8 = &3;

@@ -3,8 +3,8 @@
 //! pointer coercion becomes an expression around the value.
 
 use bluing_hir::body::ExprId as HirExprId;
-use bluing_ty::ty::{FnSig, Mutability, Region, TyKind};
-use bluing_typeck::{Adjustment, AutoBorrow, DerefStep, PointerCoercion};
+use bluing_ty::ty::{Mutability, Region, TyKind};
+use bluing_typeck::{Adjustment, AutoBorrow, DerefStep};
 
 use super::Builder;
 use crate::thir::{BorrowKind, Expr, ExprKind};
@@ -18,6 +18,9 @@ impl Builder<'_, '_> {
     ) -> Expr {
         if adjustment.never_to_any {
             let target = adjustment.target.expect("a coercion records its type");
+            if matches!(self.cx.interner.kind(target), TyKind::Never) {
+                return expr;
+            }
             let source = self.push(expr);
             return self.expr_for(hir, ExprKind::NeverToAny { source }, target);
         }
@@ -72,28 +75,15 @@ impl Builder<'_, '_> {
             }
             None => {}
         }
-        let count = adjustment.pointer.len();
-        for (index, &cast) in adjustment.pointer.iter().enumerate() {
+        if let Some(cast) = adjustment.pointer {
             let target = adjustment.target.expect("a coercion records its type");
-            // Only a reified function made `unsafe` takes two steps; the
-            // first gives the safe function pointer.
-            let ty = if index + 1 < count {
-                match self.cx.interner.kind(target).clone() {
-                    TyKind::FnPtr(sig) => self.cx.interner.intern(TyKind::FnPtr(FnSig {
-                        is_unsafe: false,
-                        ..sig
-                    })),
-                    _ => target,
-                }
-            } else {
-                target
-            };
-            debug_assert!(
-                index + 1 == count || cast == PointerCoercion::ReifyFnPointer,
-                "only reifying comes before another pointer coercion"
-            );
             let source = self.push(expr);
-            expr = self.expr_for(hir, ExprKind::PointerCoercion { cast, source }, ty);
+            let kind = ExprKind::PointerCoercion {
+                cast,
+                source,
+                is_from_as_cast: self.cast_operands.contains(&hir),
+            };
+            expr = self.expr_for(hir, kind, target);
         }
         expr
     }

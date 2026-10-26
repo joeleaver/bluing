@@ -43,7 +43,9 @@ impl Lowerer<'_, '_> {
             this.block_opt(e.loop_body())
         });
         self.local_scopes.pop();
-        // `loop { if condition { body } else { break } }`, as in rustc.
+        // `loop { if condition { body } else { break } }`, as in rustc,
+        // whose `break` is a statement without a semicolon (so it is
+        // coerced to `()`).
         let break_expr = self.alloc(
             Expr::Break {
                 target,
@@ -54,7 +56,7 @@ impl Lowerer<'_, '_> {
         let else_block = Block {
             stmts: vec![Stmt::Expr {
                 expr: break_expr,
-                has_semi: true,
+                has_semi: false,
             }],
             tail: None,
             target: None,

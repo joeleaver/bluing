@@ -52,7 +52,6 @@ impl FnCtxt<'_, '_> {
                 self.results.call_substs.insert(expr, impl_substs);
                 let ty = self.cx.items.const_tys[id];
                 let ty = bluing_ty::fold::subst(&mut self.cx.interner, ty, impl_substs);
-                let ty = self.erase_regions(ty);
                 self.normalize(ty, range)
             }
             Some(TypeRelative::TraitItem(AssocItem::Fn(id), trait_substs)) => {
@@ -66,7 +65,6 @@ impl FnCtxt<'_, '_> {
                 self.results.call_substs.insert(expr, trait_substs);
                 let ty = self.cx.items.const_tys[id];
                 let ty = bluing_ty::fold::subst(&mut self.cx.interner, ty, trait_substs);
-                let ty = self.erase_regions(ty);
                 self.normalize(ty, range)
             }
             Some(
@@ -115,13 +113,9 @@ impl FnCtxt<'_, '_> {
             Res::Def(DefId::TypeAlias(id)) => {
                 let substs = self.path_substs(GenericOwner::TypeAlias(id), type_args, range, None);
                 let ty = self.cx.alias_ty(id);
-                let ty = bluing_ty::fold::subst(&mut self.cx.interner, ty, substs);
-                self.erase_regions(ty)
+                bluing_ty::fold::subst(&mut self.cx.interner, ty, substs)
             }
-            Res::SelfTy(SelfTyOf::Impl(id)) => {
-                let ty = self.cx.impl_self_ty(id);
-                self.erase_regions(ty)
-            }
+            Res::SelfTy(SelfTyOf::Impl(id)) => self.cx.impl_self_ty(id),
             Res::PrimTy(prim) => self.prim_ty(prim),
             Res::Def(DefId::Trait(id)) => {
                 // `Trait::item`, its `Self` inferred.
@@ -256,11 +250,12 @@ impl FnCtxt<'_, '_> {
         applies
     }
 
-    /// The self type of an impl for the given arguments, as seen in bodies.
+    /// The self type of an impl for the given arguments, as seen in bodies:
+    /// the lifetimes its header leaves elided new too.
     pub fn impl_self_ty_with(&mut self, impl_id: ImplId, substs: Substs) -> Ty {
         let ty = self.cx.impl_self_ty(impl_id);
-        let ty = bluing_ty::fold::subst(&mut self.cx.interner, ty, substs);
-        self.erase_regions(ty)
+        let ty = self.infer.instantiate_regions(&mut self.cx.interner, &[ty])[0];
+        bluing_ty::fold::subst(&mut self.cx.interner, ty, substs)
     }
 
     fn check_item_visible(&mut self, range: TextRange, item: AssocItem, name: &Name) {

@@ -39,20 +39,17 @@ impl FnCtxt<'_, '_> {
             _ if !self.check_segment_args(path, &[]) => self.cx.interner.error(),
             Res::Def(DefId::Const(id)) => {
                 let ty = self.cx.items.const_tys[id];
-                let ty = self.erase_regions(ty);
                 self.normalize(ty, range)
             }
             Res::Def(DefId::Static(id)) => {
                 if self.cx.hir.statics[id].is_mut {
                     self.require_unsafe(range, "use of a mutable static");
                 }
-                let ty = self.cx.items.static_tys[id];
-                self.erase_regions(ty)
+                self.cx.items.static_tys[id]
             }
             Res::SelfTy(SelfTyOf::Impl(id)) => {
                 // `Self` as a value: the constructor of a tuple or unit struct.
                 let self_ty = self.cx.impl_self_ty(id);
-                let self_ty = self.erase_regions(self_ty);
                 match self.kind(self_ty) {
                     TyKind::Adt(AdtId::Struct(s), substs)
                         if !matches!(self.cx.hir.structs[s].fields, Fields::Record(_)) =>
@@ -223,11 +220,13 @@ impl FnCtxt<'_, '_> {
             CallableId::Fn(id) => {
                 let sig = self.cx.items.fn_sigs[id];
                 let all = self.cx.interner.tys(sig.inputs_and_output).to_vec();
+                // The signature's elided lifetimes are new at each use, as
+                // its generic arguments are.
+                let all = self.infer.instantiate_regions(&mut self.cx.interner, &all);
                 let all: Vec<Ty> = all
                     .into_iter()
                     .map(|ty| {
                         let ty = subst(&mut self.cx.interner, ty, substs);
-                        let ty = self.erase_regions(ty);
                         self.normalize(ty, range)
                     })
                     .collect();
@@ -245,7 +244,6 @@ impl FnCtxt<'_, '_> {
             .into_iter()
             .map(|ty| {
                 let ty = subst(&mut self.cx.interner, ty, substs);
-                let ty = self.erase_regions(ty);
                 self.normalize(ty, range)
             })
             .collect();

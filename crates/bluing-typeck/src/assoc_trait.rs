@@ -136,24 +136,21 @@ impl FnCtxt<'_, '_> {
 
     /// The trait reference of `<self_ty as Trait<..>>`, written in the body.
     pub(crate) fn lower_body_trait_ref(&mut self, self_ty: Ty, path: &Path) -> Option<TraitRef> {
+        let first_region = self.infer.region_count();
         let infer = &mut self.infer;
         let mut fresh = |interner: &mut bluing_ty::ty::Interner| infer.new_ty_var(interner);
         let mut cx = LowerCtx::new(
             self.body.file,
             PathSource::Body(self.body),
             Some(&self.generics),
-            RegionMode::Erased,
+            RegionMode::Infer(first_region),
             Placeholder::Infer(&mut fresh),
         );
-        let trait_ref = self.cx.lower_trait_bound(&mut cx, self_ty, path, None)?;
-        let substs = bluing_ty::fold::fold_substs(
-            &mut bluing_ty::fold::EraseRegions(&mut self.cx.interner),
-            trait_ref.substs,
-        );
-        Some(TraitRef {
-            trait_id: trait_ref.trait_id,
-            substs,
-        })
+        let trait_ref = self.cx.lower_trait_bound(&mut cx, self_ty, path, None);
+        let regions = cx.next_anon;
+        drop(cx);
+        self.infer.reserve_regions(regions);
+        trait_ref
     }
 
     /// The type a primitive type path names.

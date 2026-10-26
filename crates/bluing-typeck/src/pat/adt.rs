@@ -193,7 +193,6 @@ impl FnCtxt<'_, '_> {
                     self.results.call_substs.insert(expr, impl_substs);
                     let ty = self.cx.items.const_tys[id];
                     let ty = bluing_ty::fold::subst(&mut self.cx.interner, ty, impl_substs);
-                    let ty = self.erase_regions(ty);
                     self.normalize(ty, range)
                 }
                 Some(TypeRelative::Item(..) | TypeRelative::TraitItem(..)) => {
@@ -212,7 +211,6 @@ impl FnCtxt<'_, '_> {
             _ if !self.check_segment_args(path, &[]) => error,
             Res::Def(DefId::Const(id)) => {
                 let ty = self.cx.items.const_tys[id];
-                let ty = self.erase_regions(ty);
                 self.normalize(ty, range)
             }
             Res::Def(DefId::Static(_)) => {

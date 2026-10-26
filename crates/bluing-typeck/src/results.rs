@@ -73,7 +73,7 @@ pub struct Adjustment {
     /// assignments and the reborrows of call arguments: activated only when
     /// the call happens.
     pub two_phase: bool,
-    pub pointer: Vec<PointerCoercion>,
+    pub pointer: Option<PointerCoercion>,
     pub never_to_any: bool,
     /// The type after the adjustments, when a coercion changed the type.
     pub target: Option<Ty>,
@@ -89,8 +89,9 @@ pub enum AutoBorrow {
 /// A coercion of a pointer value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PointerCoercion {
-    /// A function item to a function pointer.
-    ReifyFnPointer,
+    /// A function item to a function pointer, `unsafe` or not (a safe
+    /// function may become either; an `unsafe` one only `unsafe`).
+    ReifyFnPointer(Safety),
     /// A safe function pointer to an `unsafe` one.
     UnsafeFnPointer,
     /// `*mut T` to `*const T`.
@@ -98,6 +99,27 @@ pub enum PointerCoercion {
     /// A pointer to a sized type to a pointer to an unsized one:
     /// `&[T; N]` to `&[T]`, `&S<[T; N]>` to `&S<[T]>`.
     Unsize,
+    /// A raw pointer to an array to one to its first element: only in an
+    /// `as` cast of a reference to an array, whose operand coerces to a
+    /// raw pointer to the array first.
+    ArrayToPointer,
+}
+
+/// Whether a function (pointer) is `unsafe` to call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Safety {
+    Safe,
+    Unsafe,
+}
+
+impl Safety {
+    pub fn of(is_unsafe: bool) -> Safety {
+        if is_unsafe {
+            Safety::Unsafe
+        } else {
+            Safety::Safe
+        }
+    }
 }
 
 /// What an `as` cast does, after the adjustments of its operand.
