@@ -37,12 +37,11 @@ impl FnCtxt<'_, '_> {
             } => self.check_if(*condition, *then_branch, *else_branch, expected),
             Expr::Let { pat, scrutinee } => self.check_let_expr(*pat, *scrutinee),
             Expr::Match { scrutinee, arms } => self.check_match(*scrutinee, arms, expected),
-            Expr::Loop { body, target } => self.check_loop(*body, *target, expected),
-            Expr::While {
-                condition,
+            Expr::Loop {
                 body,
                 target,
-            } => self.check_while(*condition, *body, *target),
+                source,
+            } => self.check_loop(*body, *target, *source, expected),
             Expr::Break { target, value } => self.check_break(expr, *target, *value),
             Expr::Continue { .. } => self.intern(TyKind::Never),
             Expr::Return(value) => self.check_return(expr, *value),

@@ -40,7 +40,16 @@ impl Lowerer<'_, '_> {
                 let (target, body) = self.with_target(label, TargetKind::Loop, |this| {
                     this.block_opt(e.loop_body())
                 });
-                return self.finish_target(target, Expr::Loop { body, target }, range);
+                let source = super::LoopSource::Loop;
+                return self.finish_target(
+                    target,
+                    Expr::Loop {
+                        body,
+                        target,
+                        source,
+                    },
+                    range,
+                );
             }
             ast::Expr::WhileExpr(e) => return self.while_expr(e, range),
             ast::Expr::BreakExpr(e) => self.break_expr(e, range),

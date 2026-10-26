@@ -2,7 +2,7 @@
 //! the end of an expression (divergence).
 
 use bluing_base::Code;
-use bluing_hir::body::{Block, BreakTarget, ExprId, Stmt};
+use bluing_hir::body::{Block, BreakTarget, ExprId, LoopSource, Stmt};
 use bluing_ty::lower::{LowerCtx, PathSource, Placeholder, RegionMode};
 use bluing_ty::ty::{Ty, TyKind};
 
@@ -165,42 +165,35 @@ impl FnCtxt<'_, '_> {
         }
     }
 
-    pub fn check_loop(&mut self, body: ExprId, target: BreakTarget, expected: Expectation) -> Ty {
+    pub fn check_loop(
+        &mut self,
+        body: ExprId,
+        target: BreakTarget,
+        source: LoopSource,
+        expected: Expectation,
+    ) -> Ty {
         let outer = self.diverges;
+        // Only a `loop` gives `break` a value; a `while` loop is `()`.
+        let coerce = match source {
+            LoopSource::Loop => Some(CoerceMany::new(expected.only_has_type())),
+            LoopSource::While => None,
+        };
         self.breakables.push(Breakable {
             target,
-            coerce: Some(CoerceMany::new(expected.only_has_type())),
+            coerce,
             may_break: false,
         });
         self.check_unit_body(body);
         let breakable = self.breakables.pop().expect("pushed above");
         // Without a `break`, control never leaves the loop.
         self.diverges = outer || !breakable.may_break;
-        if breakable.may_break {
-            breakable
-                .coerce
-                .expect("loops collect values")
-                .complete(self)
-        } else {
-            self.intern(TyKind::Never)
+        if !breakable.may_break {
+            return self.intern(TyKind::Never);
         }
-    }
-
-    pub fn check_while(&mut self, condition: ExprId, body: ExprId, target: BreakTarget) -> Ty {
-        let outer = self.diverges;
-        let bool_ty = self.cx.interner.bool();
-        let condition_ty = self.check_expr_with(condition, Expectation::Has(bool_ty));
-        self.coerce(condition, condition_ty, bool_ty);
-        self.breakables.push(Breakable {
-            target,
-            coerce: None,
-            may_break: false,
-        });
-        self.check_unit_body(body);
-        self.breakables.pop();
-        // The condition may be false at once, so the body may never run.
-        self.diverges = outer;
-        self.cx.interner.unit()
+        match breakable.coerce {
+            Some(coerce) => coerce.complete(self),
+            None => self.cx.interner.unit(),
+        }
     }
 
     fn check_unit_body(&mut self, body: ExprId) {

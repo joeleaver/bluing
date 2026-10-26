@@ -107,14 +107,12 @@ pub enum Expr {
         scrutinee: ExprId,
         arms: Vec<MatchArm>,
     },
+    /// `loop`, or a `while` loop desugared as rustc does:
+    /// `loop { if condition { body } else { break } }`.
     Loop {
         body: ExprId,
         target: BreakTarget,
-    },
-    While {
-        condition: ExprId,
-        body: ExprId,
-        target: BreakTarget,
+        source: LoopSource,
     },
     Break {
         target: BreakTarget,
@@ -187,6 +185,13 @@ pub enum Expr {
         lhs: ExprId,
         rhs: ExprId,
     },
+}
+
+/// What a [`Expr::Loop`] was written as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoopSource {
+    Loop,
+    While,
 }
 
 #[derive(Debug)]

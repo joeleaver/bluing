@@ -10,7 +10,7 @@ use bluing_syntax::ra_ap_syntax::{
 use super::control::TargetKind;
 use super::lower::{Lowered, Lowerer, label_name};
 use super::pat::TopPat;
-use super::{BinaryOp, Expr, ExprId, LogicOp, MatchArm};
+use super::{BinaryOp, Block, Expr, ExprId, LogicOp, LoopSource, MatchArm, Stmt};
 
 impl Lowerer<'_, '_> {
     pub(super) fn if_expr(&mut self, e: &ast::IfExpr) -> Lowered {
@@ -43,10 +43,43 @@ impl Lowerer<'_, '_> {
             this.block_opt(e.loop_body())
         });
         self.local_scopes.pop();
-        let lowered = Expr::While {
-            condition,
-            body,
+        // `loop { if condition { body } else { break } }`, as in rustc.
+        let break_expr = self.alloc(
+            Expr::Break {
+                target,
+                value: None,
+            },
+            range,
+        );
+        let else_block = Block {
+            stmts: vec![Stmt::Expr {
+                expr: break_expr,
+                has_semi: true,
+            }],
+            tail: None,
+            target: None,
+            is_unsafe: false,
+        };
+        let else_branch = self.alloc(Expr::Block(else_block), range);
+        let if_expr = self.alloc(
+            Expr::If {
+                condition,
+                then_branch: body,
+                else_branch: Some(else_branch),
+            },
+            range,
+        );
+        let loop_body = Block {
+            stmts: Vec::new(),
+            tail: Some(if_expr),
+            target: None,
+            is_unsafe: false,
+        };
+        let loop_body = self.alloc(Expr::Block(loop_body), range);
+        let lowered = Expr::Loop {
+            body: loop_body,
             target,
+            source: LoopSource::While,
         };
         self.finish_target(target, lowered, range)
     }

@@ -155,6 +155,7 @@ source ─ parse ─ name resolution ─ type check (with region variables) ─ 
 | `bluing-hir` | Module tree, item lowering (HIR), name resolution, body lowering |
 | `bluing-ty` | Types, generics, item signatures and impl checks |
 | `bluing-typeck` | Type inference and checking of bodies |
+| `bluing-mir` | THIR, MIR and building MIR from typed bodies |
 | `bluing-std` | Bluing's standard library sources, embedded in the compiler |
 | `bluing` | The compiler driver: runs every phase on a script crate |
 | `bluing-cli` | The `blu` command |
@@ -554,6 +555,44 @@ whose value Bluing needs (array lengths, discriminants and constants in
 patterns that are not literals, constant items as generic arguments) are
 reported as not supported yet until then.
 
+## Milestone 4: MIR, constant evaluation and codegen
+
+MIR is built as rustc builds it, because borrow checking (milestone 5)
+must agree with NLL, which works on MIR: the shape of the control-flow
+graph, where temporaries live and die, and which reads and borrows the
+code makes all decide what NLL accepts. So the pipeline follows rustc's:
+typed HIR becomes THIR, a tree in which everything type checking decided
+is explicit (each automatic dereference, borrow and coercion, method calls
+and overloaded operators as calls of their functions, constants and
+statics by reference), and THIR becomes MIR. The new crate `bluing-mir`
+holds both.
+
+The runtime model, as rustc's for `wasm32-unknown-unknown`: panics abort
+(`-C panic=abort` is the target's default), so MIR has no unwinding and no
+cleanup blocks; and integer overflow is checked (`-C overflow-checks=on`,
+as a debug build), so that a script behaves the same however it is built.
+
+In parts, each complete for what it covers:
+
+1. **THIR and region scopes.** The scope tree rustc computes from HIR
+   (blocks, statements, the temporaries of each expression and which of
+   them live longer: `let x = &temp();`), and THIR built from typed bodies.
+2. **MIR building** for everything type checking supports: locals, places
+   and temporaries with their storage, operators with overflow and bounds
+   checks, control flow, calls, `match` lowered to a decision tree with
+   the fake reads and borrows borrow checking needs, `let ... else`, and
+   drops of values whose type may need them. A MIR validator checks every
+   body's types; a printer gives readable MIR for tests.
+3. **Constant evaluation**, interpreting MIR: constants, statics, the
+   constants types and patterns need (array lengths, const arguments,
+   discriminants), the final value checks, and the lints rustc reports from
+   MIR passes (`arithmetic_overflow`, `unconditional_panic`,
+   `long_running_const_eval`).
+4. **Wasm codegen** for integer and struct code: layout, a stackifier for
+   the control-flow graph, and the module writer.
+5. **Running scripts**: the host interface for running a script's `main`,
+   and fixtures that run under both compilers and compare their output.
+
 ## Testing
 
 - **The rustc oracle.** Each file in `crates/bluing/tests/fixtures` is a
@@ -584,13 +623,8 @@ reported as not supported yet until then.
 3. **Type checking.** *(done)* In four parts; see "Milestone 3: type
    checking".
 4. **MIR, constant evaluation and wasm codegen** for integer and struct
-   code; first runnable scripts, verified against rustc. Constant
-   evaluation interprets MIR, as rustc does, rather than a HIR
-   interpreter that MIR would replace: constants, statics and the
-   constants types and patterns need (array lengths, const arguments,
-   discriminants), the final value checks, and the lints rustc reports
-   from MIR passes (`arithmetic_overflow`, `unconditional_panic`,
-   `long_running_const_eval`).
+   code; first runnable scripts, verified against rustc. See "Milestone 4:
+   MIR, constant evaluation and codegen".
 5. **Borrow checking**: moves and initialization, then regions and NLL.
 6. **Standard library** in Bluing: `Vec`, `String`, `Option`, `Result`,
    `Box`, `Rc`, `RefCell`, iterators.

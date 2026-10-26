@@ -2,7 +2,7 @@
 
 mod support;
 
-use bluing_hir::body::{Body, BreakTarget, Expr, ExprId, Pat, PathExpr, Stmt};
+use bluing_hir::body::{Body, BreakTarget, Expr, ExprId, LoopSource, Pat, PathExpr, Stmt};
 use bluing_hir::resolve::{PathRes, Res};
 use bluing_hir::{Analysis, BodyOwner, DefId};
 use support::{analyze_files, render};
@@ -299,4 +299,43 @@ fn destructuring_assignments_become_a_let_and_assignments() {
         };
         assert_eq!(body.locals[place].name.as_str(), ["a", "b"][index]);
     }
+}
+
+#[test]
+fn while_loops_desugar_to_loop_if_break() {
+    let analysis = analyze_ok("pub fn f(c: bool) { 'outer: while c { continue 'outer; } }");
+    let body = body(&analysis, "f");
+    let Expr::Block(root) = &body.exprs[body.root] else {
+        panic!("a block")
+    };
+    let looped = &root.tail.expect("the loop is the tail");
+    let Expr::Loop {
+        body: loop_body,
+        target,
+        source: LoopSource::While,
+    } = &body.exprs[*looped]
+    else {
+        panic!("a `while` loop")
+    };
+    let Expr::Block(block) = &body.exprs[*loop_body] else {
+        panic!("a block")
+    };
+    assert!(block.stmts.is_empty());
+    let Expr::If {
+        else_branch: Some(else_branch),
+        ..
+    } = &body.exprs[block.tail.expect("the `if` is the tail")]
+    else {
+        panic!("an `if` with `else`")
+    };
+    let Expr::Block(else_block) = &body.exprs[*else_branch] else {
+        panic!("a block")
+    };
+    let [Stmt::Expr { expr: brk, .. }] = else_block.stmts.as_slice() else {
+        panic!("one statement")
+    };
+    assert!(matches!(
+        body.exprs[*brk],
+        Expr::Break { target: t, value: None } if t == *target
+    ));
 }
