@@ -112,9 +112,11 @@ impl Collector<'_> {
         let mut items = Vec::new();
         for item in list.into_iter().flat_map(|list| list.assoc_items()) {
             let lowered = match &item {
-                ast::AssocItem::Fn(it) => self
-                    .function(ctx, it, container, vis_rule)
-                    .map(AssocItem::Fn),
+                ast::AssocItem::Fn(it) => {
+                    self.check_const_assoc_fn(ctx, it, container);
+                    self.function(ctx, it, container, vis_rule)
+                        .map(AssocItem::Fn)
+                }
                 ast::AssocItem::Const(it) => self
                     .const_(ctx, it, container, vis_rule)
                     .map(AssocItem::Const),
@@ -130,6 +132,20 @@ impl Collector<'_> {
             items.extend(lowered);
         }
         items
+    }
+
+    /// Functions in traits and trait impls cannot be `const`.
+    fn check_const_assoc_fn(&mut self, ctx: &ModCtx<'_>, it: &ast::Fn, container: Container) {
+        let Some(token) = it.const_token() else {
+            return;
+        };
+        let place = match container {
+            Container::Trait(_) => "traits",
+            Container::Impl(id) if self.hir.impls[id].trait_ref.is_some() => "trait impls",
+            _ => return,
+        };
+        let message = format!("functions in {place} cannot be declared const");
+        self.error(ctx.file, token.text_range(), Code::NonConst, message);
     }
 
     pub(super) fn module_type_alias(

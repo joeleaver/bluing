@@ -13,6 +13,7 @@ mod call;
 mod cast;
 mod coerce;
 mod coherence;
+mod const_check;
 mod control;
 mod exhaustive;
 mod expr;
@@ -134,6 +135,7 @@ fn check_body(cx: &mut TyCx<'_>, body: &Body, bodies: &BTreeMap<BodyOwner, Body>
     }
     fcx.finish();
     fcx.check_matches(bodies);
+    fcx.check_const_context();
     fcx.results
 }
 

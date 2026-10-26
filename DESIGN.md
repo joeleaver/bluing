@@ -524,11 +524,23 @@ yet" rather than accepted unchecked.
        reference to an array, to a raw pointer to its first element;
        function items are reified first.
      - Results record each cast's kind, and the coercion of its operand.
-  3. Constant evaluation and the lints that come from it, and const
-     checking, which Bluing does not do at all yet: in constants, statics
-     and `const fn` bodies it accepts what rustc rejects regardless of
-     evaluation, such as calls to functions that are not `const fn` and
-     casts of pointers to integers. This is the first thing part 3 does.
+  3. Const checking, constant evaluation and the lints that come from it.
+     - *(done)* Const checking (`bluing-typeck/src/const_check.rs`), as
+       rustc's rejects code in constants, statics and `const fn` bodies
+       whether or not it runs: calls to functions that are not `const fn`
+       (every trait function, so overloaded operators and `Deref`, by
+       call, method, operator or deref coercion), function pointer calls,
+       pointer comparisons and pointer-to-integer casts. `const fn` in
+       traits and trait impls is rejected where it is written. Whether a
+       value of a type that may have a destructor (so far, one holding a
+       type parameter that is not `Copy`) is dropped needs move analysis:
+       a constant context with such a value is not supported yet until
+       milestone 5.
+     - Constant evaluation: array lengths, constants and discriminants
+       beyond literals, constants in patterns; the final value checks
+       (no `&mut` to a temporary extended to the end of the program, as in
+       `const X: &mut u8 = &mut 0;`, which Bluing accepts today); and the
+       lints evaluation reports.
 
 Macro calls in bodies (`println!`, `vec!`, `assert!`, ...) expand to calls
 into `std`, so they arrive with the standard library in milestone 6. Closures,

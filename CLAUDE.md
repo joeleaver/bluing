@@ -22,13 +22,13 @@ decisions and the roadmap; update it when a decision changes.
 ## Where things stand
 
 The roadmap in DESIGN.md marks what is done. As of 2026-10-26: milestones 1,
-2, 3a to 3c and parts 1 and 2 of 3d (coercions, casts) are done; **next
-is 3d part 3, const checking and constant evaluation** ("Milestone 3: type
-checking" in DESIGN.md lists its scope; const checking comes first, since
-Bluing accepts non-`const` calls in constants today). The trait solver
-is `crates/bluing-typeck/src/traits/`; operators are `ops.rs` and
-`ops_overloaded.rs` there, coercions `coerce/`, casts `cast.rs`. Derives
-generate impl source in `crates/bluing-hir/src/lower/derive/`. `std`'s generated impls come from
+2, 3a to 3c, parts 1 and 2 of 3d (coercions, casts) and const checking
+are done; **next is constant evaluation, the rest of 3d part 3**
+("Milestone 3: type checking" in DESIGN.md lists its scope). The trait
+solver is `crates/bluing-typeck/src/traits/`; operators are `ops.rs` and
+`ops_overloaded.rs` there, coercions `coerce/`, casts `cast.rs`, const
+checking `const_check.rs`. Derives generate impl source in
+`crates/bluing-hir/src/lower/derive/`. `std`'s generated impls come from
 `crates/bluing-std/build/generate.rs`.
 
 ## How the compiler fits together

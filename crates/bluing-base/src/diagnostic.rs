@@ -98,10 +98,14 @@ pub enum Code {
     TraitImpl,
     /// An `as` cast between types it cannot convert.
     Cast,
+    /// What a constant context (a constant, static or `const fn`) may not
+    /// do: call a function that is not `const`, use a trait's methods,
+    /// compare pointers, drop a value whose destructor may not be `const`.
+    NonConst,
 }
 
 impl Code {
-    pub const ALL: [Code; 38] = [
+    pub const ALL: [Code; 39] = [
         Code::Syntax,
         Code::Unsafe,
         Code::Ffi,
@@ -140,6 +144,7 @@ impl Code {
         Code::TraitBound,
         Code::TraitImpl,
         Code::Cast,
+        Code::NonConst,
     ];
 
     /// The code whose [`Code::as_str`] is `name`.
@@ -188,6 +193,7 @@ impl Code {
             Code::TraitBound => "trait-bound",
             Code::TraitImpl => "trait-impl",
             Code::Cast => "cast",
+            Code::NonConst => "non-const",
         }
     }
 }
@@ -265,6 +271,7 @@ mod tests {
             Code::TraitBound => 35,
             Code::TraitImpl => 36,
             Code::Cast => 37,
+            Code::NonConst => 38,
         }
     }
 

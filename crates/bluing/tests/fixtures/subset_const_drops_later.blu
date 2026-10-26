@@ -1,0 +1,7 @@
+// bluing: not-yet-supported
+// rustc: ok
+// Whether a value of a type that may have a destructor is dropped in a
+// `const fn` (an error) or moved needs move analysis (milestone 5).
+pub const fn identity<T>(x: T) -> T {
+    x
+}

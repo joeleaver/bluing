@@ -1,0 +1,68 @@
+// bluing: non-const, non-const, non-const, non-const, non-const, non-const, non-const, non-const, non-const, non-const, non-const, non-const, non-const, non-const, non-const, non-const, non-const
+// rustc: error
+use std::ops::{Add, Deref};
+fn plain() -> u8 {
+    1
+}
+pub const CALL: u8 = plain();
+// Checked whether or not it runs.
+pub const DEAD: u8 = if false { plain() } else { 0 };
+pub static STATIC: u8 = plain();
+pub const fn calls() -> u8 {
+    plain()
+}
+pub struct S(pub u8);
+impl S {
+    pub fn get(&self) -> u8 {
+        self.0
+    }
+    pub const ASSOC: u8 = plain();
+}
+pub const METHOD: u8 = S(1).get();
+pub trait T {
+    fn make() -> u8;
+}
+impl T for u8 {
+    fn make() -> u8 {
+        1
+    }
+}
+pub const TRAIT: u8 = <u8 as T>::make();
+#[derive(Clone, Copy, PartialEq)]
+pub struct V(pub u8);
+impl Add for V {
+    type Output = V;
+    fn add(self, other: V) -> V {
+        V(self.0 + other.0)
+    }
+}
+pub const OPERATOR: V = V(1) + V(2);
+pub const EQUALITY: bool = V(1) == V(1);
+impl Deref for S {
+    type Target = u8;
+    fn deref(&self) -> &u8 {
+        &self.0
+    }
+}
+pub const DEREF: u8 = *S(1);
+pub const fn deref_coercion(s: &S) -> &u8 {
+    s
+}
+pub const fn pointer_call(f: fn() -> u8) -> u8 {
+    f()
+}
+pub const fn compare(a: *const u8, b: *const u8) -> bool {
+    a == b
+}
+pub const fn compare_functions(a: fn(), b: fn()) -> bool {
+    a == b
+}
+pub const fn address(p: *const u8) -> usize {
+    p as usize
+}
+pub trait Const {
+    const fn in_trait();
+}
+impl Const for u8 {
+    const fn in_trait() {}
+}
