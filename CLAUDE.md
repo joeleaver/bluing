@@ -32,6 +32,29 @@ checking `const_check.rs`. Derives generate impl source in
 `crates/bluing-hir/src/lower/derive/`. `std`'s generated impls come from
 `crates/bluing-std/build/generate.rs`.
 
+### Starting MIR building (milestone 4, part 2)
+
+- Build MIR from THIR (`bluing_mir::thir::build_thir`), following rustc's
+  `rustc_mir_build` (`as_place`, `as_operand`, `as_rvalue`, `into`,
+  `matches/`), not a design of our own: borrow checking (milestone 5) must
+  agree with NLL, which depends on MIR's exact shape (temporaries and
+  their `StorageLive`/`StorageDead`, fake reads and borrows in `match`,
+  two-phase borrows, `FalseEdge`/`FalseUnwind`).
+- Decided already (DESIGN.md, "Milestone 4"): no unwinding or cleanup
+  blocks (panics abort); overflow, division and bounds checks as `Assert`
+  terminators; drops only of values whose type may need them (so far only
+  generic ones, as `std` has no `Drop` yet). Add a MIR validator (types
+  of every assignment and call) and a printer for tests, as THIR has.
+- THIR is only built for bodies without errors; the driver should build
+  MIR only when checking reported none.
+- Where MIR needs something type checking did not record, record it in
+  `TypeckResults` as rustc's typeck results do (that is how deref targets,
+  two-phase borrows and struct update field types got there), rather than
+  recomputing it.
+- Printing THIR for small programs and comparing with what rustc would
+  produce found four places where Bluing's type checking differed from
+  rustc's in shape; do the same with MIR.
+
 ## How the compiler fits together
 
 `bluing` (the driver, `crates/bluing/src/lib.rs`) runs the phases in order:
