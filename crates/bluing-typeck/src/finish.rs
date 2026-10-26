@@ -3,6 +3,7 @@
 //! types.
 
 use bluing_base::Code;
+use bluing_base::lint::Lint;
 use bluing_hir::body::UnaryOp;
 use bluing_ty::layout;
 use bluing_ty::ty::{FloatTy, InferTy, Ty, TyKind};
@@ -253,8 +254,8 @@ impl FnCtxt<'_, '_> {
         self.cx.interner.substs(args)
     }
 
-    /// Literals must fit their final type (rustc's deny-by-default
-    /// `overflowing_literals`).
+    /// Literals that do not fit their final type (rustc's
+    /// `overflowing_literals`, denied by default; an allowed one wraps).
     fn check_literals(&mut self) {
         for (expr, value, negated) in std::mem::take(&mut self.int_literals) {
             let ty = self.results.expr_tys[expr];
@@ -262,7 +263,7 @@ impl FnCtxt<'_, '_> {
             if !layout::int_fits_signed(&kind, value, negated) {
                 let range = self.expr_range(expr);
                 let message = format!("literal out of range for `{}`", self.display(ty));
-                self.error(range, Code::Overflow, message);
+                self.lint(range, Lint::OverflowingLiterals, message);
             }
         }
         for (expr, text) in std::mem::take(&mut self.float_literals) {
@@ -275,7 +276,7 @@ impl FnCtxt<'_, '_> {
             if !fits {
                 let range = self.expr_range(expr);
                 let message = format!("literal out of range for `{}`", self.display(ty));
-                self.error(range, Code::Overflow, message);
+                self.lint(range, Lint::OverflowingLiterals, message);
             }
         }
     }

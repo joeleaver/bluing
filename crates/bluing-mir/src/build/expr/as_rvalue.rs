@@ -40,7 +40,10 @@ impl Builder<'_, '_> {
             &ExprKind::Scope {
                 scope: region_scope,
                 value,
-            } => self.in_scope(region_scope, |this| this.as_rvalue(block, scope, value)),
+                lint_level,
+            } => self.in_scope(region_scope, lint_level, |this| {
+                this.as_rvalue(block, scope, value)
+            }),
             &ExprKind::Repeat { value, count } => {
                 if count == Const::Value(0) {
                     self.build_zero_repeat(block, value, scope, range)
@@ -76,7 +79,8 @@ impl Builder<'_, '_> {
                     let min = self.minval_literal(ty, int);
                     let is_min = self.temp(bool_ty, range);
                     let compare = Rvalue::BinaryOp(BinOp::Eq, Box::new((arg.to_copy(), min)));
-                    self.cfg.push_assign(block, range, is_min.clone(), compare);
+                    self.cfg
+                        .push_assign(block, self.source_info(range), is_min.clone(), compare);
                     let msg = AssertKind::OverflowNeg(arg.to_copy());
                     block = self.assert(block, Operand::Move(is_min), false, msg, range);
                 }
@@ -93,7 +97,8 @@ impl Builder<'_, '_> {
                     let source_range = self.thir.exprs[source].range;
                     let discr = self.temp(isize, source_range);
                     let rvalue = Rvalue::Discriminant(Place::local(temp));
-                    self.cfg.push_assign(block, range, discr.clone(), rvalue);
+                    self.cfg
+                        .push_assign(block, self.source_info(range), discr.clone(), rvalue);
                     (Operand::Move(discr), isize)
                 } else {
                     let operand =
@@ -205,7 +210,7 @@ impl Builder<'_, '_> {
                 let operands = Box::new((lhs.to_copy(), rhs.to_copy()));
                 self.cfg.push_assign(
                     block,
-                    range,
+                    self.source_info(range),
                     result.clone(),
                     Rvalue::BinaryOp(with_overflow, operands),
                 );
@@ -231,7 +236,8 @@ impl Builder<'_, '_> {
                         let uint = self.cx.interner.intern(TyKind::Uint(unsigned(int)));
                         let temp = self.temp(uint, range);
                         let cast = Rvalue::Cast(CastKind::IntToInt, rhs.to_copy(), uint);
-                        self.cfg.push_assign(block, range, temp.clone(), cast);
+                        self.cfg
+                            .push_assign(block, self.source_info(range), temp.clone(), cast);
                         (Operand::Move(temp), uint)
                     }
                     other => unreachable!("a shift by {other:?}"),
@@ -243,7 +249,7 @@ impl Builder<'_, '_> {
                 let in_bounds = self.temp(bool_ty, range);
                 let compare = Rvalue::BinaryOp(BinOp::Lt, Box::new((unsigned_rhs, bits)));
                 self.cfg
-                    .push_assign(block, range, in_bounds.clone(), compare);
+                    .push_assign(block, self.source_info(range), in_bounds.clone(), compare);
                 let msg = AssertKind::Overflow(op, lhs.to_copy(), rhs.to_copy());
                 block = self.assert(block, Operand::Move(in_bounds), true, msg, range);
                 Rvalue::BinaryOp(op, Box::new((lhs, rhs)))
@@ -259,7 +265,8 @@ impl Builder<'_, '_> {
                 let is_zero = self.temp(bool_ty, range);
                 let zero = scalar_operand(ty, 0);
                 let compare = Rvalue::BinaryOp(BinOp::Eq, Box::new((rhs.to_copy(), zero)));
-                self.cfg.push_assign(block, range, is_zero.clone(), compare);
+                self.cfg
+                    .push_assign(block, self.source_info(range), is_zero.clone(), compare);
                 block = self.assert(block, Operand::Move(is_zero), false, zero_err, range);
                 if let TyKind::Int(int) = kind {
                     let neg_1 = scalar_operand(ty, mask(int_bits(int)));
@@ -269,14 +276,16 @@ impl Builder<'_, '_> {
                     let overflowed = self.temp(bool_ty, range);
                     let compare = Rvalue::BinaryOp(BinOp::Eq, Box::new((rhs.to_copy(), neg_1)));
                     self.cfg
-                        .push_assign(block, range, is_neg_1.clone(), compare);
+                        .push_assign(block, self.source_info(range), is_neg_1.clone(), compare);
                     let compare = Rvalue::BinaryOp(BinOp::Eq, Box::new((lhs.to_copy(), min)));
-                    self.cfg.push_assign(block, range, is_min.clone(), compare);
+                    self.cfg
+                        .push_assign(block, self.source_info(range), is_min.clone(), compare);
                     let both = Rvalue::BinaryOp(
                         BinOp::BitAnd,
                         Box::new((Operand::Move(is_neg_1), Operand::Move(is_min))),
                     );
-                    self.cfg.push_assign(block, range, overflowed.clone(), both);
+                    self.cfg
+                        .push_assign(block, self.source_info(range), overflowed.clone(), both);
                     block =
                         self.assert(block, Operand::Move(overflowed), false, overflow_err, range);
                 }
@@ -303,7 +312,7 @@ impl Builder<'_, '_> {
                 let success = self.cfg.start_new_block();
                 self.cfg.terminate(
                     block,
-                    range,
+                    self.source_info(range),
                     TerminatorKind::Drop {
                         place: to_drop.clone(),
                         target: success,

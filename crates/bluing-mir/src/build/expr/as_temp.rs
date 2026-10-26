@@ -4,7 +4,7 @@ use bluing_ty::ty::{Mutability, TyKind};
 
 use crate::build::scope::DropKind;
 use crate::build::{BlockAnd, BlockAndExt, Builder};
-use crate::mir::{BasicBlock, Local, LocalDecl, LocalInfo, Place, StatementKind};
+use crate::mir::{BasicBlock, Local, LocalDecl, LocalInfo, Place, SourceInfo, StatementKind};
 use crate::scope::Scope;
 use crate::thir::{Block, ExprId, ExprKind};
 
@@ -20,8 +20,13 @@ impl Builder<'_, '_> {
         mutability: Mutability,
     ) -> BlockAnd<Local> {
         let expr = &self.thir.exprs[expr_id];
-        if let ExprKind::Scope { scope, value } = expr.kind {
-            return self.in_scope(scope, |this| {
+        if let ExprKind::Scope {
+            scope,
+            value,
+            lint_level,
+        } = expr.kind
+        {
+            return self.in_scope(scope, lint_level, |this| {
                 this.as_temp(block, temp_lifetime, value, mutability)
             });
         }
@@ -40,7 +45,7 @@ impl Builder<'_, '_> {
                 self.push_local(LocalDecl {
                     mutability,
                     ty,
-                    range,
+                    source_info: SourceInfo::outermost(range),
                     info,
                 })
             }
@@ -63,8 +68,11 @@ impl Builder<'_, '_> {
             _ => false,
         };
         if !diverges_without_value {
-            self.cfg
-                .push(block, range, StatementKind::StorageLive(temp));
+            self.cfg.push(
+                block,
+                self.source_info(range),
+                StatementKind::StorageLive(temp),
+            );
             if let Some(lifetime) = temp_lifetime {
                 self.schedule_drop(lifetime, temp, DropKind::Storage);
             }

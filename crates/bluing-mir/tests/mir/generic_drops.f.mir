@@ -2,13 +2,15 @@ fn f(_1: T, _2: T, _3: bool) -> T {
     debug a => _1;
     debug b => _2;
     debug c => _3;
-    debug x => _4;
     let mut _0: T;
     let _4: T;
     let mut _5: T;
     let _6: ();
     let mut _7: bool;
     let mut _8: !;
+    scope 1 {
+        debug x => _4;
+    }
 
     bb0: {
         StorageLive(_4);

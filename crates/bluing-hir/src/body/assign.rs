@@ -43,12 +43,15 @@ impl Lowerer<'_, '_> {
             Assignee::Place(place) => return Expr::Assign { lhs: place, rhs },
             Assignee::Pat(pat) => pat,
         };
+        let pat_range = self.pat_ranges.get(pat).copied().unwrap_or_default();
+        let rhs_range = self.expr_ranges.get(rhs).copied().unwrap_or_default();
         let mut stmts = vec![Stmt::Let {
             pat,
             ty: None,
             init: Some(rhs),
             else_branch: None,
             from_assignment: true,
+            range: pat_range.cover(rhs_range),
         }];
         for (local, place) in places {
             let range = self.expr_ranges.get(place).copied().unwrap_or_default();

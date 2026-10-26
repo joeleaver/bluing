@@ -7,7 +7,7 @@ use crate::build::{BlockAnd, BlockAndExt, Builder, ForGuard, unpack};
 use crate::mir::{
     AssertKind, BasicBlock, BinOp, BorrowKind, Constant, ConstantValue, FakeBorrowKind,
     FakeReadCause, Local, LocalDecl, LocalInfo, Operand, Place, PlaceElem, RawPtrKind, Rvalue,
-    UnOp,
+    SourceInfo, UnOp,
 };
 use crate::thir::{ExprId, ExprKind};
 
@@ -45,7 +45,11 @@ impl Builder<'_, '_> {
     ) -> BlockAnd<Place> {
         let expr = &self.thir.exprs[expr_id];
         match expr.kind {
-            ExprKind::Scope { scope, value } => self.in_scope(scope, |this| {
+            ExprKind::Scope {
+                scope,
+                value,
+                lint_level,
+            } => self.in_scope(scope, lint_level, |this| {
                 this.expr_as_place(block, value, mutability, fake_borrow_temps)
             }),
             ExprKind::Field { lhs, index } => {
@@ -108,8 +112,12 @@ impl Builder<'_, '_> {
         block = self.bounds_check(block, &base_place, idx, range);
         if is_outermost_index {
             for &temp in fake_borrow_temps.iter() {
-                self.cfg
-                    .push_fake_read(block, range, FakeReadCause::ForIndex, Place::local(temp));
+                self.cfg.push_fake_read(
+                    block,
+                    self.source_info(range),
+                    FakeReadCause::ForIndex,
+                    Place::local(temp),
+                );
             }
         } else {
             self.add_fake_borrows_of_base(&base_place, block, fake_borrow_temps, range);
@@ -131,7 +139,8 @@ impl Builder<'_, '_> {
             BinOp::Lt,
             Box::new((Operand::Copy(Place::local(index)), len.to_copy())),
         );
-        self.cfg.push_assign(block, range, lt.clone(), compare);
+        self.cfg
+            .push_assign(block, self.source_info(range), lt.clone(), compare);
         let msg = AssertKind::BoundsCheck {
             len,
             index: Operand::Copy(Place::local(index)),
@@ -165,12 +174,16 @@ impl Builder<'_, '_> {
                     let temp = self.push_local(LocalDecl {
                         mutability: Mutability::Mut,
                         ty: borrow_ty,
-                        range,
+                        source_info: SourceInfo::outermost(range),
                         info: LocalInfo::Temp,
                     });
                     let borrow = Rvalue::Ref(BorrowKind::Fake(FakeBorrowKind::Shallow), prefix);
-                    self.cfg
-                        .push_assign(block, range, Place::local(temp), borrow);
+                    self.cfg.push_assign(
+                        block,
+                        self.source_info(range),
+                        Place::local(temp),
+                        borrow,
+                    );
                     fake_borrow_temps.push(temp);
                 }
                 PlaceElem::Index(_) => {
@@ -203,9 +216,12 @@ pub(in crate::build) fn len_of_slice_or_array(
     match builder.cx.interner.kind(place_ty).clone() {
         TyKind::Array(_, len) => {
             // A use of the array, for borrow and initialization checking.
-            builder
-                .cfg
-                .push_fake_read(block, range, FakeReadCause::ForIndex, place);
+            builder.cfg.push_fake_read(
+                block,
+                builder.source_info(range),
+                FakeReadCause::ForIndex,
+                place,
+            );
             let usize_ty = builder.cx.interner.usize();
             Operand::Constant(Box::new(Constant {
                 ty: usize_ty,
@@ -229,13 +245,17 @@ pub(in crate::build) fn len_of_slice_or_array(
                     .intern(TyKind::RawPtr(place_ty, Mutability::Not));
                 let pointer = builder.temp(pointer_ty, range);
                 let raw = Rvalue::RawPtr(RawPtrKind::FakeForPtrMetadata, place);
-                builder.cfg.push_assign(block, range, pointer.clone(), raw);
+                builder
+                    .cfg
+                    .push_assign(block, builder.source_info(range), pointer.clone(), raw);
                 Operand::Move(pointer)
             };
             let usize_ty = builder.cx.interner.usize();
             let len = builder.temp(usize_ty, range);
             let metadata = Rvalue::UnaryOp(UnOp::PtrMetadata, pointer);
-            builder.cfg.push_assign(block, range, len.clone(), metadata);
+            builder
+                .cfg
+                .push_assign(block, builder.source_info(range), len.clone(), metadata);
             Operand::Move(len)
         }
         other => unreachable!("the length of {other:?}"),

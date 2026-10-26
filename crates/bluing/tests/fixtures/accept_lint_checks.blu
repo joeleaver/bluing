@@ -1,0 +1,69 @@
+// bluing: ok
+// rustc: ok
+// What those lints leave alone: bindings that are `mut`, by reference or
+// named like variants with fields; plain names in parameters without
+// bodies; `<Self as Trait>::Item`; and allowed ones.
+#![allow(text_direction_codepoint_in_comment)]
+
+pub enum Direction {
+    North,
+    South(u8),
+}
+
+pub fn bindings(d: Direction) -> u8 {
+    match d {
+        mut North => {
+            North = Direction::North;
+            let _ = North;
+            0
+        }
+    }
+}
+
+pub fn by_reference(d: &Direction) -> u8 {
+    match *d {
+        ref South => 1,
+    }
+}
+
+pub trait Walk {
+    fn steps(count: u8, _: u8);
+    #[allow(patterns_in_fns_without_body)]
+    fn more(mut count: u8);
+}
+
+// Allowed for the crate: ‮.
+pub fn quiet() {}
+
+pub enum Unit {
+    Item,
+}
+
+pub trait HasItem {
+    type Item;
+    fn item() -> Self::Item;
+}
+
+impl HasItem for Unit {
+    type Item = u8;
+    fn item() -> <Self as HasItem>::Item {
+        0
+    }
+}
+
+#[allow(ambiguous_associated_items)]
+impl Unit {
+    pub fn value() -> Self {
+        Self::Item
+    }
+}
+
+#[allow(invalid_type_param_default, ill_formed_attribute_input)]
+pub mod defaults {
+    pub fn defaulted<T = u8>(x: T) -> T {
+        x
+    }
+
+    #[inline = "always"]
+    pub fn quick() {}
+}

@@ -58,6 +58,7 @@ impl Builder<'_, '_> {
                 mutable: body.locals[*local].mutable,
                 subpattern: subpat.map(|sub| Box::new(self.pat(sub, seen))),
                 is_primary: seen.insert(*local),
+                lint_root: self.lint_root(range),
             },
             HirPat::Tuple { elements, rest } => {
                 let TyKind::Tuple(list) = self.cx.interner.kind(ty) else {

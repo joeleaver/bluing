@@ -155,7 +155,12 @@ impl Lowerer<'_, '_> {
             let guard = arm.guard().map(|guard| self.condition(guard.condition()));
             let body = self.expr(arm.expr());
             self.local_scopes.pop();
-            arms.push(MatchArm { pat, guard, body });
+            arms.push(MatchArm {
+                pat,
+                guard,
+                body,
+                range: arm.syntax().text_range(),
+            });
         }
         Lowered::New(Expr::Match { scrutinee, arms })
     }

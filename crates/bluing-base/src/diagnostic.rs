@@ -3,6 +3,7 @@ use std::fmt;
 use text_size::TextRange;
 
 use crate::FileId;
+use crate::lint::Lint;
 
 /// What kind of problem a [`Diagnostic`] reports. Every error the compiler
 /// can produce has a code here, so the full list lives in one place.
@@ -80,8 +81,9 @@ pub enum Code {
     Unsized,
     /// An operation that is only allowed in an `unsafe` block or function: using a mutable static, dereferencing a raw pointer, calling an `unsafe` function.
     RequiresUnsafe,
-    /// Code that one of rustc's deny-by-default lints rejects, such as a reference to a mutable static.
-    DeniedLint,
+    /// What one of rustc's lints reports (an error at `deny` or `forbid`,
+    /// a warning at `warn`), such as a reference to a mutable static.
+    Lint,
     /// An invalid pattern: an empty range, `..` where it is not allowed, a
     /// binding missing from some alternatives of an or-pattern, `mut` or
     /// `ref` where the default binding mode forbids it, ...
@@ -138,7 +140,7 @@ impl Code {
         Code::MissingFields,
         Code::Unsized,
         Code::RequiresUnsafe,
-        Code::DeniedLint,
+        Code::Lint,
         Code::Pattern,
         Code::NonExhaustive,
         Code::TraitBound,
@@ -187,7 +189,7 @@ impl Code {
             Code::MissingFields => "missing-fields",
             Code::Unsized => "unsized",
             Code::RequiresUnsafe => "requires-unsafe",
-            Code::DeniedLint => "denied-lint",
+            Code::Lint => "lint",
             Code::Pattern => "pattern",
             Code::NonExhaustive => "non-exhaustive",
             Code::TraitBound => "trait-bound",
@@ -204,7 +206,15 @@ impl fmt::Display for Code {
     }
 }
 
-/// An error found in Bluing source.
+/// How serious a [`Diagnostic`] is: errors stop compilation, warnings
+/// (lints at `warn`) do not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Severity {
+    Error,
+    Warning,
+}
+
+/// A problem found in Bluing source.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Diagnostic {
     pub file: FileId,
@@ -212,16 +222,35 @@ pub struct Diagnostic {
     pub range: TextRange,
     pub code: Code,
     pub message: String,
+    pub severity: Severity,
+    /// The lint that reports it, whose level where it is decides whether
+    /// it is reported and how.
+    pub lint: Option<Lint>,
 }
 
 impl Diagnostic {
+    /// An error.
     pub fn new(file: FileId, range: TextRange, code: Code, message: impl Into<String>) -> Self {
         Diagnostic {
             file,
             range,
             code,
             message: message.into(),
+            severity: Severity::Error,
+            lint: None,
         }
+    }
+
+    /// What `lint` reports at `range`, before its level there is known.
+    pub fn lint(file: FileId, range: TextRange, lint: Lint, message: impl Into<String>) -> Self {
+        Diagnostic {
+            lint: Some(lint),
+            ..Diagnostic::new(file, range, Code::Lint, message)
+        }
+    }
+
+    pub fn is_error(&self) -> bool {
+        self.severity == Severity::Error
     }
 }
 
@@ -265,7 +294,7 @@ mod tests {
             Code::MissingFields => 29,
             Code::Unsized => 30,
             Code::RequiresUnsafe => 31,
-            Code::DeniedLint => 32,
+            Code::Lint => 32,
             Code::Pattern => 33,
             Code::NonExhaustive => 34,
             Code::TraitBound => 35,

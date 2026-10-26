@@ -6,6 +6,7 @@
 
 mod ctor;
 mod inhabited;
+mod lints;
 mod lower;
 mod usefulness;
 mod witness;

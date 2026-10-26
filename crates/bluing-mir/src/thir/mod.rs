@@ -14,6 +14,7 @@ mod print;
 
 use bluing_base::TextRange;
 use bluing_hir::body::{ArithOp, CmpOp, Literal, LocalId, LogicOp};
+use bluing_hir::lint::LintScopeId;
 use bluing_hir::{ConstId, GenericParamId, StaticId, VariantId};
 use bluing_ty::ty::{AdtId, Const, Mutability, Substs, Ty};
 use bluing_typeck::PointerCoercion;
@@ -39,6 +40,18 @@ pub struct Thir {
     pub arms: Arena<Arm>,
     /// A function's parameters, in order (`self` first).
     pub params: Vec<Param>,
+    /// The lint root of the body's owner: the innermost node with lint
+    /// level attributes around it.
+    pub lint_root: Option<LintScopeId>,
+}
+
+/// The lint levels of a part of the body, for MIR's source scopes: those
+/// of the innermost node with lint level attributes around it
+/// (`Explicit`), or of what is around (`Inherited`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LintLevel {
+    Inherited,
+    Explicit(Option<LintScopeId>),
 }
 
 #[derive(Debug)]
@@ -48,6 +61,7 @@ pub struct Param {
     /// [`Param::self_local`].
     pub pat: Option<Box<Pat>>,
     pub self_local: Option<LocalId>,
+    pub lint_level: LintLevel,
 }
 
 #[derive(Debug)]
@@ -66,6 +80,7 @@ pub enum ExprKind {
     Scope {
         scope: Scope,
         value: ExprId,
+        lint_level: LintLevel,
     },
     If {
         /// The scope of the `then` branch and the condition's temporaries.
@@ -295,6 +310,10 @@ pub enum Stmt {
         pattern: Box<Pat>,
         initializer: Option<ExprId>,
         else_block: Option<BlockId>,
+        lint_level: LintLevel,
+        /// Whether lowering made it from a destructuring assignment, whose
+        /// variables have no names for debugging.
+        from_assignment: bool,
         range: TextRange,
     },
 }
@@ -305,6 +324,7 @@ pub struct Arm {
     pub guard: Option<ExprId>,
     pub body: ExprId,
     pub scope: Scope,
+    pub lint_level: LintLevel,
     pub range: TextRange,
 }
 
@@ -329,6 +349,8 @@ pub enum PatKind {
         /// Whether this is the first of an or-pattern's bindings of the
         /// local.
         is_primary: bool,
+        /// The innermost node with lint level attributes around it.
+        lint_root: Option<LintScopeId>,
     },
     /// An enum variant with its fields.
     Variant {

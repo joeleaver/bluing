@@ -2,11 +2,13 @@ fn lub(_1: &u8, _2: &u8, _3: bool) -> u8 {
     debug x => _1;
     debug y => _2;
     debug c => _3;
-    debug r => _4;
     let mut _0: u8;
     let _4: &u8;
     let mut _5: bool;
     let _6: &u8;
+    scope 1 {
+        debug r => _4;
+    }
 
     bb0: {
         StorageLive(_4);

@@ -1,7 +1,8 @@
 //! Checks on generic parameters: the types of const parameters, defaults,
 //! and parameters an item never uses.
 
-use bluing_base::{Code, FileId};
+use bluing_base::lint::Lint;
+use bluing_base::{Code, Diagnostic, FileId};
 use bluing_hir::hir::GenericParamKind;
 use bluing_hir::resolve::FieldOwner;
 use bluing_hir::{GenericOwner, GenericParamId};
@@ -49,8 +50,11 @@ impl TyCx<'_> {
         }
     }
 
-    /// Type parameter defaults are only allowed on structs, enums, type
-    /// aliases and traits. Lowering each default reports its errors once.
+    /// Parameter defaults are only allowed on structs, enums, type aliases
+    /// and traits: elsewhere, a type parameter's is rustc's
+    /// `invalid_type_param_default` lint (still checked, and otherwise
+    /// unused), a const parameter's an error. Lowering each default
+    /// reports its errors once.
     pub(crate) fn check_defaults(&mut self, owner: GenericOwner) {
         let hir = self.hir;
         let file = self.owner_file(owner);
@@ -63,13 +67,13 @@ impl TyCx<'_> {
         );
         for (local, param) in hir_params(hir, owner).params.iter().enumerate() {
             match &param.kind {
-                GenericParamKind::Type {
+                GenericParamKind::Const {
                     default: Some(default),
                     ..
                 } if !allows_defaults => {
-                    let message = "defaults for type parameters are only allowed on structs, enums, \
-                                   type aliases and traits";
-                    self.error(file, default.range, Code::GenericArgs, message);
+                    let message = "defaults for generic parameters are not allowed here";
+                    let range = default.value.syntax_node_ptr().text_range();
+                    self.error(file, range, Code::GenericArgs, message);
                 }
                 GenericParamKind::Type {
                     default: Some(_), ..
@@ -77,6 +81,20 @@ impl TyCx<'_> {
                 | GenericParamKind::Const {
                     default: Some(_), ..
                 } => {
+                    if let GenericParamKind::Type {
+                        default: Some(default),
+                        ..
+                    } = &param.kind
+                        && !allows_defaults
+                    {
+                        let message = "defaults for generic parameters are not allowed here";
+                        self.diagnostics.push(Diagnostic::lint(
+                            file,
+                            default.range,
+                            Lint::InvalidTypeParamDefault,
+                            message,
+                        ));
+                    }
                     self.param_default_arg(GenericParamId {
                         owner,
                         index: local as u32,

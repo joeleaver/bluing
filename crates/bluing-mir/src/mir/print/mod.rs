@@ -13,8 +13,9 @@ use bluing_ty::generics::Generics;
 use bluing_ty::ty::{AdtId, Const, Mutability, Substs, Ty};
 
 use super::{
-    AggregateKind, AssertKind, BasicBlock, BinOp, Body, BorrowKind, FakeBorrowKind, Operand, Place,
-    PlaceElem, RawPtrKind, Rvalue, StatementKind, TerminatorKind, UnwindAction,
+    AggregateKind, AssertKind, BasicBlock, BinOp, Body, BorrowKind, FakeBorrowKind,
+    OUTERMOST_SOURCE_SCOPE, Operand, Place, PlaceElem, RawPtrKind, Rvalue, SourceScope,
+    StatementKind, TerminatorKind, UnwindAction,
 };
 
 /// Prints `body`, naming generic parameters from `generics`.
@@ -70,24 +71,7 @@ impl Printer<'_, '_> {
             }
         };
         self.line(0, &head);
-        // By local: rustc prints them by source scope, which Bluing does
-        // not have.
-        let mut debug_info: Vec<_> = body.var_debug_info.iter().collect();
-        debug_info.sort_by_key(|info| info.local);
-        for info in debug_info {
-            self.line(1, &format!("debug {} => _{};", info.name, info.local.0));
-        }
-        for (index, decl) in body.local_decls.iter().enumerate() {
-            if (1..=body.arg_count).contains(&index) {
-                continue;
-            }
-            let mutability = match decl.mutability {
-                Mutability::Mut => "mut ",
-                Mutability::Not => "",
-            };
-            let line = format!("let {mutability}_{index}: {};", self.ty(decl.ty));
-            self.line(1, &line);
-        }
+        self.scope_tree(OUTERMOST_SOURCE_SCOPE, 1);
         for (index, block) in body.basic_blocks.iter().enumerate() {
             self.out.push('\n');
             let cleanup = if block.is_cleanup { " (cleanup)" } else { "" };
@@ -104,6 +88,35 @@ impl Printer<'_, '_> {
             self.line(1, "}");
         }
         self.line(0, "}");
+    }
+
+    /// The variables and locals of `scope`, then its child scopes, as
+    /// rustc's MIR dumps print them.
+    fn scope_tree(&mut self, scope: SourceScope, depth: usize) {
+        let body = self.body;
+        for info in &body.var_debug_info {
+            if info.source_info.scope == scope {
+                self.line(depth, &format!("debug {} => _{};", info.name, info.local.0));
+            }
+        }
+        for (index, decl) in body.local_decls.iter().enumerate() {
+            if (1..=body.arg_count).contains(&index) || decl.source_info.scope != scope {
+                continue;
+            }
+            let mutability = match decl.mutability {
+                Mutability::Mut => "mut ",
+                Mutability::Not => "",
+            };
+            let line = format!("let {mutability}_{index}: {};", self.ty(decl.ty));
+            self.line(depth, &line);
+        }
+        for (index, data) in body.source_scopes.iter().enumerate() {
+            if data.parent == Some(scope) {
+                self.line(depth, &format!("scope {index} {{"));
+                self.scope_tree(SourceScope(index as u32), depth + 1);
+                self.line(depth, "}");
+            }
+        }
     }
 
     fn line(&mut self, depth: usize, text: &str) {

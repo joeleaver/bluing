@@ -15,7 +15,10 @@ use bluing_base::TextRange;
 use bluing_hir::body::LogicOp;
 
 use super::{BlockAnd, BlockAndExt, Builder, ForGuard, unpack};
-use crate::mir::{BasicBlock, FakeReadCause, Operand, Place, SwitchTargets, TerminatorKind};
+use crate::mir::{
+    BasicBlock, FakeReadCause, Operand, Place, SourceInfo, SourceScope, SwitchTargets,
+    TerminatorKind,
+};
 use crate::scope::{Scope, ScopeData};
 use crate::thir::{ArmId, BindingMode, ExprId, ExprKind, Pat, PatKind, UnaryOp};
 
@@ -41,12 +44,14 @@ impl Builder<'_, '_> {
     /// Builds the condition `expr`: continues in the returned block when it
     /// holds, and leaves for the `else` of the innermost if-then scope when
     /// not. The condition's temporaries live in `temp_scope_override` (by
-    /// default the innermost scope).
+    /// default the innermost scope); the variables of its `let`s are
+    /// visible from `variable_source_info`'s scope.
     pub(super) fn then_else_break(
         &mut self,
         block: BasicBlock,
         expr_id: ExprId,
         temp_scope_override: Option<Scope>,
+        variable_source_info: SourceInfo,
         declare_let_bindings: DeclareLetBindings,
     ) -> BlockAnd<()> {
         let expr = &self.thir.exprs[expr_id];
@@ -58,9 +63,21 @@ impl Builder<'_, '_> {
                 rhs,
             } => {
                 let lhs_then = self
-                    .then_else_break(block, lhs, temp_scope_override, declare_let_bindings)
+                    .then_else_break(
+                        block,
+                        lhs,
+                        temp_scope_override,
+                        variable_source_info,
+                        declare_let_bindings,
+                    )
                     .into_block();
-                self.then_else_break(lhs_then, rhs, temp_scope_override, declare_let_bindings)
+                self.then_else_break(
+                    lhs_then,
+                    rhs,
+                    temp_scope_override,
+                    variable_source_info,
+                    declare_let_bindings,
+                )
             }
             ExprKind::LogicalOp {
                 op: LogicOp::Or,
@@ -73,6 +90,7 @@ impl Builder<'_, '_> {
                         block,
                         lhs,
                         temp_scope_override,
+                        variable_source_info,
                         DeclareLetBindings::LetNotPermitted,
                     )
                 });
@@ -81,14 +99,15 @@ impl Builder<'_, '_> {
                         failure,
                         rhs,
                         temp_scope_override,
+                        variable_source_info,
                         DeclareLetBindings::LetNotPermitted,
                     )
                     .into_block();
                 // The two ways to success meet in a new block (the right's
                 // may hold statements the left's must not run).
                 let success = self.cfg.start_new_block();
-                self.cfg.goto(lhs_success, range, success);
-                self.cfg.goto(rhs_success, range, success);
+                self.cfg.goto(lhs_success, variable_source_info, success);
+                self.cfg.goto(rhs_success, variable_source_info, success);
                 success.unit()
             }
             ExprKind::Unary {
@@ -101,21 +120,41 @@ impl Builder<'_, '_> {
                         block,
                         arg,
                         temp_scope_override,
+                        variable_source_info,
                         DeclareLetBindings::LetNotPermitted,
                     )
                 });
-                self.break_for_else(success, range);
+                self.break_for_else(success, variable_source_info);
                 failure.unit()
             }
-            ExprKind::Scope { scope, value } => self.in_scope(scope, |this| {
-                this.then_else_break(block, value, temp_scope_override, declare_let_bindings)
+            ExprKind::Scope {
+                scope,
+                value,
+                lint_level,
+            } => self.in_scope(scope, lint_level, |this| {
+                this.then_else_break(
+                    block,
+                    value,
+                    temp_scope_override,
+                    variable_source_info,
+                    declare_let_bindings,
+                )
             }),
-            ExprKind::Use { source } => {
-                self.then_else_break(block, source, temp_scope_override, declare_let_bindings)
-            }
-            ExprKind::Let { expr, ref pat } => {
-                self.lower_let_expr(block, expr, pat, declare_let_bindings)
-            }
+            ExprKind::Use { source } => self.then_else_break(
+                block,
+                source,
+                temp_scope_override,
+                variable_source_info,
+                declare_let_bindings,
+            ),
+            ExprKind::Let { expr, ref pat } => self.lower_let_expr(
+                block,
+                expr,
+                pat,
+                Some(variable_source_info.scope),
+                variable_source_info.range,
+                declare_let_bindings,
+            ),
             _ => {
                 let mut block = block;
                 let temp_scope = temp_scope_override.unwrap_or_else(|| self.local_scope());
@@ -129,15 +168,16 @@ impl Builder<'_, '_> {
                 );
                 let then_block = self.cfg.start_new_block();
                 let else_block = self.cfg.start_new_block();
+                let source_info = self.source_info(range);
                 self.cfg.terminate(
                     block,
-                    range,
+                    source_info,
                     TerminatorKind::SwitchInt {
                         discr: Operand::Move(Place::local(temp)),
                         targets: SwitchTargets::if_(then_block, else_block),
                     },
                 );
-                self.break_for_else(else_block, range);
+                self.break_for_else(else_block, source_info);
                 then_block.unit()
             }
         }
@@ -152,6 +192,7 @@ impl Builder<'_, '_> {
         arms: &[ArmId],
         range: TextRange,
     ) -> BlockAnd<()> {
+        let outer_source_info = self.source_info(range);
         let scrutinee_range = self.thir.exprs[scrutinee].range;
         let scrutinee_place = unpack!(block = self.lower_scrutinee(block, scrutinee));
         let match_start = TextRange::new(range.start(), scrutinee_range.end());
@@ -181,21 +222,25 @@ impl Builder<'_, '_> {
                 ..arm.scope
             });
             let end = self
-                .in_scope(arm.scope, |this| {
+                .in_scope(arm.scope, arm.lint_level, |this| {
                     this.opt_in_scope(guard_scope, |this| {
                         // The temporaries of an `if let` guard are made once
                         // for the alternatives of an or-pattern.
                         let old_fixed_temps_scope =
                             std::mem::replace(&mut this.fixed_temps_scope, guard_scope);
-                        this.declare_bindings(&arm.pattern, arm.guard);
+                        let visibility_scope =
+                            this.declare_bindings(None, arm.range, &arm.pattern, arm.guard, true);
                         let arm_block = this.bind_pattern(
-                            range,
+                            outer_source_info,
                             branch,
                             &fake_borrow_temps,
                             scrutinee_range,
                             Some((arm_id, match_scope)),
                         );
                         this.fixed_temps_scope = old_fixed_temps_scope;
+                        if let Some(source_scope) = visibility_scope {
+                            this.source_scope = source_scope;
+                        }
                         this.expr_into_dest(destination.clone(), arm_block, arm.body)
                     })
                 })
@@ -204,12 +249,13 @@ impl Builder<'_, '_> {
         }
         // The arms meet here.
         let end_block = self.cfg.start_new_block();
-        let end_brace = TextRange::new(range.end(), range.end());
+        let end_brace = self.source_info(TextRange::new(range.end(), range.end()));
         for arm_block in arm_end_blocks {
             let last = self.cfg.block_data(arm_block).statements.last();
-            let range = last.map_or(end_brace, |statement| statement.range);
-            self.cfg.goto(arm_block, range, end_block);
+            let source_info = last.map_or(end_brace, |statement| statement.source_info);
+            self.cfg.goto(arm_block, source_info, end_block);
         }
+        self.source_scope = outer_source_info.scope;
         end_block.unit()
     }
 
@@ -218,7 +264,8 @@ impl Builder<'_, '_> {
     fn lower_scrutinee(&mut self, mut block: BasicBlock, scrutinee: ExprId) -> BlockAnd<Place> {
         let place = unpack!(block = self.as_place(block, scrutinee));
         let range = self.thir.exprs[scrutinee].range;
-        self.cfg.push_place_mention(block, range, place.clone());
+        self.cfg
+            .push_place_mention(block, self.source_info(range), place.clone());
         block.and(place)
     }
 
@@ -249,8 +296,12 @@ impl Builder<'_, '_> {
                     .into_block();
                 // A read, so a borrow the variable holds lives at least
                 // until here.
-                self.cfg
-                    .push_fake_read(block, pattern.range, FakeReadCause::ForLet, place);
+                self.cfg.push_fake_read(
+                    block,
+                    self.source_info(pattern.range),
+                    FakeReadCause::ForLet,
+                    place,
+                );
                 self.schedule_drop_for_binding(local, ForGuard::OutsideGuard);
                 block.unit()
             }
@@ -281,7 +332,8 @@ impl Builder<'_, '_> {
             .into_iter()
             .next()
             .expect("one pattern, one branch");
-        self.bind_pattern(pattern.range, branch, &[], pattern.range, None)
+        let source_info = self.source_info(pattern.range);
+        self.bind_pattern(source_info, branch, &[], pattern.range, None)
             .unit()
     }
 
@@ -292,6 +344,8 @@ impl Builder<'_, '_> {
         mut block: BasicBlock,
         expr: ExprId,
         pat: &Pat,
+        source_scope: Option<SourceScope>,
+        scope_range: TextRange,
         declare_let_bindings: DeclareLetBindings,
     ) -> BlockAnd<()> {
         let expr_range = self.thir.exprs[expr].range;
@@ -309,15 +363,20 @@ impl Builder<'_, '_> {
             .into_iter()
             .next()
             .expect("one pattern, one branch");
-        self.break_for_else(built.otherwise_block, expr_range);
+        let source_info = self.source_info(expr_range);
+        self.break_for_else(built.otherwise_block, source_info);
         match declare_let_bindings {
-            DeclareLetBindings::Yes => self.declare_bindings(pat, None),
+            DeclareLetBindings::Yes => {
+                let range = pat.range.cover(scope_range);
+                let _ = self.declare_bindings(source_scope, range, pat, None, true);
+            }
             DeclareLetBindings::No => {}
             DeclareLetBindings::LetNotPermitted => {
                 unreachable!("no `let` expression here")
             }
         }
-        let success = self.bind_pattern(pat.range, branch, &[], expr_range, None);
+        let source_info = self.source_info(pat.range);
+        let success = self.bind_pattern(source_info, branch, &[], expr_range, None);
         success.unit()
     }
 }

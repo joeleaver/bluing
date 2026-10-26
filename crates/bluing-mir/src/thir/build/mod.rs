@@ -9,15 +9,17 @@ mod pat;
 
 use std::collections::{BTreeMap, HashSet};
 
+use bluing_base::TextRange;
 use bluing_hir::body::{Body, BodyOwner, ExprId as HirExprId};
 use bluing_hir::hir::{AssocItem, Fields};
+use bluing_hir::lint::{LintScopeId, LintScopes};
 use bluing_hir::resolve::FieldOwner;
 use bluing_hir::{FnId, Name};
 use bluing_ty::TyCx;
 use bluing_ty::ty::{CallableId, Substs, Ty, TyKind};
 use bluing_typeck::TypeckResults;
 
-use super::{Expr, ExprId, ExprKind, Param, Thir};
+use super::{Expr, ExprId, ExprKind, LintLevel, Param, Thir};
 use crate::scope::{Scope, ScopeNode, ScopeTree};
 
 /// Builds the THIR of `body`, which type checked without errors, and
@@ -29,6 +31,7 @@ pub fn build_thir(
     body: &Body,
     results: &TypeckResults,
     scopes: &ScopeTree,
+    lints: &LintScopes,
 ) -> (Thir, ExprId) {
     let cast_operands = body
         .exprs
@@ -44,9 +47,11 @@ pub fn build_thir(
         body,
         results,
         scopes,
+        lints,
         cast_operands,
         thir: Thir::default(),
     };
+    builder.thir.lint_root = builder.lint_root(body.expr_ranges[body.root]);
     builder.params();
     let root = builder.mirror_expr(body.root);
     (builder.thir, root)
@@ -58,6 +63,7 @@ struct Builder<'a, 'cx> {
     body: &'a Body,
     results: &'a TypeckResults,
     scopes: &'a ScopeTree,
+    lints: &'a LintScopes,
     /// The operands of `as` casts, whose pointer coercions the code wrote.
     cast_operands: HashSet<HirExprId>,
     thir: Thir,
@@ -66,20 +72,29 @@ struct Builder<'a, 'cx> {
 impl Builder<'_, '_> {
     fn params(&mut self) {
         if let Some(local) = self.body.self_local {
+            let range = self.body.locals[local].range;
             self.thir.params.push(Param {
                 ty: self.results.local_tys[local],
                 pat: None,
                 self_local: Some(local),
+                lint_level: LintLevel::Explicit(self.lint_root(range)),
             });
         }
         for &pat in &self.body.params {
             let lowered = self.pat_top(pat);
+            let range = self.body.pat_ranges.get(pat).copied().unwrap_or_default();
             self.thir.params.push(Param {
                 ty: self.results.pat_tys[pat],
                 pat: Some(Box::new(lowered)),
                 self_local: None,
+                lint_level: LintLevel::Explicit(self.lint_root(range)),
             });
         }
+    }
+
+    /// The innermost node with lint level attributes around `range`.
+    pub(super) fn lint_root(&self, range: TextRange) -> Option<LintScopeId> {
+        self.lints.scope_at(self.body.file, range)
     }
 
     fn push(&mut self, expr: Expr) -> ExprId {
@@ -97,21 +112,27 @@ impl Builder<'_, '_> {
         }
     }
 
-    /// Wraps `expr` in `node`'s scope and destruction scope.
+    /// Wraps `expr` in `node`'s scope, with the lint levels where it is,
+    /// and in its destruction scope.
     fn wrap_in_scopes(&mut self, node: ScopeNode, expr: Expr) -> ExprId {
         let (ty, range, temp_lifetime) = (expr.ty, expr.range, expr.temp_lifetime);
-        let wrap = |builder: &mut Self, scope: Scope, value: Expr| {
+        let wrap = |builder: &mut Self, scope: Scope, lint_level: LintLevel, value: Expr| {
             let value = builder.push(value);
             Expr {
-                kind: ExprKind::Scope { scope, value },
+                kind: ExprKind::Scope {
+                    scope,
+                    value,
+                    lint_level,
+                },
                 ty,
                 range,
                 temp_lifetime,
             }
         };
-        let mut expr = wrap(self, Scope::node(node), expr);
+        let lint_level = LintLevel::Explicit(self.lint_root(range));
+        let mut expr = wrap(self, Scope::node(node), lint_level, expr);
         if let Some(destruction) = self.scopes.destruction_scope(node) {
-            expr = wrap(self, destruction, expr);
+            expr = wrap(self, destruction, LintLevel::Inherited, expr);
         }
         self.push(expr)
     }

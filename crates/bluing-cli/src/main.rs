@@ -74,12 +74,17 @@ fn check(args: &[String]) -> ExitCode {
             .as_ref()
             .and_then(|cwd| file.path.as_str().strip_prefix(&format!("{cwd}/")))
             .unwrap_or(file.path.as_str());
+        let severity = if diagnostic.is_error() {
+            "error"
+        } else {
+            "warning"
+        };
         eprintln!(
-            "{shown}:{}:{}: error[{}]: {}",
+            "{shown}:{}:{}: {severity}[{}]: {}",
             pos.line, pos.col, diagnostic.code, diagnostic.message
         );
     }
-    if checked.diagnostics.is_empty() {
+    if !checked.diagnostics.iter().any(|d| d.is_error()) {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE

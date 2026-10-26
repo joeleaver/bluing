@@ -4,7 +4,7 @@ use bluing_hir::body::{Expr as HirExpr, ExprId as HirExprId, MatchArm, Stmt as H
 
 use super::Builder;
 use crate::scope::{Scope, ScopeData, ScopeNode};
-use crate::thir::{Arm, ArmId, Block, BlockId, Stmt};
+use crate::thir::{Arm, ArmId, Block, BlockId, LintLevel, Stmt};
 
 impl Builder<'_, '_> {
     /// The block of block expression `hir`.
@@ -22,10 +22,12 @@ impl Builder<'_, '_> {
                     scope: Scope::node(node),
                     expr: self.mirror_expr(*expr),
                 },
-                HirStmt::Let {
+                &HirStmt::Let {
                     pat,
                     init,
                     else_branch,
+                    from_assignment,
+                    range,
                     ..
                 } => Stmt::Let {
                     remainder_scope: Scope {
@@ -33,10 +35,12 @@ impl Builder<'_, '_> {
                         data: ScopeData::Remainder(index),
                     },
                     init_scope: Scope::node(node),
-                    pattern: Box::new(self.pat_top(*pat)),
+                    pattern: Box::new(self.pat_top(pat)),
                     initializer: init.map(|init| self.mirror_expr(init)),
                     else_block: else_branch.map(|els| self.mirror_block(els)),
-                    range: self.body.pat_ranges.get(*pat).copied().unwrap_or_default(),
+                    lint_level: LintLevel::Explicit(self.lint_root(range)),
+                    from_assignment,
+                    range: self.body.pat_ranges.get(pat).copied().unwrap_or_default(),
                 },
             };
             stmts.push(self.thir.stmts.alloc(stmt));
@@ -68,6 +72,7 @@ impl Builder<'_, '_> {
                         match_expr,
                         index: index as u32,
                     }),
+                    lint_level: LintLevel::Explicit(self.lint_root(arm.range)),
                     range,
                 })
             })

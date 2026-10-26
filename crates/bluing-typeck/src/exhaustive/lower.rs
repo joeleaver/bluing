@@ -55,7 +55,15 @@ impl MatchCx<'_, '_, '_> {
                 self.tainted = true;
                 DeconPat::wild(ty)
             }
-            Pat::Wild | Pat::Bind { subpat: None, .. } => DeconPat::wild(ty),
+            Pat::Wild => DeconPat::wild(ty),
+            &Pat::Bind {
+                local,
+                subpat: None,
+                ..
+            } => {
+                self.check_binding_name(pat, local, ty);
+                DeconPat::wild(ty)
+            }
             Pat::Bind {
                 subpat: Some(subpat),
                 ..

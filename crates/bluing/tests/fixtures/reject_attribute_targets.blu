@@ -1,0 +1,37 @@
+// bluing: unsupported, unsupported, attribute, attribute, attribute, attribute, attribute, attribute
+// rustc: error
+// Attributes rustc rejects where they are: on expressions in other
+// positions (E0658, unstable), `#[inline]` on a struct, `repr` on a
+// function, `deprecated` on a trait impl, attributes other than lint
+// levels and doc comments on parameters, and `repr(transparent)` with
+// another hint (E0692).
+pub fn expression(x: u8) -> u8 {
+    let y = #[allow(unused)] x;
+    #[allow(unused)] y + 1
+}
+
+#[inline]
+pub struct Inlined;
+
+#[repr(C)]
+pub fn represented() {}
+
+pub trait Trait {}
+
+#[deprecated]
+impl Trait for Inlined {}
+
+pub fn must_use_parameter(#[must_use] x: u8) -> u8 {
+    x
+}
+
+pub fn documented_parameter(
+    /// The value.
+    x: u8,
+) -> u8 {
+    x
+}
+
+#[repr(C)]
+#[repr(transparent)]
+pub struct Both(u8);

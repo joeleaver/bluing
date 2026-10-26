@@ -1,4 +1,4 @@
-// bluing: cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, overflow
+// bluing: cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, lint
 // rustc: error
 pub struct S;
 pub enum E {

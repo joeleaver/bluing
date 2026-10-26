@@ -12,7 +12,8 @@ use std::{
     process::Command,
 };
 
-use support::{Fixture, check_files_with, codes, render};
+use bluing_base::Severity;
+use support::{Fixture, check_files_with, expected, render};
 
 #[test]
 fn fixtures_agree_with_bluing_and_rustc() {
@@ -39,13 +40,17 @@ fn fixtures_agree_with_bluing_and_rustc() {
                 continue;
             }
         };
-        if fixture.bluing.is_empty() && !fixture.rustc_ok {
+        let rejects = fixture
+            .bluing
+            .iter()
+            .any(|&(severity, _)| severity == Severity::Error);
+        if !rejects && !fixture.rustc_ok {
             failures.push(format!(
                 "{name}: Bluing accepts a program rustc rejects, which breaks the subset rule"
             ));
         }
         let checked = check_files_with(&fixture.file_refs(), &fixture.options);
-        let actual = codes(&checked);
+        let actual = expected(&checked);
         if actual != fixture.bluing {
             failures.push(format!(
                 "{name}: Bluing reported {actual:?}, expected {:?}\n{}",

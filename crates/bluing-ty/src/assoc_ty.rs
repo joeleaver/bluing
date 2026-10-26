@@ -1,7 +1,8 @@
 //! Paths to associated types: `T::Item` (through the bounds of `T`),
 //! `Self::Item` (in a trait or a trait impl) and `<T as Trait>::Item`.
 
-use bluing_base::{Code, TextRange};
+use bluing_base::lint::Lint;
+use bluing_base::{Code, Diagnostic, TextRange};
 use bluing_hir::hir::{GenericParamKind, Path, TypeRefKind, WherePredicate};
 use bluing_hir::resolve::{PathRes, Res, SelfTyOf};
 use bluing_hir::{GenericOwner, GenericParamId, Name};
@@ -11,7 +12,7 @@ use crate::coherence::TraitRef;
 use crate::generics::{generics_of, hir_params, param_index};
 use crate::lower::{LowerCtx, RegionMode};
 use crate::predicates::{Clause, Predicate};
-use crate::ty::{AliasTy, Ty, TyKind};
+use crate::ty::{AdtId, AliasTy, Ty, TyKind};
 
 impl TyCx<'_> {
     /// Lowers a path whose last segment names an associated type.
@@ -102,6 +103,9 @@ impl TyCx<'_> {
             Res::SelfTy(SelfTyOf::Impl(id)) => match self.impl_trait_ref(id) {
                 Some(trait_ref) => {
                     let found = self.find_assoc_type(trait_ref, &name);
+                    if found.is_some() {
+                        self.ambiguous_with_variant(cx.file, range, id, &name);
+                    }
                     if found.is_none() {
                         let message = format!(
                             "associated type `{name}` not found for `{}`",
@@ -126,6 +130,39 @@ impl TyCx<'_> {
         match alias {
             Some(alias) => self.interner.intern(TyKind::Alias(alias)),
             None => error,
+        }
+    }
+
+    /// `Self::Name` in a type, where `Self` is an enum with a variant
+    /// `Name`, names the associated type but looks like the variant
+    /// (rustc's `ambiguous_associated_items` lint).
+    fn ambiguous_with_variant(
+        &mut self,
+        file: bluing_base::FileId,
+        range: TextRange,
+        impl_id: bluing_hir::ImplId,
+        name: &Name,
+    ) {
+        let self_ty = self.impl_self_ty(impl_id);
+        let TyKind::Adt(AdtId::Enum(id), _) = *self.interner.kind(self_ty) else {
+            return;
+        };
+        let hir = self.hir;
+        if hir.enums[id]
+            .variants
+            .iter()
+            .any(|&variant| hir.variants[variant].name == *name)
+        {
+            let message = format!(
+                "ambiguous associated item: `Self::{name}` names both an associated type and a \
+                 variant; write `<Self as Trait>::{name}` for the type"
+            );
+            self.diagnostics.push(Diagnostic::lint(
+                file,
+                range,
+                Lint::AmbiguousAssociatedItems,
+                message,
+            ));
         }
     }
 

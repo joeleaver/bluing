@@ -68,13 +68,13 @@ impl Builder<'_, '_> {
             // the read makes the place have to be initialized.
             self.cfg.push_fake_read(
                 otherwise_block,
-                scrutinee_range,
+                self.source_info(scrutinee_range),
                 FakeReadCause::ForMatchedPlace,
                 scrutinee.clone(),
             );
             self.cfg.terminate(
                 otherwise_block,
-                scrutinee_range,
+                self.source_info(scrutinee_range),
                 TerminatorKind::Unreachable,
             );
         }
@@ -208,7 +208,8 @@ impl Builder<'_, '_> {
         let mut last_otherwise = None;
         for sub in mem::take(&mut candidate.subcandidates) {
             let block = sub.pre_binding_block.expect("the subcandidate matched");
-            self.cfg.goto(block, or_range, shared_pre_binding);
+            self.cfg
+                .goto(block, self.source_info(or_range), shared_pre_binding);
             last_otherwise = sub.otherwise_block;
         }
         candidate.pre_binding_block = Some(shared_pre_binding);
@@ -250,7 +251,8 @@ impl Builder<'_, '_> {
             } else {
                 last_otherwise.expect("a leaf matched")
             };
-            self.cfg.goto(otherwise, or_range, or_otherwise);
+            self.cfg
+                .goto(otherwise, self.source_info(or_range), or_otherwise);
         });
     }
 
@@ -274,7 +276,8 @@ impl Builder<'_, '_> {
             let branch_start = self.cfg.start_new_block();
             let branch_otherwise =
                 self.match_candidates(range, scrutinee_range, branch_start, &mut candidates);
-            self.cfg.goto(branch_otherwise, range, remainder_start);
+            self.cfg
+                .goto(branch_otherwise, self.source_info(range), remainder_start);
             target_blocks.push((branch, branch_start));
         }
         self.perform_test(

@@ -76,15 +76,19 @@ impl Builder<'_, '_> {
         value: Rvalue,
     ) -> BlockAnd<()> {
         let assign = self.cfg.start_new_block();
-        self.cfg
-            .push_assign(assign, range, place.clone(), value.clone());
+        self.cfg.push_assign(
+            assign,
+            self.source_info(range),
+            place.clone(),
+            value.clone(),
+        );
         // If the drop panics, the place is still assigned.
         let assign_unwind = self.cfg.start_new_cleanup_block();
         self.cfg
-            .push_assign(assign_unwind, range, place.clone(), value);
+            .push_assign(assign_unwind, self.source_info(range), place.clone(), value);
         self.cfg.terminate(
             block,
-            range,
+            self.source_info(range),
             TerminatorKind::Drop {
                 place,
                 target: assign,
@@ -109,7 +113,7 @@ impl Builder<'_, '_> {
         let success = self.cfg.start_new_block();
         self.cfg.terminate(
             block,
-            range,
+            self.source_info(range),
             TerminatorKind::Assert {
                 cond,
                 expected,
@@ -130,8 +134,11 @@ impl Builder<'_, '_> {
         let blocks = drops.build_mir(&mut self.cfg, TreeKind::Unwind, None);
         if let Some(resume) = blocks[ROOT_NODE.0 as usize] {
             let range = self.hir.expr_ranges[self.hir.root];
-            self.cfg
-                .terminate(resume, range, TerminatorKind::UnwindResume);
+            self.cfg.terminate(
+                resume,
+                self.source_info(range),
+                TerminatorKind::UnwindResume,
+            );
         }
     }
 }

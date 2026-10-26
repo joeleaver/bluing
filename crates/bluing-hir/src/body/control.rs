@@ -135,6 +135,7 @@ impl Lowerer<'_, '_> {
             init,
             else_branch,
             from_assignment: false,
+            range,
         })
     }
 

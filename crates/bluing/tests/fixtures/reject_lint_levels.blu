@@ -1,0 +1,45 @@
+// bluing: attribute, attribute, attribute, attribute, attribute, attribute, lint, lint
+// rustc: error
+// Malformed lint attributes (E0452), lints of unknown tools (E0710),
+// changing the level of a forbidden lint (E0453, but `deny`), and a lint
+// denied again after an `allow`; `allow(warnings)` leaves denied lints
+// denied.
+#![forbid(overflowing_literals)]
+
+#[allow(1)]
+pub fn not_a_name() {}
+
+#[allow(reason = "first", overflowing_literals)]
+pub fn reason_first() {}
+
+#[allow(unknown_tool::lint)]
+pub fn unknown_tool() {}
+
+#[allow(overflowing_literals)]
+pub fn allowed_under_forbid() {}
+
+#[expect(overflowing_literals)]
+pub fn expected_under_forbid() {}
+
+#[warn(overflowing_literals)]
+pub fn warned_under_forbid() {}
+
+#[allow(bindings_with_variant_name)]
+#[deny(bindings_with_variant_name)]
+pub fn denied_last(e: E) -> u8 {
+    match e {
+        A => 0,
+    }
+}
+
+pub enum E {
+    A,
+    B,
+}
+
+#[allow(warnings)]
+pub fn warnings_allowed(e: E) -> u8 {
+    match e {
+        B => 0,
+    }
+}

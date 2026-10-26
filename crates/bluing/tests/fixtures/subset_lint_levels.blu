@@ -1,0 +1,16 @@
+// bluing: not-yet-supported, not-yet-supported, not-yet-supported, not-yet-supported, not-yet-supported
+// rustc: ok
+// Denying lints Bluing does not check would reject code Bluing accepts:
+// `deny` and `forbid` of them, and of groups (which hold such lints), are
+// not supported yet, nor is expecting one where unfulfilled expectations
+// are denied.
+#![deny(unused)]
+#![deny(warnings)]
+#![forbid(nonstandard_style)]
+#![deny(unfulfilled_lint_expectations)]
+
+#[deny(unsafe_code)]
+pub fn unchecked_lint() {}
+
+#[expect(dead_code)]
+fn unused() {}

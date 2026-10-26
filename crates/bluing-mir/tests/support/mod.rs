@@ -50,8 +50,14 @@ pub fn thir_of(text: &str, name: &str, scopes: bool) -> String {
     let owner = BodyOwner::Fn(id);
     let body = &analysis.bodies[&owner];
     let tree = bluing_mir::scope::scope_tree(body);
-    let (thir, root) =
-        bluing_mir::thir::build_thir(&mut cx, &analysis.bodies, body, &results[&owner], &tree);
+    let (thir, root) = bluing_mir::thir::build_thir(
+        &mut cx,
+        &analysis.bodies,
+        body,
+        &results[&owner],
+        &tree,
+        &analysis.lint_levels.scopes,
+    );
     bluing_mir::thir::print(&thir, root, &cx, scopes)
 }
 
@@ -78,8 +84,14 @@ pub fn with_mir<R>(
     let owner = body_owner(&analysis, name);
     let body = &analysis.bodies[&owner];
     let tree = bluing_mir::scope::scope_tree(body);
-    let (thir, root) =
-        bluing_mir::thir::build_thir(&mut cx, &analysis.bodies, body, &results[&owner], &tree);
+    let (thir, root) = bluing_mir::thir::build_thir(
+        &mut cx,
+        &analysis.bodies,
+        body,
+        &results[&owner],
+        &tree,
+        &analysis.lint_levels.scopes,
+    );
     let mut env = bluing_typeck::BodyEnv::new(&mut cx, owner);
     let mir = bluing_mir::build_mir(&mut cx, &mut env, body, &thir, root, &tree);
     f(&mut cx, &mut env, &mir)

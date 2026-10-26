@@ -1,0 +1,89 @@
+// bluing: warning(lint), warning(lint)
+// rustc: ok
+// options: allow-unsafe
+// Lint level attributes: the nearest one decides (the later of two on the
+// same node), `allow(warnings)` lowers only lints at `warn`, `deny` inside
+// `forbid` changes nothing, an `expect` that is fulfilled is quiet, and
+// lints of tools that are not running (`clippy::...`) are ignored. The
+// two warnings: the literal under `warn`, and the expectation nothing
+// fulfilled.
+#![allow(rust_2024_compatibility)]
+#![forbid(bindings_with_variant_name)]
+
+static mut COUNTER: u8 = 0;
+
+pub fn reference_to_static_mut() -> &'static u8 {
+    // `static_mut_refs` is in `rust_2024_compatibility`.
+    unsafe { &COUNTER }
+}
+
+#[allow(overflowing_literals, reason = "wraps on purpose")]
+pub fn wrapped() -> u8 {
+    256
+}
+
+#[allow(overflowing_literals)]
+#[warn(overflowing_literals)]
+pub fn warned() -> u8 {
+    256
+}
+
+#[allow(warnings)]
+#[warn(overflowing_literals)]
+pub fn warning_allowed() -> u8 {
+    256
+}
+
+#[deny(bindings_with_variant_name)]
+pub fn denied_inside_forbid() {}
+
+pub fn statement_and_tail() -> (u8, u8) {
+    #[allow(overflowing_literals)]
+    let a: u8 = 256;
+    #[allow(overflowing_literals)]
+    {
+        (a, 512)
+    }
+}
+
+pub fn arguments_and_elements(x: u8) -> (u8, [u8; 1]) {
+    (#[allow(overflowing_literals)] 256, [#[allow(overflowing_literals)] 300])
+}
+
+pub fn arm(x: u8) -> u8 {
+    match x {
+        #[allow(overflowing_literals)]
+        0 => 256,
+        _ => x,
+    }
+}
+
+pub fn param(#[allow(unused)] x: u8) -> u8 {
+    x
+}
+
+#[expect(overflowing_literals)]
+pub fn fulfilled() -> u8 {
+    256
+}
+
+#[expect(overflowing_literals)]
+pub fn unfulfilled() -> u8 {
+    1
+}
+
+#[allow(clippy::all)]
+#[deny(clippy::pedantic)]
+pub fn tool_lints() {}
+
+pub fn inner_in_body() -> u8 {
+    #![allow(overflowing_literals)]
+    256
+}
+
+pub mod quiet {
+    #![allow(overflowing_literals)]
+    pub fn inherited() -> u8 {
+        256
+    }
+}

@@ -52,7 +52,8 @@ pub fn check(
         },
         deps: vec![std],
     });
-    let analysis = bluing_hir::analyze(&graph, &provider)?;
+    let mut analysis = bluing_hir::analyze(&graph, &provider)?;
+    let mut lint_levels = std::mem::take(&mut analysis.lint_levels);
     let mut types = bluing_ty::collect(&analysis, &graph);
     let crates = if options.check_std {
         vec![std, script]
@@ -60,11 +61,15 @@ pub fn check(
         vec![script]
     };
     let results = bluing_typeck::typeck(&mut types, &analysis.bodies, &crates);
-    if analysis.diagnostics.is_empty() && types.diagnostics.is_empty() {
-        build_mir(&mut types, &analysis.bodies, &results);
-    }
     let mut diagnostics = analysis.diagnostics.clone();
-    diagnostics.extend(types.diagnostics);
+    diagnostics.extend(std::mem::take(&mut types.diagnostics));
+    let mut diagnostics = lint_levels.apply(diagnostics);
+    // Like rustc, which stops before checking expectations when it found
+    // errors.
+    if !diagnostics.iter().any(Diagnostic::is_error) {
+        build_mir(&mut types, &analysis.bodies, &results, &lint_levels.scopes);
+        diagnostics.extend(lint_levels.unfulfilled_expectations());
+    }
     let mut diagnostics = report_expansions_at_derives(&analysis.files, diagnostics);
     diagnostics.sort_by_key(|d| (d.file, d.range.start(), d.range.end()));
     Ok(Checked {
@@ -79,11 +84,12 @@ fn build_mir(
     cx: &mut bluing_ty::TyCx<'_>,
     bodies: &std::collections::BTreeMap<BodyOwner, bluing_hir::body::Body>,
     results: &std::collections::BTreeMap<BodyOwner, bluing_typeck::TypeckResults>,
+    lints: &bluing_hir::lint::LintScopes,
 ) {
     for (owner, results) in results {
         let body = &bodies[owner];
         let scopes = bluing_mir::scope::scope_tree(body);
-        let (thir, root) = bluing_mir::thir::build_thir(cx, bodies, body, results, &scopes);
+        let (thir, root) = bluing_mir::thir::build_thir(cx, bodies, body, results, &scopes, lints);
         let mut env = bluing_typeck::BodyEnv::new(cx, *owner);
         let mir = bluing_mir::build_mir(cx, &mut env, body, &thir, root, &scopes);
         let problems = bluing_mir::mir::validate(&mir, cx, &mut env);

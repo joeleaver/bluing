@@ -1,4 +1,4 @@
-// bluing: overflow, overflow, overflow, overflow
+// bluing: lint, lint, lint, lint
 // rustc: error
 pub fn too_big() {
     let _: u8 = 256;

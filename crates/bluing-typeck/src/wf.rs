@@ -66,6 +66,7 @@ pub fn check_items(cx: &mut TyCx<'_>, crates: &[bluing_hir::CrateId]) {
             wf.ty(ty, f.loc.range);
         }
         wf.where_clauses(GenericOwner::Fn(id));
+        wf.defaults(GenericOwner::Fn(id));
         wf.finish();
     }
     for (id, imp) in hir.impls.iter().filter(|(_, imp)| checked(imp.module)) {
@@ -91,6 +92,7 @@ pub fn check_items(cx: &mut TyCx<'_>, crates: &[bluing_hir::CrateId]) {
             }
         }
         wf.where_clauses(owner);
+        wf.defaults(owner);
         wf.finish();
     }
     for (id, c) in hir.consts.iter().filter(|(_, c)| {

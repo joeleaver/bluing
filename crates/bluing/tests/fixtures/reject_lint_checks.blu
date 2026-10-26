@@ -1,0 +1,55 @@
+// bluing: lint, lint, pattern, lint, lint, lint, lint, lint
+// rustc: error
+// Deny-by-default lints Bluing checks: a binding named like a unit
+// variant of the enum it matches (E0170), a `mut` parameter of a trait
+// method without a body, (from the lexer, so only crate-level attributes
+// change them) characters that change the direction of text in a comment
+// and a literal, `Self::Item` naming both a type and a variant, a default
+// of a function's type parameter, and `#[inline = ..]`. Other patterns in
+// parameters without bodies are an error (E0642).
+pub enum Direction {
+    North,
+    South,
+}
+
+pub fn heading(d: Direction) -> u8 {
+    match d {
+        North => 0,
+    }
+}
+
+pub trait Walk {
+    fn steps(mut count: u8);
+    fn pair((a, b): (u8, u8));
+}
+
+// A comment with a right-to-left override: ‮ here.
+pub fn text() -> &'static str {
+    "and ‮ here"
+}
+
+// `Self::Item` in a type is the associated type, though `Self` has a
+// variant of that name.
+pub enum Unit {
+    Item,
+}
+
+pub trait HasItem {
+    type Item;
+    fn item() -> Self::Item;
+}
+
+impl HasItem for Unit {
+    type Item = u8;
+    fn item() -> Self::Item {
+        0
+    }
+}
+
+// Defaults of a function's type parameters.
+pub fn defaulted<T = u8>(x: T) -> T {
+    x
+}
+
+#[inline = "always"]
+pub fn ill_formed() {}

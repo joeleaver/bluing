@@ -1,8 +1,6 @@
 fn f(_1: Option<u8>, _2: bool) -> u8 {
     debug x => _1;
     debug c => _2;
-    debug y => _6;
-    debug y => _7;
     let mut _0: u8;
     let mut _3: bool;
     let mut _4: &Option<u8>;
@@ -11,6 +9,10 @@ fn f(_1: Option<u8>, _2: bool) -> u8 {
     let _7: &u8;
     let mut _8: bool;
     let mut _9: u8;
+    scope 1 {
+        debug y => _6;
+        debug y => _7;
+    }
 
     bb0: {
         StorageLive(_3);

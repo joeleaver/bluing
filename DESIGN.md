@@ -240,6 +240,75 @@ Name resolution follows rustc's 2024-edition behavior.
   are resolved as far as the module system can go; the rest is left as a
   partial resolution for type checking.
 
+## Lints and attributes
+
+rustc reports some problems as lints, whose level attributes change: an
+`#[allow(...)]` makes rustc accept what it would reject. Bluing reports
+the lints it implements (`bluing_base::lint::Lint`) as diagnostics with a
+lint, and applies their levels last (`bluing_hir::lint`), as rustc does:
+
+- **Levels.** `allow`, `expect`, `warn`, `deny` and `forbid`, in
+  attributes on items, statements, expressions where attributes are
+  allowed, match arms, parameters and field patterns, and as inner
+  attributes of the crate, modules and function bodies. The nearest
+  attribute decides, the later of two on one node; a lint at `warn`
+  follows `allow`, `expect`, `deny` or `forbid` of the `warnings` group;
+  changing the level of a forbidden lint is an error (E0453), but `deny`,
+  which changes nothing. A lint at `warn` is a warning (the only kind of
+  diagnostic that is not an error), and an expectation of a lint Bluing
+  implements that nothing fulfilled warns (`unfulfilled_lint_expectations`),
+  when there are no errors.
+- **Where.** A lint's level is found from its position: attributes only go
+  on a node's own syntax, so the innermost node with lint level attributes
+  around the lint decides, then the nodes around that; a module file is
+  inside its `mod` declaration, and a derive's impl beside its item. That
+  is rustc's walk up the HIR. The lints rustc's lexer reports
+  (`text_direction_codepoint_in_comment` and `_in_literal`) only take the
+  crate's own levels, as in rustc.
+- **What Bluing does not check.** `allow`, `warn` and `expect` of other
+  lints change nothing Bluing reports. `deny` and `forbid` of them (of any
+  group, as each holds lints Bluing does not check, or of names that are
+  not lints) would make rustc reject code Bluing accepts, so they are not
+  supported yet; so is an `expect` of such a lint where unfulfilled
+  expectations are denied. Lints of tools rustc does not run
+  (`clippy::...`) are ignored, as rustc ignores them; other tools are an
+  error (E0710), and malformed lint attributes too (E0452).
+- **The deny-by-default lints.** Bluing checks those its subset can
+  trigger: `ambiguous_associated_items`, `bindings_with_variant_name`,
+  `ill_formed_attribute_input`, `invalid_type_param_default`,
+  `overflowing_literals`, `patterns_in_fns_without_body`,
+  `static_mut_refs`, and the two `text_direction_codepoint` lints.
+  Constant evaluation brings `arithmetic_overflow`, `unconditional_panic`
+  and `long_running_const_eval` (milestone 4, part 3), and layout
+  `deref_nullptr`, `invalid_reference_casting` and `uninhabited_static`
+  (part 3, step 2). Those about the standard library's functions
+  (`dangerous_implicit_autorefs` through methods, `enum_intrinsics_non_enums`,
+  `invalid_atomic_ordering`, `invalid_from_utf8_unchecked`,
+  `invalid_null_arguments`, `let_underscore_lock`, `mutable_transmutes`,
+  `undropped_manually_drops`) come with them in milestone 6. The rest are
+  about what Bluing leaves out (macros, inline assembly, `cfg`, `extern`,
+  crate attributes, unstable features). `ambiguous_glob_imports` fires
+  where two glob imports give one item different visibilities, which no
+  single-crate script tried so far triggers; glob ambiguities Bluing
+  finds are errors, as rustc's.
+
+Attributes are where rustc accepts them, with the input it accepts:
+
+- **Positions.** Attributes on expressions are unstable but on an
+  expression that is a whole statement, a block's tail, or an argument or
+  element of a tuple or array (and inner attributes only in function
+  bodies); doc comments count as attributes.
+- **Targets.** Each allowed attribute has rustc's targets: `#[inline]` on
+  functions (where rustc only warns, on fields, constants and arms, it is
+  accepted), `repr` on structs and enums, `deprecated` not on trait impls
+  and their methods, only lint levels on parameters, and so on.
+- **Input.** `inline` takes `always` or `never` (`#[inline = ..]` is the
+  `ill_formed_attribute_input` lint), `must_use` and `deprecated` a string,
+  `deprecated(...)` `since` and `note` strings, and `repr(transparent)`
+  no other hint (E0692). `doc = ..`, `doc(hidden)`, `doc(inline)` and
+  `doc(no_inline)` are supported; rustc's unstable `doc(...)` forms are
+  errors, and its other ones (which it checks in detail) not supported yet.
+
 ## Milestone 2 scope
 
 Milestone 2 lowers every item to HIR and resolves every path in item
@@ -553,7 +622,12 @@ a temporary (`const X: &mut u8 = &mut 0;`); and the deny-by-default lints
 constant propagation in every body (`let x: u8 = 255; x + 1`). Constants
 whose value Bluing needs (array lengths, discriminants and constants in
 patterns that are not literals, constant items as generic arguments) are
-reported as not supported yet until then.
+reported as not supported yet until then. Until step 2 of its part 3,
+layout, so are programs rustc rejects only by what needs layout:
+`repr(transparent)` with more than one field that is not a zero-sized type
+of alignment 1 or with more than one variant, `repr` on an enum without
+variants, and the `deref_nullptr`, `invalid_reference_casting` and
+`uninhabited_static` lints.
 
 ## Milestone 4: MIR, constant evaluation and codegen
 
@@ -661,7 +735,44 @@ In parts, each complete for what it covers:
    constants types and patterns need (array lengths, const arguments,
    discriminants), the final value checks, and the lints rustc reports from
    MIR passes (`arithmetic_overflow`, `unconditional_panic`,
-   `long_running_const_eval`).
+   `long_running_const_eval`). What rustc evaluates when it compiles a
+   library to an object file, which the oracle does: every free constant
+   item and static (even unused ones, and those inside generic functions),
+   and every constant a body uses that does not depend on the body's
+   generic parameters (`S::C` in a generic or unused function too). An
+   associated constant is evaluated only where it is used, so with
+   concrete types for a generic impl's. In steps, each a commit:
+   1. *(done)* **Lint levels and source scopes.** See "Lints and
+      attributes": lint levels, warnings, attribute positions, targets
+      and input, and the deny-by-default lints the subset can trigger.
+      MIR has rustc's source scopes: one where an expression, statement,
+      arm, parameter or binding has lint levels different from around
+      it, and one where each `let`, `if let`, arm and the parameters'
+      patterns make their variables visible. THIR records each node's
+      lint root (the innermost node with lint level attributes around
+      it), which source scopes keep for the MIR lints of later steps.
+   2. **Layout** of every type as rustc computes it for
+      `wasm32-unknown-unknown` (`rustc_abi`): sizes, alignments, field
+      order and offsets, enum tags and niches; with it the checks that
+      need it: `repr(transparent)` (one field that is not a zero-sized
+      type of alignment 1, E0690; one variant, E0731), `repr` on an enum
+      without variants (E0084), and the `deref_nullptr`,
+      `invalid_reference_casting` and `uninhabited_static` lints.
+   3. **The interpreter**, as rustc's (`rustc_const_eval::interpret`):
+      allocations of bytes with provenance and initialization, places and
+      operands, calls of `const fn`, the final value's interning and
+      checks (no mutable reference to a temporary, validity), errors as
+      rustc reports them (E0080), and `long_running_const_eval`.
+   4. **Promotion** of constant expressions behind references (`&3` lives
+      as long as the program), as rustc's `promote_consts` does before
+      borrow checking, and evaluation of the promoted constants.
+   5. **The known-panics lint** (`arithmetic_overflow`,
+      `unconditional_panic`), rustc's constant propagation over every
+      body's MIR.
+   6. **Constants in types and patterns**: array lengths, const arguments
+      and discriminants that are not literals, discriminant casts, and
+      constants in patterns (which need rustc's structural equality),
+      evaluated when type checking needs them.
 4. **Wasm codegen** for integer and struct code: layout, a stackifier for
    the control-flow graph, and the module writer.
 5. **Running scripts**: the host interface for running a script's `main`,
@@ -684,6 +795,10 @@ In parts, each complete for what it covers:
 - **Type checking results.** `crates/bluing-typeck/tests` checks the types,
   method resolutions and adjustments recorded for bodies, which later
   phases rely on.
+- **Warnings and lints.** A fixture's `// bluing:` line writes a warning
+  as `warning(code)`; warnings do not make Bluing reject a program.
+  `crates/bluing/tests/lints.rs` checks the lints Bluing implements (their
+  levels and groups) and rustc's lint groups against `rustc -W help`.
 - **MIR against rustc's.** Each program in `crates/bluing-mir/tests/mir`
   names items whose MIR must print exactly as rustc's built MIR of the same
   program, which `tests/mir/rustc-mir.py` produces with a nightly rustc of

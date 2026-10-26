@@ -3,7 +3,7 @@
 use super::matches::{DeclareLetBindings, ScheduleDrops};
 use super::{BlockAnd, BlockAndExt, Builder, ForGuard, unpack};
 use crate::mir::{BasicBlock, Place, TerminatorKind};
-use crate::thir::{BlockId, Stmt};
+use crate::thir::{BlockId, LintLevel, Stmt};
 
 impl Builder<'_, '_> {
     /// Builds the block `thir_block` into `destination`.
@@ -15,7 +15,7 @@ impl Builder<'_, '_> {
     ) -> BlockAnd<()> {
         let data = &self.thir.blocks[thir_block];
         let (region_scope, targeted_by_break) = (data.scope, data.targeted_by_break);
-        self.in_scope(region_scope, move |this| {
+        self.in_scope(region_scope, LintLevel::Inherited, move |this| {
             if targeted_by_break {
                 this.in_breakable_scope(None, destination.clone(), |this| {
                     Some(this.ast_block_stmts(destination, block, thir_block))
@@ -28,7 +28,8 @@ impl Builder<'_, '_> {
 
     /// The statements of a block, then its tail into `destination`. Each
     /// `let` starts a scope for the rest of the block, where its bindings
-    /// live; they all end with the block.
+    /// live, and a source scope from where they are visible; they all end
+    /// with the block.
     fn ast_block_stmts(
         &mut self,
         destination: Place,
@@ -38,6 +39,8 @@ impl Builder<'_, '_> {
         let thir = self.thir;
         let data = &thir.blocks[thir_block];
         let mut let_scope_stack = Vec::new();
+        let outer_source_scope = self.source_scope;
+        let source_info = self.source_info(data.range);
         // The scope `let ... else` breaks out of when the pattern does not
         // match: so even extended temporaries are dropped.
         let mut last_remainder_scope = data.scope;
@@ -45,7 +48,9 @@ impl Builder<'_, '_> {
             match &thir.stmts[stmt] {
                 &Stmt::Expr { scope, expr } => {
                     block = self
-                        .in_scope(scope, |this| this.stmt_expr(block, expr, Some(scope)))
+                        .in_scope(scope, LintLevel::Inherited, |this| {
+                            this.stmt_expr(block, expr, Some(scope))
+                        })
                         .into_block();
                 }
                 Stmt::Let {
@@ -54,6 +59,8 @@ impl Builder<'_, '_> {
                     pattern,
                     initializer: Some(initializer),
                     else_block: Some(else_block),
+                    lint_level,
+                    from_assignment,
                     ..
                 } => {
                     let (remainder_scope, init_scope) = (*remainder_scope, *init_scope);
@@ -67,25 +74,43 @@ impl Builder<'_, '_> {
                     let failure_block = self
                         .ast_block(dummy, failure_entry, else_block)
                         .into_block();
-                    self.cfg
-                        .terminate(failure_block, else_range, TerminatorKind::Unreachable);
+                    self.cfg.terminate(
+                        failure_block,
+                        self.source_info(else_range),
+                        TerminatorKind::Unreachable,
+                    );
                     self.push_scope(remainder_scope);
                     let_scope_stack.push(remainder_scope);
-                    let failure_and_block = self.in_scope(init_scope, |this| {
-                        this.declare_bindings(pattern, None);
+                    let remainder_range = self.scope_range(remainder_scope);
+                    let visibility_scope =
+                        Some(self.new_source_scope(remainder_range, LintLevel::Inherited));
+                    let initializer_range = thir.exprs[initializer].range;
+                    let failure_and_block = self.in_scope(init_scope, *lint_level, |this| {
+                        let _ = this.declare_bindings(
+                            visibility_scope,
+                            remainder_range,
+                            pattern,
+                            None,
+                            !from_assignment,
+                        );
                         let (matching, failure) =
                             this.in_if_then_scope(last_remainder_scope, |this| {
                                 this.lower_let_expr(
                                     block,
                                     initializer,
                                     pattern,
+                                    None,
+                                    initializer_range,
                                     DeclareLetBindings::No,
                                 )
                             });
                         matching.and(failure)
                     });
                     let failure = unpack!(block = failure_and_block);
-                    self.cfg.goto(failure, else_range, failure_entry);
+                    self.cfg.goto(failure, source_info, failure_entry);
+                    if let Some(source_scope) = visibility_scope {
+                        self.source_scope = source_scope;
+                    }
                     last_remainder_scope = remainder_scope;
                 }
                 Stmt::Let {
@@ -99,24 +124,42 @@ impl Builder<'_, '_> {
                     pattern,
                     initializer,
                     else_block: None,
+                    lint_level,
+                    from_assignment,
                     ..
                 } => {
                     let (remainder_scope, init_scope) = (*remainder_scope, *init_scope);
                     // The bindings' scope.
                     self.push_scope(remainder_scope);
                     let_scope_stack.push(remainder_scope);
+                    let remainder_range = self.scope_range(remainder_scope);
+                    let visibility_scope =
+                        Some(self.new_source_scope(remainder_range, LintLevel::Inherited));
+                    let debug_info = !from_assignment;
                     match *initializer {
                         Some(init) => {
                             block = self
-                                .in_scope(init_scope, |this| {
-                                    this.declare_bindings(pattern, None);
+                                .in_scope(init_scope, *lint_level, |this| {
+                                    let _ = this.declare_bindings(
+                                        visibility_scope,
+                                        remainder_range,
+                                        pattern,
+                                        None,
+                                        debug_info,
+                                    );
                                     this.expr_into_pattern(block, pattern, init)
                                 })
                                 .into_block();
                         }
                         None => {
-                            let _: BlockAnd<()> = self.in_scope(init_scope, |this| {
-                                this.declare_bindings(pattern, None);
+                            let _: BlockAnd<()> = self.in_scope(init_scope, *lint_level, |this| {
+                                let _ = this.declare_bindings(
+                                    visibility_scope,
+                                    remainder_range,
+                                    pattern,
+                                    None,
+                                    debug_info,
+                                );
                                 block.unit()
                             });
                             // The bindings are live, uninitialized.
@@ -131,6 +174,10 @@ impl Builder<'_, '_> {
                                 this.schedule_drop_for_binding(binding.var, ForGuard::OutsideGuard);
                             });
                         }
+                    }
+                    // The variables are visible after the initializer.
+                    if let Some(source_scope) = visibility_scope {
+                        self.source_scope = source_scope;
                     }
                     last_remainder_scope = remainder_scope;
                 }
@@ -147,13 +194,14 @@ impl Builder<'_, '_> {
                 if self.cx.interner.is_unit(destination_ty) {
                     let unit = self.cx.interner.unit();
                     self.cfg
-                        .push_assign_unit(block, data.range, destination, unit);
+                        .push_assign_unit(block, source_info, destination, unit);
                 }
             }
         }
         for scope in let_scope_stack.into_iter().rev() {
             block = self.pop_scope(scope, block).into_block();
         }
+        self.source_scope = outer_source_scope;
         block.unit()
     }
 }

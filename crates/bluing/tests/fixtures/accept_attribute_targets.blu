@@ -1,0 +1,59 @@
+// bluing: ok
+// rustc: ok
+// Attributes where rustc accepts them: on expressions only when they are
+// whole statements, block tails, arguments or tuple and array elements;
+// `#[inline]` on functions and methods (on fields, constants and arms it
+// is only a warning); only lint levels on parameters; `repr` on structs
+// and enums; `deprecated` almost anywhere but trait impls and their
+// methods.
+#[inline]
+pub fn inlined() {}
+
+#[cold]
+#[must_use]
+#[deprecated = "use something else"]
+pub fn many() -> u8 {
+    0
+}
+
+#[repr(C)]
+pub struct Point {
+    #[inline]
+    pub x: u8,
+    pub y: u8,
+}
+
+#[repr(transparent)]
+pub struct Wrapper(u8);
+
+#[deprecated]
+pub trait Shape {
+    #[inline]
+    fn area(&self) -> u8;
+}
+
+impl Shape for Point {
+    #[inline(always)]
+    fn area(&self) -> u8 {
+        self.x
+    }
+}
+
+pub fn expressions(x: u8) -> u8 {
+    #[allow(unused)]
+    if x > 0 {
+        1
+    } else {
+        2
+    };
+    let pair = (#[allow(unused)] x, [#[allow(unused)] x]);
+    let _ = pair;
+    #[allow(unused)]
+    x
+}
+
+pub fn parameters(#[allow(unused)] x: u8, #[warn(unused)] _y: u8) -> u8 {
+    /// A statement with a doc comment (rustc warns).
+    let z = x;
+    z
+}

@@ -49,9 +49,10 @@ impl Builder<'_, '_> {
         if let ExprKind::Scope {
             scope: region_scope,
             value,
+            lint_level,
         } = expr.kind
         {
-            return self.in_scope(region_scope, |this| {
+            return self.in_scope(region_scope, lint_level, |this| {
                 this.as_operand(block, scope, value, needs_temporary)
             });
         }

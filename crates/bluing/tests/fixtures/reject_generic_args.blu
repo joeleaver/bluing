@@ -1,4 +1,4 @@
-// bluing: generic-args, generic-args, generic-args, generic-args, generic-args, generic-args, generic-args, generic-args
+// bluing: generic-args, generic-args, generic-args, generic-args, generic-args, generic-args, generic-args, lint
 // rustc: error
 pub struct S<T>(T);
 pub fn many(_: S<u8, u8>) {}

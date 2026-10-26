@@ -224,6 +224,8 @@ pub enum Stmt {
         /// (`(a, b) = (b, a)` is `{ let (lhs, lhs) = (b, a); a = lhs; b = lhs; }`
         /// with a fresh local for each `lhs`, as in rustc).
         from_assignment: bool,
+        /// The statement with its attributes (or the assignment).
+        range: TextRange,
     },
     Expr {
         expr: ExprId,
@@ -245,6 +247,8 @@ pub struct MatchArm {
     /// scope in `body`.
     pub guard: Option<ExprId>,
     pub body: ExprId,
+    /// The arm with its attributes.
+    pub range: TextRange,
 }
 
 #[derive(Debug)]

@@ -9,9 +9,9 @@ use crate::build::matches::DeclareLetBindings;
 use crate::build::{BlockAnd, BlockAndExt, Builder, unpack};
 use crate::mir::{
     AggregateKind, BasicBlock, BorrowKind, CallSource, Constant, ConstantValue, MutBorrowKind,
-    Place, PlaceElem, RawPtrKind, Rvalue, TerminatorKind, UnwindAction,
+    Place, PlaceElem, RawPtrKind, Rvalue, SourceInfo, TerminatorKind, UnwindAction,
 };
-use crate::thir::{AdtExpr, BorrowKind as ThirBorrowKind, ExprId, ExprKind};
+use crate::thir::{AdtExpr, BorrowKind as ThirBorrowKind, ExprId, ExprKind, LintLevel};
 
 impl Builder<'_, '_> {
     /// Builds `expr`, writing its value to `destination`.
@@ -24,9 +24,13 @@ impl Builder<'_, '_> {
         let expr = &self.thir.exprs[expr_id];
         let (ty, range) = (expr.ty, expr.range);
         match &expr.kind {
-            &ExprKind::Scope { scope, value } => {
-                self.in_scope(scope, |this| this.expr_into_dest(destination, block, value))
-            }
+            &ExprKind::Scope {
+                scope,
+                value,
+                lint_level,
+            } => self.in_scope(scope, lint_level, |this| {
+                this.expr_into_dest(destination, block, value)
+            }),
             &ExprKind::Block { block: thir_block } => {
                 self.ast_block(destination, block, thir_block)
             }
@@ -41,13 +45,28 @@ impl Builder<'_, '_> {
                 else_branch,
             } => {
                 let condition_scope = self.local_scope();
-                let then_and_else = self.in_scope(then_scope, |this| {
+                let then_range = self.thir.exprs[then_branch].range;
+                let then_and_else = self.in_scope(then_scope, LintLevel::Inherited, |this| {
+                    // An `if let` (not a let chain) gets a source scope for
+                    // its variables.
+                    let source_info = if this.is_let(condition) {
+                        let variable_scope =
+                            this.new_source_scope(then_range, LintLevel::Inherited);
+                        this.source_scope = variable_scope;
+                        SourceInfo {
+                            range: then_range,
+                            scope: variable_scope,
+                        }
+                    } else {
+                        this.source_info(then_range)
+                    };
                     let (then_block, else_block) = this.in_if_then_scope(condition_scope, |this| {
                         let then_block = this
                             .then_else_break(
                                 block,
                                 condition,
                                 Some(condition_scope),
+                                source_info,
                                 DeclareLetBindings::Yes,
                             )
                             .into_block();
@@ -67,13 +86,17 @@ impl Builder<'_, '_> {
                         // An `if` without `else` is `()`.
                         let unit = self.cx.interner.unit();
                         let end = TextRange::new(range.end(), range.end());
-                        self.cfg
-                            .push_assign_unit(else_block, end, destination, unit);
+                        self.cfg.push_assign_unit(
+                            else_block,
+                            self.source_info(end),
+                            destination,
+                            unit,
+                        );
                     }
                 }
                 let join = self.cfg.start_new_block();
-                self.cfg.goto(then_block, range, join);
-                self.cfg.goto(else_block, range, join);
+                self.cfg.goto(then_block, self.source_info(range), join);
+                self.cfg.goto(else_block, self.source_info(range), join);
                 join.unit()
             }
             ExprKind::Let { .. } => {
@@ -90,17 +113,19 @@ impl Builder<'_, '_> {
                     block.unit()
                 } else {
                     self.cfg
-                        .terminate(block, range, TerminatorKind::Unreachable);
+                        .terminate(block, self.source_info(range), TerminatorKind::Unreachable);
                     self.cfg.start_new_block().unit()
                 }
             }
             &ExprKind::LogicalOp { op, lhs, rhs } => {
                 let condition_scope = self.local_scope();
+                let source_info = self.source_info(range);
                 let (then_block, else_block) = self.in_if_then_scope(condition_scope, |this| {
                     this.then_else_break(
                         block,
                         lhs,
                         Some(condition_scope),
+                        source_info,
                         DeclareLetBindings::LetNotPermitted,
                     )
                 });
@@ -111,7 +136,7 @@ impl Builder<'_, '_> {
                 let bool_ty = self.cx.interner.bool();
                 self.cfg.push_assign_constant(
                     short_circuit,
-                    range,
+                    self.source_info(range),
                     destination.clone(),
                     Constant {
                         ty: bool_ty,
@@ -122,8 +147,9 @@ impl Builder<'_, '_> {
                     .expr_into_dest(destination, continuation, rhs)
                     .into_block();
                 let target = self.cfg.start_new_block();
-                self.cfg.goto(rhs_block, range, target);
-                self.cfg.goto(short_circuit, range, target);
+                self.cfg.goto(rhs_block, self.source_info(range), target);
+                self.cfg
+                    .goto(short_circuit, self.source_info(range), target);
                 target.unit()
             }
             &ExprKind::Loop { body } => {
@@ -131,12 +157,12 @@ impl Builder<'_, '_> {
                 // checking consider unwinding from the body, even one that
                 // cannot panic.
                 let loop_block = self.cfg.start_new_block();
-                self.cfg.goto(block, range, loop_block);
+                self.cfg.goto(block, self.source_info(range), loop_block);
                 self.in_breakable_scope(Some(loop_block), destination, move |this| {
                     let body_block = this.cfg.start_new_block();
                     this.cfg.terminate(
                         loop_block,
-                        range,
+                        this.source_info(range),
                         TerminatorKind::FalseUnwind {
                             real_target: body_block,
                             unwind: UnwindAction::Continue,
@@ -146,7 +172,7 @@ impl Builder<'_, '_> {
                     // The body's value is `()`.
                     let unit = this.unit_temp();
                     let body_end = this.expr_into_dest(unit, body_block, body).into_block();
-                    this.cfg.goto(body_end, range, loop_block);
+                    this.cfg.goto(body_end, this.source_info(range), loop_block);
                     // A loop is left only by `break`.
                     None
                 })
@@ -166,7 +192,7 @@ impl Builder<'_, '_> {
                 self.record_operands_moved(&args);
                 self.cfg.terminate(
                     block,
-                    range,
+                    self.source_info(range),
                     TerminatorKind::Call {
                         func,
                         args,
@@ -199,8 +225,12 @@ impl Builder<'_, '_> {
                         },
                     },
                 };
-                self.cfg
-                    .push_assign(block, range, destination, Rvalue::Ref(kind, place));
+                self.cfg.push_assign(
+                    block,
+                    self.source_info(range),
+                    destination,
+                    Rvalue::Ref(kind, place),
+                );
                 block.unit()
             }
             &ExprKind::RawBorrow { mutability, arg } => {
@@ -213,8 +243,12 @@ impl Builder<'_, '_> {
                         (unpack!(block = self.as_place(block, arg)), RawPtrKind::Mut)
                     }
                 };
-                self.cfg
-                    .push_assign(block, range, destination, Rvalue::RawPtr(kind, place));
+                self.cfg.push_assign(
+                    block,
+                    self.source_info(range),
+                    destination,
+                    Rvalue::RawPtr(kind, place),
+                );
                 block.unit()
             }
             ExprKind::Adt(adt) => {
@@ -224,7 +258,8 @@ impl Builder<'_, '_> {
             ExprKind::Assign { .. } | ExprKind::AssignOp { .. } => {
                 block = self.stmt_expr(block, expr_id, None).into_block();
                 let unit = self.cx.interner.unit();
-                self.cfg.push_assign_unit(block, range, destination, unit);
+                self.cfg
+                    .push_assign_unit(block, self.source_info(range), destination, unit);
                 block.unit()
             }
             ExprKind::Continue { .. } | ExprKind::Break { .. } | ExprKind::Return { .. } => {
@@ -234,8 +269,12 @@ impl Builder<'_, '_> {
             ExprKind::VarRef { .. } => {
                 let place = unpack!(block = self.as_place(block, expr_id));
                 let operand = self.consume_by_copy_or_move(place);
-                self.cfg
-                    .push_assign(block, range, destination, Rvalue::Use(operand));
+                self.cfg.push_assign(
+                    block,
+                    self.source_info(range),
+                    destination,
+                    Rvalue::Use(operand),
+                );
                 block.unit()
             }
             ExprKind::Index { .. } | ExprKind::Deref { .. } | ExprKind::Field { .. } => {
@@ -246,8 +285,12 @@ impl Builder<'_, '_> {
                 }
                 let place = unpack!(block = self.as_place(block, expr_id));
                 let operand = self.consume_by_copy_or_move(place);
-                self.cfg
-                    .push_assign(block, range, destination, Rvalue::Use(operand));
+                self.cfg.push_assign(
+                    block,
+                    self.source_info(range),
+                    destination,
+                    Rvalue::Use(operand),
+                );
                 block.unit()
             }
             kind => {
@@ -256,7 +299,8 @@ impl Builder<'_, '_> {
                     Some(Category::Rvalue(RvalueFunc::Into) | Category::Place)
                 ));
                 let rvalue = unpack!(block = self.as_local_rvalue(block, expr_id));
-                self.cfg.push_assign(block, range, destination, rvalue);
+                self.cfg
+                    .push_assign(block, self.source_info(range), destination, rvalue);
                 block.unit()
             }
         }
@@ -311,10 +355,19 @@ impl Builder<'_, '_> {
         };
         self.cfg.push_assign(
             block,
-            range,
+            self.source_info(range),
             destination,
             Rvalue::Aggregate(Box::new(kind), operands),
         );
         block.unit()
+    }
+
+    /// Whether `expr` is a `let`, perhaps in scopes: an `if let`.
+    fn is_let(&self, expr: ExprId) -> bool {
+        match self.thir.exprs[expr].kind {
+            ExprKind::Let { .. } => true,
+            ExprKind::Scope { value, .. } => self.is_let(value),
+            _ => false,
+        }
     }
 }

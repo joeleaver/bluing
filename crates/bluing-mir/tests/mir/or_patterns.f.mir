@@ -1,10 +1,6 @@
 fn f(_1: Result<(T, u8), (u8, T)>, _2: bool) -> u8 {
     debug o => _1;
     debug c => _2;
-    debug x => _7;
-    debug x => _8;
-    debug t => _11;
-    debug _u => _12;
     let mut _0: u8;
     let mut _3: &Result<(T, u8), (u8, T)>;
     let mut _4: &u8;
@@ -15,7 +11,17 @@ fn f(_1: Result<(T, u8), (u8, T)>, _2: bool) -> u8 {
     let mut _9: bool;
     let mut _10: bool;
     let _11: T;
-    let _12: T;
+    scope 1 {
+        debug x => _7;
+        debug x => _8;
+    }
+    scope 2 {
+        debug t => _11;
+        let _12: T;
+        scope 3 {
+            debug _u => _12;
+        }
+    }
 
     bb0: {
         PlaceMention(_1);

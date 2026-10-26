@@ -15,6 +15,7 @@ mod validate;
 
 use bluing_base::TextRange;
 use bluing_hir::body::{BodyOwner, LocalId};
+use bluing_hir::lint::LintScopeId;
 use bluing_hir::{ConstId, Name, StaticId, VariantId};
 use bluing_ty::ty::{AdtId, Const, Mutability, Substs, Ty};
 
@@ -47,11 +48,55 @@ impl BasicBlock {
 
 pub const START_BLOCK: BasicBlock = BasicBlock(0);
 
+/// A source scope: a part of the body with its own lint levels, or where
+/// some variables are visible, nested in its parent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SourceScope(pub u32);
+
+impl SourceScope {
+    pub fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+/// The body's own scope, which every other is in.
+pub const OUTERMOST_SOURCE_SCOPE: SourceScope = SourceScope(0);
+
+#[derive(Clone, Debug)]
+pub struct SourceScopeData {
+    pub range: TextRange,
+    pub parent: Option<SourceScope>,
+    /// The innermost node with lint level attributes around the scope,
+    /// whose levels the scope's lints take ([`LintScopes::scope_at`]).
+    ///
+    /// [`LintScopes::scope_at`]: bluing_hir::lint::LintScopes::scope_at
+    pub lint_root: Option<LintScopeId>,
+}
+
+/// Where a statement, terminator or local comes from, and the source
+/// scope it is in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SourceInfo {
+    pub range: TextRange,
+    pub scope: SourceScope,
+}
+
+impl SourceInfo {
+    /// `range` in the body's own scope.
+    pub fn outermost(range: TextRange) -> SourceInfo {
+        SourceInfo {
+            range,
+            scope: OUTERMOST_SOURCE_SCOPE,
+        }
+    }
+}
+
 /// The MIR of a function, constant or static.
 #[derive(Clone, Debug)]
 pub struct Body {
     pub owner: BodyOwner,
     pub basic_blocks: Vec<BasicBlockData>,
+    pub source_scopes: Vec<SourceScopeData>,
     pub local_decls: Vec<LocalDecl>,
     /// How many arguments the body takes: `_1` to `_{arg_count}`.
     pub arg_count: usize,
@@ -60,10 +105,11 @@ pub struct Body {
 }
 
 /// A variable's name and the local that holds it (or, in a match guard,
-/// the reference to it).
+/// the reference to it), and the scope where it is visible.
 #[derive(Clone, Debug)]
 pub struct VarDebugInfo {
     pub name: Name,
+    pub source_info: SourceInfo,
     pub local: Local,
 }
 
@@ -87,7 +133,7 @@ pub struct LocalDecl {
     /// binding, or a temporary.
     pub mutability: Mutability,
     pub ty: Ty,
-    pub range: TextRange,
+    pub source_info: SourceInfo,
     pub info: LocalInfo,
 }
 
@@ -127,7 +173,7 @@ impl BasicBlockData {
 
 #[derive(Clone, Debug)]
 pub struct Statement {
-    pub range: TextRange,
+    pub source_info: SourceInfo,
     pub kind: StatementKind,
 }
 
@@ -162,7 +208,7 @@ pub enum FakeReadCause {
 
 #[derive(Clone, Debug)]
 pub struct Terminator {
-    pub range: TextRange,
+    pub source_info: SourceInfo,
     pub kind: TerminatorKind,
 }
 

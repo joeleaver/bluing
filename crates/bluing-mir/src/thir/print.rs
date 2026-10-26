@@ -34,7 +34,7 @@ impl Printer<'_> {
 
     fn expr(&mut self, id: ExprId, depth: usize) {
         let expr = &self.thir.exprs[id];
-        if let ExprKind::Scope { scope, value } = &expr.kind {
+        if let ExprKind::Scope { scope, value, .. } = &expr.kind {
             if !self.scopes {
                 return self.expr(*value, depth);
             }

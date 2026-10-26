@@ -12,7 +12,7 @@ use bluing_ty::ty::{AdtId, Const, FnSig, Ty, TyKind};
 use bluing_typeck::BodyEnv;
 
 use super::{
-    AssertKind, BasicBlock, Body, Operand, Place, PlaceElem, PlaceTy, StatementKind,
+    AssertKind, BasicBlock, Body, Operand, Place, PlaceElem, PlaceTy, SourceScope, StatementKind,
     TerminatorKind, UnwindAction,
 };
 
@@ -50,16 +50,56 @@ impl Validator<'_, '_> {
             self.location = "body".into();
             self.fail("fewer locals than the return place and arguments".into());
         }
+        self.source_scopes();
         for (index, block) in body.basic_blocks.iter().enumerate() {
             for (statement_index, statement) in block.statements.iter().enumerate() {
                 self.location = format!("bb{index}[{statement_index}]");
+                self.source_scope(statement.source_info.scope);
                 self.statement(&statement.kind);
             }
             self.location = format!("bb{index} terminator");
             match &block.terminator {
-                Some(terminator) => self.terminator(&terminator.kind, block.is_cleanup),
+                Some(terminator) => {
+                    self.source_scope(terminator.source_info.scope);
+                    self.terminator(&terminator.kind, block.is_cleanup);
+                }
                 None => self.fail("no terminator".into()),
             }
+        }
+    }
+
+    /// The source scopes are a tree whose root is the first, and every
+    /// local and variable is in one.
+    fn source_scopes(&mut self) {
+        let body = self.body;
+        for (index, scope) in body.source_scopes.iter().enumerate() {
+            self.location = format!("scope {index}");
+            match scope.parent {
+                None if index == 0 => {}
+                None => self.fail("a scope other than the first without a parent".into()),
+                Some(parent) if parent.index() >= index => {
+                    self.fail(format!("parent scope {} made after it", parent.0));
+                }
+                Some(_) => {}
+            }
+        }
+        if body.source_scopes.is_empty() {
+            self.location = "body".into();
+            self.fail("no source scope".into());
+        }
+        for (index, decl) in body.local_decls.iter().enumerate() {
+            self.location = format!("_{index}");
+            self.source_scope(decl.source_info.scope);
+        }
+        for info in &body.var_debug_info {
+            self.location = format!("debug {}", info.name);
+            self.source_scope(info.source_info.scope);
+        }
+    }
+
+    fn source_scope(&mut self, scope: SourceScope) {
+        if scope.index() >= self.body.source_scopes.len() {
+            self.fail(format!("scope {} does not exist", scope.0));
         }
     }
 

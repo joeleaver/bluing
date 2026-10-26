@@ -1,7 +1,6 @@
 fn f(_1: &str, _2: &[u8]) -> u8 {
     debug s => _1;
     debug b => _2;
-    debug first => _13;
     let mut _0: u8;
     let mut _3: &str;
     let mut _4: bool;
@@ -14,6 +13,9 @@ fn f(_1: &str, _2: &[u8]) -> u8 {
     let mut _11: usize;
     let mut _12: bool;
     let _13: &u8;
+    scope 1 {
+        debug first => _13;
+    }
 
     bb0: {
         PlaceMention(_1);

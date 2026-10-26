@@ -95,13 +95,13 @@ impl Builder<'_, '_> {
                 let discr = self.temp(isize, range);
                 self.cfg.push_assign(
                     block,
-                    scrutinee_range,
+                    self.source_info(scrutinee_range),
                     discr.clone(),
                     Rvalue::Discriminant(place),
                 );
                 self.cfg.terminate(
                     block,
-                    match_start_range,
+                    self.source_info(match_start_range),
                     TerminatorKind::SwitchInt {
                         discr: Operand::Move(discr),
                         targets: SwitchTargets { values, otherwise },
@@ -119,7 +119,7 @@ impl Builder<'_, '_> {
                     .collect();
                 self.cfg.terminate(
                     block,
-                    match_start_range,
+                    self.source_info(match_start_range),
                     TerminatorKind::SwitchInt {
                         discr: Operand::Copy(place),
                         targets: SwitchTargets { values, otherwise },
@@ -133,7 +133,7 @@ impl Builder<'_, '_> {
                 );
                 self.cfg.terminate(
                     block,
-                    match_start_range,
+                    self.source_info(match_start_range),
                     TerminatorKind::SwitchInt {
                         discr: Operand::Copy(place),
                         targets,
@@ -160,7 +160,7 @@ impl Builder<'_, '_> {
                 let actual = self.temp(ref_str, range);
                 self.cfg.push_assign(
                     block,
-                    range,
+                    self.source_info(range),
                     actual.clone(),
                     Rvalue::Ref(BorrowKind::Shared, place),
                 );
@@ -222,12 +222,16 @@ impl Builder<'_, '_> {
                 let usize_ty = self.cx.interner.usize();
                 let actual = self.temp(usize_ty, range);
                 let length = len_of_slice_or_array(self, block, place, range);
-                self.cfg
-                    .push_assign(block, range, actual.clone(), Rvalue::Use(length));
+                self.cfg.push_assign(
+                    block,
+                    self.source_info(range),
+                    actual.clone(),
+                    Rvalue::Use(length),
+                );
                 let expected = self.temp(usize_ty, range);
                 self.cfg.push_assign_constant(
                     block,
-                    range,
+                    self.source_info(range),
                     expected.clone(),
                     Constant {
                         ty: usize_ty,
@@ -271,13 +275,13 @@ impl Builder<'_, '_> {
         let result = self.temp(bool_ty, range);
         self.cfg.push_assign(
             block,
-            range,
+            self.source_info(range),
             result.clone(),
             Rvalue::BinaryOp(op, Box::new((left, right))),
         );
         self.cfg.terminate(
             block,
-            range,
+            self.source_info(range),
             TerminatorKind::SwitchInt {
                 discr: Operand::Move(result),
                 targets: SwitchTargets::if_(success, fail),
@@ -310,7 +314,7 @@ impl Builder<'_, '_> {
         let eq_block = self.cfg.start_new_block();
         self.cfg.terminate(
             block,
-            range,
+            self.source_info(range),
             TerminatorKind::Call {
                 func: Operand::Constant(Box::new(Constant {
                     ty: func_ty,
@@ -326,7 +330,7 @@ impl Builder<'_, '_> {
         self.diverge_from(block);
         self.cfg.terminate(
             eq_block,
-            range,
+            self.source_info(range),
             TerminatorKind::SwitchInt {
                 discr: Operand::Move(result),
                 targets: SwitchTargets::if_(success, fail),

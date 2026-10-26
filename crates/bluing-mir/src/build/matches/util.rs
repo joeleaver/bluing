@@ -8,7 +8,7 @@ use super::candidate::{Candidate, FlatPat, MatchPairTree, SubpatternBindings, Te
 use crate::build::Builder;
 use crate::mir::{
     BasicBlock, BorrowKind, FakeBorrowKind, Local, LocalDecl, LocalInfo, MutBorrowKind, Place,
-    PlaceElem, TerminatorKind,
+    PlaceElem, SourceInfo, TerminatorKind,
 };
 
 impl Builder<'_, '_> {
@@ -24,14 +24,14 @@ impl Builder<'_, '_> {
         if imaginary_target != real_target {
             self.cfg.terminate(
                 from,
-                range,
+                self.source_info(range),
                 TerminatorKind::FalseEdge {
                     real_target,
                     imaginary_target,
                 },
             );
         } else {
-            self.cfg.goto(from, range, real_target);
+            self.cfg.goto(from, self.source_info(range), real_target);
         }
     }
 }
@@ -66,7 +66,7 @@ pub(super) fn collect_fake_borrows(
             let temp = builder.push_local(LocalDecl {
                 mutability: Mutability::Mut,
                 ty,
-                range,
+                source_info: SourceInfo::outermost(range),
                 info: LocalInfo::FakeBorrow,
             });
             (place, temp, kind)

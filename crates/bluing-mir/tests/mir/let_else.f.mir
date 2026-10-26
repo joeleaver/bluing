@@ -1,12 +1,14 @@
 fn f(_1: Option<(u8, u8)>) -> u8 {
     debug o => _1;
-    debug a => _3;
     let mut _0: u8;
     let mut _2: !;
     let _3: u8;
     let mut _4: bool;
     let mut _5: bool;
     let mut _6: isize;
+    scope 1 {
+        debug a => _3;
+    }
 
     bb0: {
         PlaceMention(_1);

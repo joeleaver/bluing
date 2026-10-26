@@ -8,7 +8,9 @@ use bluing_base::TextRange;
 
 use super::{DropData, DropKind};
 use crate::build::cfg::Cfg;
-use crate::mir::{BasicBlock, Local, Place, StatementKind, TerminatorKind, UnwindAction};
+use crate::mir::{
+    BasicBlock, Local, Place, SourceInfo, StatementKind, TerminatorKind, UnwindAction,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(in crate::build) struct DropIdx(pub(in crate::build) u32);
@@ -48,7 +50,7 @@ pub(in crate::build) enum TreeKind {
 impl DropTree {
     pub(in crate::build) fn new() -> DropTree {
         let root = DropData {
-            range: TextRange::default(),
+            source_info: SourceInfo::outermost(TextRange::default()),
             local: Local(u32::MAX),
             kind: DropKind::Storage,
         };
@@ -169,7 +171,7 @@ impl DropTree {
                     let target = blocks[node.next.0 as usize].expect("the next node has a block");
                     cfg.terminate(
                         block,
-                        node.data.range,
+                        node.data.source_info,
                         TerminatorKind::Drop {
                             place: Place::local(node.data.local),
                             target,
@@ -183,12 +185,12 @@ impl DropTree {
                 DropKind::Storage => {
                     cfg.push(
                         block,
-                        node.data.range,
+                        node.data.source_info,
                         StatementKind::StorageDead(node.data.local),
                     );
                     let target = blocks[node.next.0 as usize].expect("the next node has a block");
                     if target != block {
-                        cfg.goto(block, node.data.range, target);
+                        cfg.goto(block, node.data.source_info, target);
                     }
                 }
             }
@@ -223,8 +225,8 @@ fn link_entry_point(cfg: &mut Cfg, kind: TreeKind, from: BasicBlock, to: BasicBl
             TerminatorKind::Drop { unwind, .. } => {
                 if let UnwindAction::Cleanup(cleanup) = *unwind {
                     // The assignment after a drop-and-replace unwinds on.
-                    let range = terminator.range;
-                    cfg.goto(cleanup, range, to);
+                    let source_info = terminator.source_info;
+                    cfg.goto(cleanup, source_info, to);
                 } else {
                     *unwind = UnwindAction::Cleanup(to);
                 }

@@ -23,9 +23,13 @@ impl Builder<'_, '_> {
         let expr = &self.thir.exprs[expr_id];
         let range = expr.range;
         match expr.kind {
-            ExprKind::Scope { scope, value } => {
-                self.in_scope(scope, |this| this.stmt_expr(block, value, statement_scope))
-            }
+            ExprKind::Scope {
+                scope,
+                value,
+                lint_level,
+            } => self.in_scope(scope, lint_level, |this| {
+                this.stmt_expr(block, value, statement_scope)
+            }),
             ExprKind::Assign { lhs, rhs } => {
                 // Right to left, which suits borrow checking of `x[j] = x[i]`
                 // with overloaded indexing.
@@ -38,7 +42,8 @@ impl Builder<'_, '_> {
                         .build_drop_and_replace(block, lhs_range, lhs, rhs)
                         .into_block();
                 } else {
-                    self.cfg.push_assign(block, range, lhs, rhs);
+                    self.cfg
+                        .push_assign(block, self.source_info(range), lhs, rhs);
                 }
                 block.unit()
             }
@@ -59,7 +64,8 @@ impl Builder<'_, '_> {
                         rhs
                     )
                 );
-                self.cfg.push_assign(block, range, lhs, result);
+                self.cfg
+                    .push_assign(block, self.source_info(range), lhs, result);
                 block.unit()
             }
             ExprKind::Continue { label } => {

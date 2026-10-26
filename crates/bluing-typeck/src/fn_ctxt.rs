@@ -1,6 +1,7 @@
 //! The state of checking one body, and the helpers every part of the checker
 //! shares: errors, unification, coercion and expectations.
 
+use bluing_base::lint::Lint;
 use bluing_base::{Code, Diagnostic, TextRange};
 use bluing_hir::body::{Body, BreakTarget, ExprId, LocalId};
 use bluing_hir::{GenericOwner, ModuleId};
@@ -213,6 +214,13 @@ impl<'cx, 'a> FnCtxt<'cx, 'a> {
         self.cx
             .diagnostics
             .push(Diagnostic::new(self.body.file, range, code, message));
+    }
+
+    /// What `lint` reports at `range`; its level there decides how.
+    pub fn lint(&mut self, range: TextRange, lint: Lint, message: impl Into<String>) {
+        self.cx
+            .diagnostics
+            .push(Diagnostic::lint(self.body.file, range, lint, message));
     }
 
     pub fn expr_range(&self, expr: ExprId) -> TextRange {

@@ -2,13 +2,10 @@ fn f(_1: u8, _2: i32, _3: u32) -> i32 {
     debug x => _1;
     debug y => _2;
     debug s => _3;
-    debug a => _4;
-    debug b => _7;
     let mut _0: i32;
     let _4: u8;
     let mut _5: u8;
     let mut _6: (u8, bool);
-    let _7: i32;
     let mut _8: i32;
     let mut _9: bool;
     let mut _10: i32;
@@ -21,6 +18,13 @@ fn f(_1: u8, _2: i32, _3: u32) -> i32 {
     let mut _17: bool;
     let mut _18: u32;
     let mut _19: bool;
+    scope 1 {
+        debug a => _4;
+        let _7: i32;
+        scope 2 {
+            debug b => _7;
+        }
+    }
 
     bb0: {
         StorageLive(_4);
