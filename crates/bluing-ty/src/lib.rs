@@ -9,6 +9,7 @@ mod assoc_ty;
 mod coherence;
 mod collect;
 mod display;
+mod elaborate;
 pub mod fold;
 pub mod generics;
 pub mod layout;
