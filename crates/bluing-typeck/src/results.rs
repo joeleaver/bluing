@@ -24,6 +24,8 @@ pub struct TypeckResults {
     /// The trait method each overloaded operator, index or dereference
     /// calls, with its arguments (the trait's first).
     pub overloaded: ArenaMap<ExprId, (FnId, Substs)>,
+    /// What each `as` cast does.
+    pub casts: ArenaMap<ExprId, CastKind>,
     /// The struct or variant each struct literal builds.
     pub struct_owners: ArenaMap<ExprId, FieldOwner>,
     /// How each binding binds its value.
@@ -88,6 +90,34 @@ pub enum PointerCoercion {
     /// A pointer to a sized type to a pointer to an unsized one:
     /// `&[T; N]` to `&[T]`, `&S<[T; N]>` to `&S<[T]>`.
     Unsize,
+}
+
+/// What an `as` cast does, after the adjustments of its operand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CastKind {
+    /// The operand coerces to the type: the cast changes nothing more.
+    Coercion,
+    /// Between integer and float types.
+    Numeric,
+    /// `bool` or `char` to an integer.
+    PrimInt,
+    /// `u8` to `char`.
+    U8Char,
+    /// A fieldless enum to an integer: its discriminant.
+    Enum,
+    /// A raw pointer to another.
+    PtrPtr,
+    /// A thin raw pointer to an integer: its address.
+    PtrAddr,
+    /// An integer to a thin raw pointer.
+    AddrPtr,
+    /// A function pointer to an integer.
+    FnPtrAddr,
+    /// A function pointer to a thin raw pointer.
+    FnPtrPtr,
+    /// A reference to an array, as a raw pointer to it, to a raw pointer to
+    /// its first element.
+    ArrayPtr,
 }
 
 /// One automatic dereference.

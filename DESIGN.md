@@ -507,8 +507,28 @@ yet" rather than accepted unchecked.
      - Later: unsizing to `dyn Trait` and closures to function pointers
        (milestone 7), and `CoerceUnsized` for the standard library's smart
        pointers (`Box`, `Rc`, milestone 6).
-  2. `as` casts.
-  3. Constant evaluation and the lints that come from it.
+  2. *(done)* `as` casts (`bluing-typeck/src/cast.rs`), checked as rustc
+     does once inference is done, after literal fallback (so
+     `let x = 66; x as char` casts an `i32`). The target type is a hint
+     for literals (`1 as u8`, `65 as char` makes a `u8`). A cast whose
+     operand coerces to the type is that coercion; otherwise:
+     - numbers to numbers; `bool`, `char` and fieldless enums (no fields,
+       and explicit discriminants only on unit variants) to integers; `u8`
+       to `char`; nothing to `bool`, enums or function pointers;
+     - raw pointers to raw pointers, keeping the pointee's metadata (a
+       length, or a parameter's or associated type's unknown metadata) or
+       dropping it, never adding it; thin raw pointers and function
+       pointers to integers and thin raw pointers; integers to thin raw
+       pointers;
+     - references only through the coercion to a raw pointer, or, for a
+       reference to an array, to a raw pointer to its first element;
+       function items are reified first.
+     - Results record each cast's kind, and the coercion of its operand.
+  3. Constant evaluation and the lints that come from it, and const
+     checking, which Bluing does not do at all yet: in constants, statics
+     and `const fn` bodies it accepts what rustc rejects regardless of
+     evaluation, such as calls to functions that are not `const fn` and
+     casts of pointers to integers. This is the first thing part 3 does.
 
 Macro calls in bodies (`println!`, `vec!`, `assert!`, ...) expand to calls
 into `std`, so they arrive with the standard library in milestone 6. Closures,

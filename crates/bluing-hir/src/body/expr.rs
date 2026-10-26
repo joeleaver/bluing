@@ -134,7 +134,11 @@ impl Lowerer<'_, '_> {
             ast::Expr::ClosureExpr(_) => return self.not_yet(range, "closures"),
             ast::Expr::AwaitExpr(_) => return self.not_yet(range, "`.await` expressions"),
             ast::Expr::RangeExpr(_) => return self.not_yet(range, "range expressions"),
-            ast::Expr::CastExpr(_) => return self.not_yet(range, "`as` casts"),
+            ast::Expr::CastExpr(e) => {
+                let expr = self.expr(e.expr());
+                let ty = self.types().ty_opt(e.ty());
+                Expr::Cast { expr, ty }
+            }
             ast::Expr::TryExpr(_) => return self.not_yet(range, "`?` expressions"),
             ast::Expr::MacroExpr(_) => return self.not_yet(range, "macro calls in expressions"),
             ast::Expr::UnderscoreExpr(_) => {

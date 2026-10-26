@@ -96,10 +96,12 @@ pub enum Code {
     /// An impl of a trait that does not match the trait: missing or extra
     /// items, or items whose signatures differ from the trait's.
     TraitImpl,
+    /// An `as` cast between types it cannot convert.
+    Cast,
 }
 
 impl Code {
-    pub const ALL: [Code; 37] = [
+    pub const ALL: [Code; 38] = [
         Code::Syntax,
         Code::Unsafe,
         Code::Ffi,
@@ -137,6 +139,7 @@ impl Code {
         Code::NonExhaustive,
         Code::TraitBound,
         Code::TraitImpl,
+        Code::Cast,
     ];
 
     /// The code whose [`Code::as_str`] is `name`.
@@ -184,6 +187,7 @@ impl Code {
             Code::NonExhaustive => "non-exhaustive",
             Code::TraitBound => "trait-bound",
             Code::TraitImpl => "trait-impl",
+            Code::Cast => "cast",
         }
     }
 }
@@ -260,6 +264,7 @@ mod tests {
             Code::NonExhaustive => 34,
             Code::TraitBound => 35,
             Code::TraitImpl => 36,
+            Code::Cast => 37,
         }
     }
 

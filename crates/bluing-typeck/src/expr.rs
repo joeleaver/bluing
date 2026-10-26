@@ -78,6 +78,7 @@ impl FnCtxt<'_, '_> {
                 expr: inner,
             } => self.check_ref(*mutable, *inner, expected),
             Expr::Unary { op, expr: inner } => self.check_unary(expr, *op, *inner, expected),
+            Expr::Cast { expr: inner, ty } => self.check_cast(expr, *inner, ty),
             Expr::Binary { op, lhs, rhs } => self.check_binary(expr, *op, *lhs, *rhs, expected),
             Expr::Assign { lhs, rhs } => self.check_assign(*lhs, *rhs),
             Expr::CompoundAssign { op, lhs, rhs } => {
@@ -110,8 +111,13 @@ impl FnCtxt<'_, '_> {
                 match suffix {
                     Some(suffix) => self.intern(int_suffix_kind(*suffix)),
                     None => match expected.hint().map(|ty| self.kind(ty)) {
-                        // An expected integer type decides the literal's type.
+                        // An expected integer type decides the literal's type,
+                        // and so do the targets of casts from integers.
                         Some(kind @ (TyKind::Int(_) | TyKind::Uint(_))) => self.intern(kind),
+                        Some(TyKind::Char) => self.intern(TyKind::Uint(UintTy::U8)),
+                        Some(TyKind::RawPtr(..) | TyKind::FnDef(..) | TyKind::FnPtr(_)) => {
+                            self.cx.interner.usize()
+                        }
                         _ => self.infer.new_int_var(&mut self.cx.interner),
                     },
                 }

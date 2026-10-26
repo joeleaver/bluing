@@ -123,6 +123,11 @@ impl Solver<'_, '_> {
         !matches!(self.evaluate(predicate, 0), Eval::Fails)
     }
 
+    /// Whether `predicate` holds with what is known now, changing nothing.
+    pub fn holds(&mut self, predicate: Predicate) -> bool {
+        matches!(self.evaluate(predicate, 0), Eval::Holds)
+    }
+
     /// Whether `predicate` could hold, changing nothing.
     fn evaluate(&mut self, predicate: Predicate, depth: u32) -> Eval {
         let snapshot = self.infer.snapshot();

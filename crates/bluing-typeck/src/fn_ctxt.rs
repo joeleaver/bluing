@@ -27,6 +27,9 @@ pub enum Expectation {
     /// unsized type (`&[1, 2]` where `&[u8]` is expected): only a hint, for
     /// array elements and literals.
     RvalueLikeUnsized(Ty),
+    /// The value will be cast to this type with `as`: only a hint, for
+    /// literals.
+    CastableTo(Ty),
 }
 
 /// A loop or labeled block that `break` can leave.
@@ -63,6 +66,8 @@ pub struct FnCtxt<'cx, 'a> {
     /// Negated expressions whose type was an unresolved integer variable,
     /// checked once types are final.
     pub deferred_negations: Vec<ExprId>,
+    /// The `as` casts of the body, checked once inference is done.
+    pub deferred_casts: Vec<crate::cast::DeferredCast>,
     /// How many diagnostics there were before this body, to tell whether
     /// it has errors.
     pub reported_before: usize,
@@ -114,6 +119,7 @@ impl<'cx, 'a> FnCtxt<'cx, 'a> {
             int_literals: Vec::new(),
             float_literals: Vec::new(),
             deferred_negations: Vec::new(),
+            deferred_casts: Vec::new(),
             reported_before,
             param_env,
             fulfillment: Fulfillment::default(),
@@ -335,14 +341,18 @@ impl Expectation {
     pub fn only_has_type(self) -> Option<Ty> {
         match self {
             Expectation::Has(ty) => Some(ty),
-            Expectation::None | Expectation::RvalueLikeUnsized(_) => None,
+            Expectation::None | Expectation::RvalueLikeUnsized(_) | Expectation::CastableTo(_) => {
+                None
+            }
         }
     }
 
     /// The type the context suggests, as a hint.
     pub fn hint(self) -> Option<Ty> {
         match self {
-            Expectation::Has(ty) | Expectation::RvalueLikeUnsized(ty) => Some(ty),
+            Expectation::Has(ty)
+            | Expectation::RvalueLikeUnsized(ty)
+            | Expectation::CastableTo(ty) => Some(ty),
             Expectation::None => None,
         }
     }

@@ -10,6 +10,7 @@ mod assoc;
 mod assoc_trait;
 mod autoderef;
 mod call;
+mod cast;
 mod coerce;
 mod coherence;
 mod control;
@@ -32,7 +33,8 @@ mod unsafety;
 mod wf;
 
 pub use results::{
-    Adjustment, AssocValue, AutoBorrow, BindingMode, DerefStep, PointerCoercion, TypeckResults,
+    Adjustment, AssocValue, AutoBorrow, BindingMode, CastKind, DerefStep, PointerCoercion,
+    TypeckResults,
 };
 
 use std::collections::BTreeMap;

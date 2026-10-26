@@ -163,6 +163,11 @@ pub enum Expr {
         mutable: bool,
         expr: ExprId,
     },
+    /// `expr as ty`.
+    Cast {
+        expr: ExprId,
+        ty: TypeRef,
+    },
     Unary {
         op: UnaryOp,
         expr: ExprId,

@@ -31,6 +31,7 @@ pub(super) fn resolve_paths(
                 generic_args: Some(args),
                 ..
             } => resolver.resolve_generic_args(&scope, args),
+            Expr::Cast { ty, .. } => resolver.resolve_type(&scope, ty),
             Expr::Block(block) => {
                 for stmt in &block.stmts {
                     if let Stmt::Let { ty: Some(ty), .. } = stmt {

@@ -40,6 +40,9 @@ impl FnCtxt<'_, '_> {
 
         // What the fallback decided may let more obligations be proved.
         self.select_obligations();
+        // Casts are checked once the types are known, as in rustc.
+        self.check_casts();
+        self.select_obligations();
 
         // Any type variable left could not be inferred. Report it once, where
         // it first appears.

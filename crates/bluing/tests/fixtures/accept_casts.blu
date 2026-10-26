@@ -1,0 +1,67 @@
+// bluing: ok
+// rustc: ok
+// `as` casts: numeric, `bool` and `char` to integers, `u8` to `char`,
+// fieldless enums, raw pointers by their metadata, function pointers and
+// items, references through raw pointers, arrays to pointers to their
+// first element, and casts that are coercions.
+pub fn numeric(x: i64, f: f32) -> f64 {
+    let _ = x as u8;
+    let _ = f as i8;
+    let _ = 1 as f64;
+    let _ = 1.5 as u32;
+    x as f64 + f as f64
+}
+pub fn primitives(b: bool, c: char) -> u32 {
+    let _ = 65 as char;
+    let _ = 66u8 as char;
+    b as u32 + c as u32
+}
+pub enum Fieldless {
+    A = 3,
+    B,
+}
+pub enum Empty {}
+pub enum EmptyFields {
+    A(),
+    B {},
+}
+pub fn enums(e: EmptyFields, n: Empty) -> i32 {
+    let _ = Fieldless::B as u8;
+    let _ = n as i32;
+    e as i32
+}
+pub fn pointers<T: ?Sized>(r: &u8, m: &mut [u8; 2], p: *const [u8], s: *const str, t: *const T) {
+    let _ = r as *const u8 as usize;
+    let _ = r as *const _ as usize;
+    let _ = p as *const u8;
+    let _ = s as *const [u8];
+    let _ = t as *const u8;
+    let _ = t as *mut T;
+    let _ = 0 as *const u8;
+    let _ = r as *const u8 as *mut u16;
+    let _ = m as *const u8;
+    let _ = &[1u8, 2] as *const u8;
+    let _ = m as *mut u8;
+}
+pub struct Tail {
+    pub len: u8,
+    pub data: [u8],
+}
+pub fn tails(t: *const (u8, [u8]), s: *const Tail) {
+    let _ = t as *const [u16];
+    let _ = s as *const [u16];
+}
+fn item() {}
+pub fn functions(f: fn()) -> usize {
+    let _ = item as usize;
+    let _ = item as *const u8;
+    let _ = item as fn();
+    let _ = f as *const u8;
+    f as usize
+}
+pub fn coercions(x: &[u8; 2], m: &mut u8) -> u8 {
+    let _ = x as &[u8];
+    let _ = m as *const u8;
+    let _ = 5u8 as u8;
+    (return 1) as u8
+}
