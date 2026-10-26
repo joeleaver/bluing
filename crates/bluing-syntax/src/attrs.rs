@@ -83,7 +83,26 @@ fn check_meta(meta: &ast::Meta, range: TextRange, options: &Options, sink: &mut 
         "cold" => &[Shape::Word],
         "must_use" => &[Shape::Word, Shape::KeyValue],
         "deprecated" => &[Shape::Word, Shape::List, Shape::KeyValue],
-        "derive" => &[Shape::List],
+        "derive" => {
+            let on_adt = attr_parent(meta).is_some_and(|parent| {
+                ast::Struct::can_cast(parent.kind())
+                    || ast::Enum::can_cast(parent.kind())
+                    || ast::Union::can_cast(parent.kind())
+            });
+            if !on_adt {
+                let message = "`derive` may only be applied to structs, enums and unions";
+                return sink.error(range, Code::Attribute, message);
+            }
+            &[Shape::List]
+        }
+        // Marks the variant `#[derive(Default)]` uses; the derive checks it.
+        "default" => {
+            if !attr_parent(meta).is_some_and(|parent| ast::Variant::can_cast(parent.kind())) {
+                let message = "`#[default]` may only be used on enum variants";
+                return sink.error(range, Code::Attribute, message);
+            }
+            &[Shape::Word]
+        }
         "repr" => &[Shape::List],
         "lang" if options.library => &[Shape::KeyValue],
         "path" => {
@@ -112,6 +131,15 @@ fn check_meta(meta: &ast::Meta, range: TextRange, options: &Options, sink: &mut 
             _ => {}
         }
     }
+}
+
+/// The item an attribute is on.
+fn attr_parent(meta: &ast::Meta) -> Option<ra_ap_syntax::SyntaxNode> {
+    meta.syntax()
+        .ancestors()
+        .find_map(ast::Attr::cast)?
+        .syntax()
+        .parent()
 }
 
 /// The plain tokens inside `#[name(...)]`, without delimiters and whitespace.

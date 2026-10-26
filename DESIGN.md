@@ -347,7 +347,7 @@ yet" rather than accepted unchecked.
     their `PartialEq` impls); associated constants of primitive types such as
     `i8::MIN` (the standard library, milestone 6). rustc's warnings
     (`unreachable_patterns`, `irrefutable_let_patterns`) are not reported.
-- **3c: generics and traits.** Instantiating generic items with inference,
+- **3c: generics and traits.** *(done)* Instantiating generic items with inference,
   trait bounds and a trait solver, trait methods and associated items,
   operator traits, `Copy`, `Clone`, `Sized`, and the built-in derives. In
   four parts, each complete for what it covers:
@@ -446,7 +446,33 @@ yet" rather than accepted unchecked.
      - Enum discriminants are checked: `isize` literals, counting up from
        the previous one, never repeated (anything but a literal needs 3d's
        constant evaluation).
-  4. The built-in derives.
+  4. *(done)* The built-in derives `Clone`, `Copy`, `PartialEq`, `Eq`,
+     `PartialOrd`, `Ord` and `Default`, and `std::default::Default` with
+     impls for primitives, `()`, tuples of up to twelve elements, arrays of
+     up to 32 and `Option`.
+     - A derive generates the source of its impl as rustc's derive macros
+       write it (`bluing-hir/src/lower/derive/`), which is parsed as a file
+       of its own and collected into the item's module. The impl bounds
+       every type parameter, and every field type that is a path through
+       one (`T::Item`), by the trait; `Default` on an enum has no bounds.
+       Bodies follow rustc: fields in order, `&&` for `PartialEq`, the first
+       unequal field deciding `partial_cmp` and `cmp`, enums ordered by
+       their discriminants. `Clone` with `Copy` also derived and no type
+       parameters copies `*self` after checking each field is `Clone`;
+       `Eq` checks each field through `Eq::assert_receiver_is_total_eq`.
+     - `#[default]` marks exactly one unit variant of an enum deriving
+       `Default`, and is an error anywhere else.
+     - The generated code is hygienic where it matters: it names `std` by
+       absolute paths and its identifier patterns are always bindings, so
+       the user's constants and unit structs cannot capture them.
+     - Problems in generated code are reported at the derive, prefixed
+       with the trait, and left out when the item itself has problems
+       (which copies of its field types would only repeat).
+     - Not supported yet: `derive(Debug)` and `derive(Hash)`, which need
+       `std::fmt` and `std::hash` (milestone 6). 3d's constant patterns of
+       script types will need to know which `PartialEq` impls are derived
+       (rustc's structural equality): an impl is derived when its file is a
+       derive's expansion (`FileData::origin`).
 - **3d: coercions, casts and constants.** Reborrowing, unsizing, deref and
   function-pointer coercions, `as` casts, constant evaluation (array lengths
   and constants beyond literals), and the deny-by-default lints that come

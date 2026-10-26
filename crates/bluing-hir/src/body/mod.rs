@@ -364,14 +364,14 @@ pub(crate) fn lower_bodies(
 ) -> (BTreeMap<BodyOwner, Body>, Vec<Diagnostic>) {
     let mut bodies = BTreeMap::new();
     let mut diagnostics = Vec::new();
+    let env = crate::resolve::NameEnv::finished(hir, graph, resolutions);
     for (owner, file, node) in lower::body_sources(hir, files) {
         let mut body = lower::lower(
-            hir,
-            graph,
-            resolutions,
+            &env,
             owner,
             file,
             &node,
+            files.get(file).origin.is_some(),
             &mut diagnostics,
         );
         resolve::resolve_paths(hir, graph, resolutions, &mut body, &mut diagnostics);

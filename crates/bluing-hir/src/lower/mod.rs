@@ -3,6 +3,7 @@
 
 mod assoc;
 mod attrs;
+mod derive;
 mod items;
 mod types;
 mod use_tree;
@@ -19,7 +20,7 @@ use bluing_syntax::{
 };
 use la_arena::ArenaMap;
 
-use crate::files::{FileData, Files};
+use crate::files::{Expansion, FileData, Files};
 use crate::hir::{Hir, Loc, Module, ModuleItem, RawVisibility};
 use crate::{CrateGraph, CrateId, CrateKind, DefId, ModuleId, Name, SourceProvider, VfsPath};
 
@@ -168,6 +169,16 @@ impl Collector<'_> {
     }
 
     fn load(&mut self, path: VfsPath, text: String, options: &Options) -> FileId {
+        self.load_with_origin(path, text, options, None)
+    }
+
+    fn load_with_origin(
+        &mut self,
+        path: VfsPath,
+        text: String,
+        options: &Options,
+        origin: Option<Expansion>,
+    ) -> FileId {
         let file = self.files.next_id();
         let parsed = bluing_syntax::parse(file, &text, options);
         self.diagnostics.extend(parsed.diagnostics);
@@ -175,6 +186,7 @@ impl Collector<'_> {
             path,
             text,
             tree: parsed.tree,
+            origin,
         });
         debug_assert_eq!(added, file);
         file
@@ -197,8 +209,16 @@ impl Collector<'_> {
                     self.use_item(ctx, use_item);
                     None
                 }
-                ast::Item::Struct(it) => self.struct_(ctx, it).map(ModuleItem::Struct),
-                ast::Item::Enum(it) => self.enum_(ctx, it).map(ModuleItem::Enum),
+                ast::Item::Struct(it) => {
+                    let id = self.struct_(ctx, it).map(ModuleItem::Struct);
+                    self.expand_derives(ctx, &derive::Input::of_struct(it));
+                    id
+                }
+                ast::Item::Enum(it) => {
+                    let id = self.enum_(ctx, it).map(ModuleItem::Enum);
+                    self.expand_derives(ctx, &derive::Input::of_enum(it));
+                    id
+                }
                 ast::Item::Fn(it) => self.module_fn(ctx, it).map(ModuleItem::Fn),
                 ast::Item::Trait(it) => self.trait_(ctx, it).map(ModuleItem::Trait),
                 ast::Item::Impl(it) => self.impl_(ctx, it).map(ModuleItem::Impl),

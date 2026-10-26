@@ -6,7 +6,7 @@ use bluing_syntax::ra_ap_syntax::{
     ast::{self, HasName, HasVisibility},
 };
 
-use super::{Collector, ModCtx, VisRule, attrs, range_of};
+use super::{Collector, ModCtx, VisRule, range_of};
 use crate::hir::{
     Container, Enum, Field, Fields, Function, InFile, Loc, Param, RawVisibility, SelfParam,
     SelfParamKind, Struct, Variant,
@@ -78,7 +78,6 @@ impl Collector<'_> {
             vis,
             generics,
             fields,
-            derives: attrs::derives(it),
         });
         self.lang(ctx, it, Some(DefId::Struct(id)));
         Some(id)
@@ -142,7 +141,6 @@ impl Collector<'_> {
             vis,
             generics,
             variants: Vec::new(),
-            derives: attrs::derives(it),
         });
         self.lang(ctx, it, Some(DefId::Enum(id)));
         for variant in it

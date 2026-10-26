@@ -156,7 +156,12 @@ impl Lowerer<'_, '_> {
         // may not shadow a tuple struct, tuple variant or static, and a
         // binding with `ref`, `mut` or `@` (which cannot be a constant
         // pattern) may not shadow any of them.
-        match self.pattern_name(&name) {
+        let meaning = if self.hygienic {
+            PatternName::Binding
+        } else {
+            self.pattern_name(&name)
+        };
+        match meaning {
             PatternName::Binding => {}
             PatternName::Constant(_) if plain => {
                 let path = self.single_name_path(name, name_node.syntax().text_range());

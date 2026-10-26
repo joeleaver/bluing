@@ -8,8 +8,8 @@ use bluing_syntax::ra_ap_syntax::{
 
 use crate::Name;
 
-/// The names inside every `#[derive(...)]` on `node`.
-pub(crate) fn derives(node: &impl HasAttrs) -> Vec<Name> {
+/// The names inside every `#[derive(...)]` on `node`, with their ranges.
+pub(crate) fn derives(node: &impl HasAttrs) -> Vec<(Name, TextRange)> {
     let mut names = Vec::new();
     for attr in node.attrs() {
         let Some(ast::Meta::TokenTreeMeta(meta)) = attr.meta() else {
@@ -26,11 +26,23 @@ pub(crate) fn derives(node: &impl HasAttrs) -> Vec<Name> {
             if let NodeOrToken::Token(token) = element
                 && token.kind() == SyntaxKind::IDENT
             {
-                names.push(Name::new(token.text()));
+                names.push((Name::new(token.text()), token.text_range()));
             }
         }
     }
     names
+}
+
+/// The range of every `#[default]` on `node`.
+pub(crate) fn defaults(node: &impl HasAttrs) -> Vec<TextRange> {
+    node.attrs()
+        .filter(|attr| {
+            matches!(attr.meta(), Some(ast::Meta::PathMeta(meta))
+                if meta.path().and_then(|path| path.as_single_name_ref())
+                    .is_some_and(|name| name.text() == "default"))
+        })
+        .map(|attr| attr.syntax().text_range())
+        .collect()
 }
 
 /// Every `#[lang = ...]` attribute on `node`: the item name, or the range of

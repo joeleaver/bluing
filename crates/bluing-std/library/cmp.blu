@@ -23,7 +23,12 @@ pub trait PartialEq<Rhs: ?Sized = Self> {
 }
 
 /// Equality that is an equivalence relation: every value equals itself.
-pub trait Eq: PartialEq<Self> {}
+pub trait Eq: PartialEq<Self> {
+    /// Checks, in `#[derive(Eq)]` impls, that every field's type is `Eq`.
+    #[doc(hidden)]
+    #[deprecated(note = "implementation detail of `#[derive(Eq)]`")]
+    fn assert_receiver_is_total_eq(&self) {}
+}
 
 /// The result of comparing two values.
 pub enum Ordering {

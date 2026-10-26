@@ -137,7 +137,6 @@ pub struct Struct {
     pub vis: RawVisibility,
     pub generics: GenericParams,
     pub fields: Fields,
-    pub derives: Vec<Name>,
 }
 
 #[derive(Debug)]
@@ -148,7 +147,6 @@ pub struct Enum {
     pub vis: RawVisibility,
     pub generics: GenericParams,
     pub variants: Vec<VariantId>,
-    pub derives: Vec<Name>,
 }
 
 #[derive(Debug)]

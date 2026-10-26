@@ -5,6 +5,7 @@
 //! The standard library is embedded; hosts only supply the script's files.
 
 use bluing_base::Diagnostic;
+use bluing_hir::hir::Loc;
 use bluing_hir::{CrateData, CrateGraph, CrateKind, Files, Layered, Name};
 
 pub use bluing_hir::{MemoryProvider, MissingCrateRoot, SourceProvider, VfsPath};
@@ -59,11 +60,44 @@ pub fn check(
     bluing_typeck::typeck(&mut types, &analysis.bodies, &crates);
     let mut diagnostics = analysis.diagnostics.clone();
     diagnostics.extend(types.diagnostics);
+    let mut diagnostics = report_expansions_at_derives(&analysis.files, diagnostics);
     diagnostics.sort_by_key(|d| (d.file, d.range.start(), d.range.end()));
     Ok(Checked {
         files: analysis.files,
         diagnostics,
     })
+}
+
+/// Moves the problems found in the impls derives generate to the derives
+/// themselves, the only source the user wrote. They are left out when the
+/// derived item has problems of its own, which the generated code (holding
+/// copies of its field types) would only repeat.
+fn report_expansions_at_derives(files: &Files, diagnostics: Vec<Diagnostic>) -> Vec<Diagnostic> {
+    let in_item =
+        |d: &Diagnostic, item: Loc| d.file == item.file && item.range.contains_range(d.range);
+    let mut reported: Vec<Diagnostic> = Vec::new();
+    for d in &diagnostics {
+        let Some(origin) = &files.get(d.file).origin else {
+            reported.push(d.clone());
+            continue;
+        };
+        let item_has_problems = diagnostics
+            .iter()
+            .any(|other| files.get(other.file).origin.is_none() && in_item(other, origin.item));
+        let mapped = Diagnostic::new(
+            origin.site.file,
+            origin.site.range,
+            d.code,
+            format!(
+                "in the impl `derive({})` generates: {}",
+                origin.derive, d.message
+            ),
+        );
+        if !item_has_problems && !reported.contains(&mapped) {
+            reported.push(mapped);
+        }
+    }
+    reported
 }
 
 /// The standard library's files.

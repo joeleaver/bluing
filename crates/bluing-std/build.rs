@@ -16,6 +16,7 @@ fn main() {
     for (relative, text) in [
         ("ops/impls.blu", generate::ops_impls()),
         ("cmp/impls.blu", generate::cmp_impls()),
+        ("default/impls.blu", generate::default_impls()),
     ] {
         let path = Path::new(&out_dir).join("generated").join(relative);
         fs::create_dir_all(path.parent().expect("a file has a directory"))

@@ -1,0 +1,70 @@
+// bluing: trait-bound, trait-bound, trait-bound, trait-bound, trait-bound, attribute, attribute, attribute, attribute, attribute, coherence, unresolved, trait-bound, type-mismatch
+// rustc: error
+pub struct NotClone;
+#[derive(Clone)]
+pub struct FieldNotClone(NotClone);
+#[derive(Copy)]
+pub struct CopyWithoutClone;
+#[derive(Clone)]
+pub struct Owned(u8);
+#[derive(Clone, Copy)]
+pub struct FieldNotCopy(Owned);
+#[derive(PartialEq, Eq)]
+pub struct FieldNotEq(f32);
+#[derive(PartialOrd)]
+pub struct WithoutPartialEq(u8);
+#[derive(Default)]
+pub enum DefaultWithFields {
+    #[default]
+    A(u8),
+    B,
+}
+#[derive(Default)]
+pub enum NoDefaultVariant {
+    A,
+    B,
+}
+#[derive(Default)]
+pub enum TwoDefaults {
+    #[default]
+    A,
+    #[default]
+    B,
+}
+pub enum NotDerived {
+    #[default]
+    A,
+}
+#[derive(Clone)]
+pub fn not_an_adt() {}
+#[derive(Clone, Clone)]
+pub struct Twice;
+// Only the field's own error: the derives would repeat it.
+#[derive(Clone, PartialEq)]
+pub struct Unresolved(Missing);
+// A field type through a type parameter needs the bound too.
+pub trait Tr {
+    type A;
+}
+impl Tr for u8 {
+    type A = NotClone;
+}
+#[derive(Clone)]
+pub struct Projected<T: Tr>(T::A);
+pub fn projected(p: &Projected<u8>) {
+    let _ = <Projected<u8> as Clone>::clone(p);
+}
+// A type parameter is bounded even where no field needs it.
+#[derive(Clone)]
+pub struct Phantom<T>(core_marker::Nothing<T>);
+pub mod core_marker {
+    pub struct Nothing<T>(pub [T; 0]);
+    impl<T> Clone for Nothing<T> {
+        fn clone(&self) -> Self {
+            Nothing([])
+        }
+    }
+}
+pub fn phantom(p: &Phantom<NotClone>) -> Phantom<NotClone> {
+    p.clone()
+}

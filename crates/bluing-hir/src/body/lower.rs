@@ -11,7 +11,7 @@ use super::{BindingAnnotation, Body, BodyOwner, Expr, ExprId, LocalId};
 use crate::hir::PathKind;
 use crate::lower::TypeLowerer;
 use crate::resolve::{LexScope, NameEnv};
-use crate::{CrateGraph, Files, Hir, Name, Resolutions};
+use crate::{Files, Hir, Name};
 
 /// The syntax of a body to lower.
 pub(super) enum BodySource {
@@ -88,19 +88,18 @@ pub(super) fn owner_scope<'h>(hir: &'h Hir, owner: BodyOwner, file: FileId) -> L
 }
 
 pub(super) fn lower(
-    hir: &Hir,
-    graph: &CrateGraph,
-    resolutions: &Resolutions,
+    env: &NameEnv<'_>,
     owner: BodyOwner,
     file: FileId,
     source: &BodySource,
+    hygienic: bool,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Body {
-    let env = NameEnv::finished(hir, graph, resolutions);
     let mut lowerer = Lowerer {
-        env: &env,
-        scope: owner_scope(hir, owner, file),
+        env,
+        scope: owner_scope(env.hir, owner, file),
         file,
+        hygienic,
         in_fn: matches!(owner, BodyOwner::Fn(_)),
         exprs: Arena::default(),
         expr_ranges: ArenaMap::default(),
@@ -174,6 +173,9 @@ pub(super) struct Lowerer<'a, 'd> {
     pub env: &'a NameEnv<'a>,
     pub scope: LexScope<'a>,
     pub file: FileId,
+    /// Whether the body is generated (by a derive), whose identifier
+    /// patterns are always bindings: no item can capture them.
+    pub(super) hygienic: bool,
     pub(super) in_fn: bool,
     pub(super) exprs: Arena<Expr>,
     pub(super) expr_ranges: ArenaMap<ExprId, TextRange>,

@@ -17,7 +17,7 @@ mod vfs;
 pub use bluing_base::{Diagnostic, FileId};
 pub use bluing_syntax::ra_ap_syntax;
 pub use crate_graph::{CrateData, CrateGraph, CrateKind};
-pub use files::{FileData, Files};
+pub use files::{Expansion, FileData, Files};
 pub use hir::Hir;
 pub use ids::*;
 pub use lower::{EXTENSION, MissingCrateRoot};

@@ -262,3 +262,59 @@ fn references(out: &mut String) {
 fn arrays(out: &mut String) {
     out.push_str("impl<T: PartialEq<U>, U, const N: usize> PartialEq<[U; N]> for [T; N] {\n    fn eq(&self, other: &[U; N]) -> bool {\n        let mut i = 0;\n        while i < N {\n            if self[i] != other[i] {\n                return false;\n            }\n            i += 1;\n        }\n        true\n    }\n}\n\nimpl<T: Eq, const N: usize> Eq for [T; N] {}\n\nimpl<T: PartialOrd, const N: usize> PartialOrd for [T; N] {\n    fn partial_cmp(&self, other: &[T; N]) -> Option<Ordering> {\n        let mut i = 0;\n        while i < N {\n            match self[i].partial_cmp(&other[i]) {\n                Option::Some(Ordering::Equal) => {}\n                ordering => return ordering,\n            }\n            i += 1;\n        }\n        Option::Some(Ordering::Equal)\n    }\n}\n\nimpl<T: Ord, const N: usize> Ord for [T; N] {\n    fn cmp(&self, other: &[T; N]) -> Ordering {\n        let mut i = 0;\n        while i < N {\n            match self[i].cmp(&other[i]) {\n                Ordering::Equal => {}\n                ordering => return ordering,\n            }\n            i += 1;\n        }\n        Ordering::Equal\n    }\n}\n");
 }
+
+/// `std::default` for numbers, tuples of one to twelve elements and arrays
+/// of up to 32 elements, as core's macros write them.
+pub fn default_impls() -> String {
+    let mut out = String::from(HEADER);
+    out.push_str("use crate::default::Default;\n\n");
+    for ty in ints() {
+        writeln!(
+            out,
+            "impl Default for {ty} {{\n    fn default() -> {ty} {{\n        0\n    }}\n}}\n"
+        )
+        .unwrap();
+    }
+    for ty in FLOATS {
+        writeln!(
+            out,
+            "impl Default for {ty} {{\n    fn default() -> {ty} {{\n        0.0\n    }}\n}}\n"
+        )
+        .unwrap();
+    }
+    let names = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L"];
+    for arity in 1..=names.len() {
+        let params = &names[..arity];
+        let ty = if arity == 1 {
+            format!("({},)", params[0])
+        } else {
+            format!("({})", params.join(", "))
+        };
+        let bounds: Vec<String> = params.iter().map(|p| format!("{p}: Default")).collect();
+        let values: Vec<String> = params.iter().map(|p| format!("{p}::default()")).collect();
+        let value = if arity == 1 {
+            format!("({},)", values[0])
+        } else {
+            format!("({})", values.join(", "))
+        };
+        writeln!(
+            out,
+            "impl<{}> Default for {ty} {{\n    fn default() -> {ty} {{\n        {value}\n    }}\n}}\n",
+            bounds.join(", ")
+        )
+        .unwrap();
+    }
+    // An empty array needs no default element.
+    out.push_str(
+        "impl<T> Default for [T; 0] {\n    fn default() -> [T; 0] {\n        []\n    }\n}\n\n",
+    );
+    for len in 1..=32 {
+        let elements = vec!["T::default()"; len].join(", ");
+        writeln!(
+            out,
+            "impl<T: Default> Default for [T; {len}] {{\n    fn default() -> [T; {len}] {{\n        [{elements}]\n    }}\n}}\n"
+        )
+        .unwrap();
+    }
+    out
+}
