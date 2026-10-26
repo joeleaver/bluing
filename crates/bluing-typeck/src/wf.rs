@@ -7,10 +7,10 @@ use bluing_base::{Code, Diagnostic, FileId, TextRange};
 use bluing_hir::hir::Fields;
 use bluing_hir::resolve::FieldOwner;
 use bluing_hir::{GenericOwner, StaticId};
-use bluing_ty::TraitRef;
 use bluing_ty::TyCx;
-use bluing_ty::fold::{EraseRegions, TyFolder, fold_substs, subst_substs};
+use bluing_ty::fold::{EraseRegions, TyFolder};
 use bluing_ty::generics::generics_of;
+use bluing_ty::predicates::Predicate;
 use bluing_ty::ty::{AdtId, GenericArg, Ty, TyKind};
 
 use crate::infer::InferCtxt;
@@ -81,15 +81,8 @@ pub fn check_items(cx: &mut TyCx<'_>) {
             // The impl must satisfy the trait's where clauses and supertraits.
             let trait_owner = GenericOwner::Trait(trait_ref.trait_id);
             for clause in wf.cx.own_predicates(trait_owner) {
-                let bluing_ty::predicates::Predicate::Trait(required) = clause.predicate;
-                let substs = subst_substs(&mut wf.cx.interner, required.substs, trait_ref.substs);
-                wf.require(
-                    TraitRef {
-                        trait_id: required.trait_id,
-                        substs,
-                    },
-                    range,
-                );
+                let required = clause.predicate.subst(wf.cx, trait_ref.substs);
+                wf.require(required, range);
             }
         }
         wf.where_clauses(owner);
@@ -104,7 +97,12 @@ pub fn check_items(cx: &mut TyCx<'_>) {
         let ty = cx.items.const_tys[id];
         let mut wf = match owner {
             Some(owner) => Wf::new(cx, owner, c.loc.file),
-            None => Wf::empty(cx, c.loc.file),
+            None => {
+                let bluing_hir::hir::Container::Module(module) = c.container else {
+                    unreachable!("constants without a generic owner are in modules")
+                };
+                Wf::empty(cx, c.loc.file, module)
+            }
         };
         wf.ty(ty, c.ty.range);
         wf.lang(ty, "sized", c.ty.range);
@@ -112,7 +110,7 @@ pub fn check_items(cx: &mut TyCx<'_>) {
     }
     for (id, s) in hir.statics.iter() {
         let ty = cx.items.static_tys[id];
-        let mut wf = Wf::empty(cx, s.loc.file);
+        let mut wf = Wf::empty(cx, s.loc.file, s.module);
         wf.ty(ty, s.ty.range);
         wf.lang(ty, "sized", s.ty.range);
         wf.finish();
@@ -136,17 +134,20 @@ struct Wf<'c, 'a> {
     cx: &'c mut TyCx<'a>,
     file: FileId,
     infer: InferCtxt,
-    param_env: Vec<TraitRef>,
+    param_env: Vec<Predicate>,
     generics: bluing_ty::generics::Generics,
     fulfillment: Fulfillment,
+    crate_id: bluing_hir::CrateId,
 }
 
 impl<'c, 'a> Wf<'c, 'a> {
     fn new(cx: &'c mut TyCx<'a>, owner: GenericOwner, file: FileId) -> Self {
         let param_env = param_env(cx, owner);
         let generics = generics_of(cx.hir, owner);
+        let crate_id = crate::owner_crate(cx.hir, owner);
         Wf {
             cx,
+            crate_id,
             file,
             infer: InferCtxt::default(),
             param_env,
@@ -155,9 +156,11 @@ impl<'c, 'a> Wf<'c, 'a> {
         }
     }
 
-    fn empty(cx: &'c mut TyCx<'a>, file: FileId) -> Self {
+    fn empty(cx: &'c mut TyCx<'a>, file: FileId, module: bluing_hir::ModuleId) -> Self {
+        let crate_id = cx.hir.modules[module].krate;
         Wf {
             cx,
+            crate_id,
             file,
             infer: InferCtxt::default(),
             param_env: Vec::new(),
@@ -166,42 +169,68 @@ impl<'c, 'a> Wf<'c, 'a> {
         }
     }
 
-    fn require(&mut self, trait_ref: TraitRef, range: TextRange) {
-        let substs = fold_substs(&mut EraseRegions(&mut self.cx.interner), trait_ref.substs);
+    fn require(&mut self, predicate: Predicate, range: TextRange) {
+        let predicate = predicate.erase_regions(self.cx);
         self.fulfillment.register(Obligation {
-            trait_ref: TraitRef {
-                trait_id: trait_ref.trait_id,
-                substs,
-            },
+            predicate,
             file: self.file,
             range,
             depth: 0,
         });
     }
 
-    fn ty(&mut self, ty: Ty, range: TextRange) {
+    /// `ty` with lifetimes erased and associated types normalized.
+    fn normalize(&mut self, ty: Ty, range: TextRange) -> Ty {
         let ty = EraseRegions(&mut self.cx.interner).fold_ty(ty);
-        for trait_ref in wf_obligations(self.cx, ty) {
-            self.require(trait_ref, range);
+        let mut solver = Solver {
+            cx: self.cx,
+            infer: &mut self.infer,
+            param_env: &self.param_env,
+            generics: &self.generics,
+            crate_id: self.crate_id,
+            intercrate: false,
+        };
+        let (ty, nested) = solver.normalize(ty, 0);
+        for predicate in nested {
+            self.require(predicate, range);
+        }
+        ty
+    }
+
+    fn ty(&mut self, ty: Ty, range: TextRange) {
+        let ty = self.normalize(ty, range);
+        for predicate in wf_obligations(self.cx, ty) {
+            self.require(predicate, range);
         }
     }
 
     fn lang(&mut self, ty: Ty, lang: &str, range: TextRange) {
-        if let Some(trait_id) = self.cx.lang_trait(lang) {
-            let ty = EraseRegions(&mut self.cx.interner).fold_ty(ty);
-            let substs = self.cx.interner.substs(vec![GenericArg::Ty(ty)]);
-            self.require(TraitRef { trait_id, substs }, range);
+        let ty = self.normalize(ty, range);
+        if let Some(predicate) = crate::traits::lang_predicate(self.cx, ty, lang) {
+            self.require(predicate, range);
         }
     }
 
     /// The types in the item's own where clauses must be well-formed too.
     fn where_clauses(&mut self, owner: GenericOwner) {
         for clause in self.cx.own_predicates(owner) {
-            let bluing_ty::predicates::Predicate::Trait(trait_ref) = clause.predicate;
-            for arg in self.cx.interner.args(trait_ref.substs).to_vec() {
-                if let GenericArg::Ty(ty) = arg {
-                    self.ty(ty, clause.range);
-                }
+            let (substs, extra) = match clause.predicate {
+                Predicate::Trait(trait_ref) => (trait_ref.substs, None),
+                Predicate::Projection(projection) => (projection.alias.substs, Some(projection.ty)),
+            };
+            let tys: Vec<Ty> = self
+                .cx
+                .interner
+                .args(substs)
+                .iter()
+                .filter_map(|arg| match arg {
+                    GenericArg::Ty(ty) => Some(*ty),
+                    _ => None,
+                })
+                .chain(extra)
+                .collect();
+            for ty in tys {
+                self.ty(ty, clause.range);
             }
         }
     }
@@ -236,7 +265,9 @@ impl<'c, 'a> Wf<'c, 'a> {
         }
         let substs = self.cx.interner.substs(args);
         for clause in self.cx.own_predicates(owner) {
-            let bluing_ty::predicates::Predicate::Trait(trait_ref) = clause.predicate;
+            let Predicate::Trait(trait_ref) = clause.predicate else {
+                continue;
+            };
             let mut mentioned = Vec::new();
             for arg in self.cx.interner.args(trait_ref.substs).to_vec() {
                 if let GenericArg::Ty(ty) = arg {
@@ -246,14 +277,8 @@ impl<'c, 'a> Wf<'c, 'a> {
             if mentioned.is_empty() || !mentioned.iter().all(|&index| defaulted[index as usize]) {
                 continue;
             }
-            let substs = subst_substs(&mut self.cx.interner, trait_ref.substs, substs);
-            self.require(
-                TraitRef {
-                    trait_id: trait_ref.trait_id,
-                    substs,
-                },
-                clause.range,
-            );
+            let required = clause.predicate.subst(self.cx, substs);
+            self.require(required, clause.range);
         }
     }
 
@@ -263,6 +288,8 @@ impl<'c, 'a> Wf<'c, 'a> {
             infer: &mut self.infer,
             param_env: &self.param_env,
             generics: &self.generics,
+            crate_id: self.crate_id,
+            intercrate: false,
         };
         self.fulfillment.select_where_possible(&mut solver);
     }

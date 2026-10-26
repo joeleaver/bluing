@@ -51,6 +51,10 @@ pub fn super_fold_ty<F: TyFolder + ?Sized>(folder: &mut F, ty: Ty) -> Ty {
         }
         TyKind::FnDef(id, substs) => TyKind::FnDef(id, fold_substs(folder, substs)),
         TyKind::FnPtr(sig) => TyKind::FnPtr(fold_sig(folder, sig)),
+        TyKind::Alias(alias) => TyKind::Alias(crate::ty::AliasTy {
+            item: alias.item,
+            substs: fold_substs(folder, alias.substs),
+        }),
     };
     folder.interner().intern(folded)
 }

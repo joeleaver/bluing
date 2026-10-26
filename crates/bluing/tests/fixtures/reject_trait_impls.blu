@@ -1,0 +1,78 @@
+// bluing: trait-impl, trait-impl, trait-impl, trait-impl, trait-impl, trait-impl, trait-bound, trait-impl, trait-impl, trait-impl, trait-impl, trait-impl, trait-impl
+// rustc: error
+// options: allow-unsafe
+pub trait Shape {
+    const SIDES: u8;
+    type Unit: Copy;
+    fn area(&self) -> u32;
+    fn new() -> Self;
+    fn scale<T>(&self, by: T);
+    fn describe(&self) -> u8 {
+        0
+    }
+}
+pub struct NotCopy;
+pub struct A;
+impl Shape for A {
+    const SIDES: u8 = 1;
+    type Unit = u8;
+    fn area(&self) -> u32 {
+        1
+    }
+    fn scale<T>(&self, _by: T) {}
+}
+pub struct B;
+impl Shape for B {
+    const SIDES: u8 = 1;
+    type Unit = u8;
+    fn area(&self) -> u32 {
+        1
+    }
+    fn new() -> Self {
+        B
+    }
+    fn scale<T>(&self, _by: T) {}
+    fn extra(&self) {}
+}
+pub struct C;
+impl Shape for C {
+    const SIDES: u16 = 1;
+    type Unit = u8;
+    fn area(&self) -> u64 {
+        1
+    }
+    fn new(&self) -> Self {
+        C
+    }
+    fn scale<T: Copy>(&self, _by: T) {}
+}
+pub struct D;
+impl Shape for D {
+    const SIDES: u8 = 1;
+    type Unit = NotCopy;
+    fn area() -> u32 {
+        1
+    }
+    fn new() -> Self {
+        D
+    }
+    fn scale(&self, _by: u8) {}
+}
+pub struct E;
+impl Shape for E {
+    const SIDES: u8 = 1;
+    type Unit = u8;
+    fn area(&self, _extra: u8) -> u32 {
+        1
+    }
+    fn new() -> Self {
+        E
+    }
+    fn scale<T>(&self, _by: T) {}
+    const describe: u8 = 0;
+}
+pub unsafe trait Marked {}
+pub struct F;
+impl Marked for F {}
+pub trait Plain {}
+unsafe impl Plain for F {}

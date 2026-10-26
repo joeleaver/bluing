@@ -123,6 +123,7 @@ impl FnCtxt<'_, '_> {
             Placeholder::Infer(&mut fresh),
         );
         let lowered = self.cx.lower_ty(&mut cx, ty);
+        let lowered = self.normalize(lowered, ty.range);
         self.register_wf(lowered, ty.range);
         lowered
     }

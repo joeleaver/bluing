@@ -5,6 +5,7 @@
 use bluing_hir::resolve::FieldOwner;
 use bluing_ty::TraitRef;
 use bluing_ty::fold::{EraseRegions, TyFolder};
+use bluing_ty::predicates::Predicate;
 use bluing_ty::ty::{AdtId, GenericArg, InferTy, Ty, TyKind};
 
 use super::Solver;
@@ -19,22 +20,23 @@ impl Solver<'_, '_> {
 
     /// The nested obligations of the built-in impl for `trait_ref`, if
     /// there is one.
-    pub(super) fn builtin_nested(&mut self, trait_ref: TraitRef) -> Option<Vec<TraitRef>> {
+    pub(super) fn builtin_nested(&mut self, trait_ref: TraitRef) -> Option<Vec<Predicate>> {
         let self_ty = self.cx.trait_self_ty(trait_ref);
         let self_ty = self.infer.shallow_resolve(&mut self.cx.interner, self_ty);
         let kind = self.cx.interner.kind(self_ty).clone();
         let on = |solver: &mut Self, ty: Ty| {
             let substs = solver.cx.interner.substs(vec![GenericArg::Ty(ty)]);
-            TraitRef {
+            Predicate::Trait(TraitRef {
                 trait_id: trait_ref.trait_id,
                 substs,
-            }
+            })
         };
         if Some(trait_ref.trait_id) == self.cx.lang_trait("sized") {
             return match kind {
                 TyKind::Str
                 | TyKind::Slice(_)
                 | TyKind::Param(_)
+                | TyKind::Alias(_)
                 | TyKind::Infer(InferTy::Ty(_)) => None,
                 // A tuple or struct is as sized as its last field.
                 TyKind::Tuple(list) => Some(match self.cx.interner.tys(list).last() {

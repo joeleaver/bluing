@@ -1,0 +1,47 @@
+// bluing: coherence, coherence, coherence, coherence, coherence, coherence, trait-bound, coherence, duplicate
+// rustc: error
+pub trait Foo {}
+pub struct Local;
+pub struct Generic<T>(pub T);
+pub struct NotCopy;
+impl Foo for Local {}
+impl Foo for Local {}
+impl<T: Copy> Foo for Generic<T> {}
+impl Foo for Generic<Option<NotCopy>> {}
+impl<T: Clone> Foo for Option<T> {}
+impl Foo for Option<u8> {}
+impl Clone for Option<NotCopy> {
+    fn clone(&self) -> Self {
+        None
+    }
+}
+impl<T> Clone for (T, Local) {
+    fn clone(&self) -> Self {
+        loop {}
+    }
+}
+impl Sized for Local {}
+pub struct HasField {
+    pub field: NotCopy,
+}
+impl Clone for HasField {
+    fn clone(&self) -> Self {
+        loop {}
+    }
+}
+impl Copy for HasField {}
+impl Clone for &Local {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<T> Generic<T> {
+    pub fn get(&self) -> u8 {
+        0
+    }
+}
+impl Generic<u8> {
+    pub fn get(&self) -> u8 {
+        1
+    }
+}

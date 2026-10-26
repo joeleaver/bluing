@@ -163,6 +163,32 @@ impl fmt::Display for TyDisplay<'_> {
                 Ok(())
             }
             TyKind::Param(index) => self.param(f, index.0),
+            TyKind::Alias(alias) => {
+                let item = &self.hir.type_aliases[alias.item];
+                let args = self.interner.args(alias.substs);
+                let self_ty = match args.first() {
+                    Some(GenericArg::Ty(ty)) => *ty,
+                    _ => return write!(f, "{{type error}}"),
+                };
+                let trait_name = match item.container {
+                    bluing_hir::hir::Container::Trait(id) => self.hir.traits[id].name.to_string(),
+                    _ => String::new(),
+                };
+                write!(f, "<{} as {trait_name}", self.with(self_ty))?;
+                let rest: Vec<Ty> = args[1..]
+                    .iter()
+                    .filter_map(|arg| match arg {
+                        GenericArg::Ty(ty) => Some(*ty),
+                        _ => None,
+                    })
+                    .collect();
+                if !rest.is_empty() {
+                    write!(f, "<")?;
+                    self.list(f, &rest)?;
+                    write!(f, ">")?;
+                }
+                write!(f, ">::{}", item.name)
+            }
             TyKind::Infer(InferTy::Ty(_)) => write!(f, "_"),
             TyKind::Infer(InferTy::Int(_)) => write!(f, "{{integer}}"),
             TyKind::Infer(InferTy::Float(_)) => write!(f, "{{float}}"),

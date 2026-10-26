@@ -348,6 +348,12 @@ impl MatchCx<'_, '_, '_> {
     /// of other types than primitives and `&str` need `PartialEq` impls
     /// checked (milestone 3c); both are reported as not supported yet.
     fn const_value(&mut self, range: TextRange, id: ConstId, ty: Ty) -> Option<Value> {
+        if let bluing_hir::hir::Container::Trait(_) = self.fcx.cx.hir.consts[id].container {
+            let message = "constants of traits in patterns are not supported yet";
+            self.fcx.error(range, Code::NotYetSupported, message);
+            self.tainted = true;
+            return None;
+        }
         let kind = self.fcx.kind(ty);
         let opaque = match &kind {
             TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Uint(_) => false,

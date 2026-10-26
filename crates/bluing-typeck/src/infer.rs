@@ -300,6 +300,9 @@ impl InferCtxt {
             (TyKind::FnDef(x, xs), TyKind::FnDef(y, ys)) if x == y => {
                 self.unify_substs(interner, xs, ys)
             }
+            (TyKind::Alias(x), TyKind::Alias(y)) if x.item == y.item => {
+                self.unify_substs(interner, x.substs, y.substs)
+            }
             (TyKind::Ref(_, x, xm), TyKind::Ref(_, y, ym)) if xm == ym => {
                 self.unify_inner(interner, x, y)
             }
@@ -419,7 +422,9 @@ pub fn visit(interner: &Interner, ty: Ty, f: &mut impl FnMut(&TyKind)) {
     let kind = interner.kind(ty);
     f(kind);
     match kind {
-        TyKind::Adt(_, substs) | TyKind::FnDef(_, substs) => {
+        TyKind::Adt(_, substs)
+        | TyKind::FnDef(_, substs)
+        | TyKind::Alias(bluing_ty::ty::AliasTy { substs, .. }) => {
             for arg in interner.args(*substs) {
                 if let GenericArg::Ty(ty) = arg {
                     visit(interner, *ty, f);

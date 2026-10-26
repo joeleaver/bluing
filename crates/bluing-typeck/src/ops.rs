@@ -27,6 +27,7 @@ enum Class {
 
 impl FnCtxt<'_, '_> {
     fn class(&mut self, ty: Ty) -> Class {
+        let ty = self.structurally_resolve(ty);
         match self.kind(ty) {
             TyKind::Int(_) | TyKind::Uint(_) | TyKind::Infer(InferTy::Int(_)) => Class::Integer,
             TyKind::Float(_) | TyKind::Infer(InferTy::Float(_)) => Class::Float,
@@ -66,6 +67,7 @@ impl FnCtxt<'_, '_> {
         match op {
             UnaryOp::Deref => {
                 let ty = self.check_expr(inner);
+                let ty = self.structurally_resolve(ty);
                 match self.kind(ty) {
                     TyKind::Ref(_, pointee, _) => pointee,
                     TyKind::RawPtr(pointee, _) => {
@@ -330,6 +332,7 @@ impl FnCtxt<'_, '_> {
 
     pub fn check_index(&mut self, expr: ExprId, base: ExprId, index: ExprId) -> Ty {
         let base_ty = self.check_expr(base);
+        let base_ty = self.structurally_resolve(base_ty);
         let usize_ty = self.cx.interner.usize();
         let mut current = base_ty;
         let mut derefs = 0;

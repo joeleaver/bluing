@@ -321,3 +321,35 @@ fn generic_calls_record_their_inferred_arguments() {
         assert_eq!(args, ["u8", "bool"]);
     });
 }
+
+#[test]
+fn trait_method_calls_record_the_trait_method_and_its_self_type() {
+    let text = "
+        pub trait Area { fn area(&self) -> u32; }
+        pub struct S;
+        impl Area for S { fn area(&self) -> u32 { 1 } }
+        pub fn f(s: S) -> u32 { let a = s.area(); a }
+    ";
+    with_results(text, "f", |cx, body, results| {
+        let call = let_init(body, 0);
+        let method = results.method_calls[call];
+        assert!(matches!(
+            cx.hir.functions[method].container,
+            bluing_hir::hir::Container::Trait(_)
+        ));
+        // The trait's arguments come first: its `Self` is `S`.
+        let substs = results.call_substs[call];
+        let bluing_ty::ty::GenericArg::Ty(self_ty) = cx.interner.args(substs)[0] else {
+            panic!("a type argument");
+        };
+        assert_eq!(show(cx, self_ty), "S");
+        // `s` is borrowed for `&self`.
+        let Expr::MethodCall { receiver, .. } = &body.exprs[call] else {
+            panic!("a method call");
+        };
+        assert_eq!(
+            results.adjustments[*receiver].autoref,
+            Some(Mutability::Not)
+        );
+    });
+}

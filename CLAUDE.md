@@ -21,15 +21,15 @@ decisions and the roadmap; update it when a decision changes.
 
 ## Where things stand
 
-The roadmap in DESIGN.md marks what is done. As of 2026-10-25: milestones 1,
-2, 3a, 3b and part 1 of 3c are done; **next is 3c part 2, traits** (the
-parts are listed under "Milestone 3: type checking" in DESIGN.md): trait
-methods and associated items with normalization, default methods, checks on
-trait impls, and coherence (overlapping impls, including inherent ones, are
-not detected yet). The trait solver is `crates/bluing-typeck/src/traits/`;
-trait method calls are reported as not supported yet in
-`crates/bluing-typeck/src/method.rs` (`no_method`) and trait paths in
-`assoc.rs` (`type_relative`).
+The roadmap in DESIGN.md marks what is done. As of 2026-10-26: milestones 1,
+2, 3a, 3b and parts 1 and 2 of 3c are done; **next is 3c part 3, operators
+through traits** (the parts are listed under "Milestone 3: type checking"
+in DESIGN.md): `std::ops` and `std::cmp` with the standard library's impls
+for primitives, operators on other types through them, and `Deref` for
+script types. Operators on non-primitive types are reported as not
+supported yet in `crates/bluing-typeck/src/ops.rs`. The trait solver is
+`crates/bluing-typeck/src/traits/`; item checks are `wf.rs`,
+`coherence.rs` and `impl_check.rs` there.
 
 ## How the compiler fits together
 

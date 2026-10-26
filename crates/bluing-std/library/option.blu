@@ -10,3 +10,17 @@ pub enum Option<T> {
     #[lang = "Some"]
     Some(T),
 }
+
+use crate::clone::Clone;
+use crate::marker::Copy;
+
+impl<T: Clone> Clone for Option<T> {
+    fn clone(&self) -> Self {
+        match self {
+            Option::Some(value) => Option::Some(value.clone()),
+            Option::None => Option::None,
+        }
+    }
+}
+
+impl<T: Copy> Copy for Option<T> {}

@@ -51,7 +51,7 @@ impl FnCtxt<'_, '_> {
                     }
                     seen[index] = true;
                     self.check_field_visible(field.range, named.owner, index, &field.name);
-                    let ty = self.field_ty(named.owner, index, named.substs);
+                    let ty = self.field_ty(named.owner, index, named.substs, field.range);
                     self.check_pat(field.pat, ty, mode);
                 }
                 None => {
@@ -135,7 +135,7 @@ impl FnCtxt<'_, '_> {
         }
         for (position, index) in spread(elements.len(), rest, field_count).enumerate() {
             let ty = if fits {
-                self.field_ty(named.owner, index, named.substs)
+                self.field_ty(named.owner, index, named.substs, range)
             } else {
                 error
             };
@@ -183,16 +183,20 @@ impl FnCtxt<'_, '_> {
                     let named = self.variant_named(id, substs);
                     self.unit_pat(pat, path, Some(named))
                 }
-                Some(TypeRelative::Item(bluing_hir::hir::AssocItem::Const(id), impl_substs)) => {
+                Some(
+                    TypeRelative::Item(bluing_hir::hir::AssocItem::Const(id), impl_substs)
+                    | TypeRelative::TraitItem(bluing_hir::hir::AssocItem::Const(id), impl_substs),
+                ) => {
                     self.results
                         .assoc_values
                         .insert(expr, AssocValue::Const(id));
                     self.results.call_substs.insert(expr, impl_substs);
                     let ty = self.cx.items.const_tys[id];
                     let ty = bluing_ty::fold::subst(&mut self.cx.interner, ty, impl_substs);
-                    self.erase_regions(ty)
+                    let ty = self.erase_regions(ty);
+                    self.normalize(ty, range)
                 }
-                Some(TypeRelative::Item(..)) => {
+                Some(TypeRelative::Item(..) | TypeRelative::TraitItem(..)) => {
                     let message =
                         "expected unit struct, unit variant or constant, found associated function";
                     self.error(range, Code::WrongKind, message);
@@ -208,7 +212,8 @@ impl FnCtxt<'_, '_> {
             _ if !self.check_segment_args(path, &[]) => error,
             Res::Def(DefId::Const(id)) => {
                 let ty = self.cx.items.const_tys[id];
-                self.erase_regions(ty)
+                let ty = self.erase_regions(ty);
+                self.normalize(ty, range)
             }
             Res::Def(DefId::Static(_)) => {
                 self.error(

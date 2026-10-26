@@ -1,7 +1,7 @@
 //! The type representation. Types, type lists and generic argument lists are
 //! interned, so they are small `Copy` handles compared by identity.
 
-use bluing_hir::{EnumId, FnId, StructId, VariantId};
+use bluing_hir::{EnumId, FnId, StructId, TypeAliasId, VariantId};
 use rustc_hash::FxHashMap;
 
 /// An interned type.
@@ -113,6 +113,15 @@ pub enum InferTy {
     Float(u32),
 }
 
+/// An associated type of a trait, for arguments of the trait (its `Self`
+/// first): `<T as Iterator>::Item`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct AliasTy {
+    /// The associated type in the trait.
+    pub item: TypeAliasId,
+    pub substs: Substs,
+}
+
 /// A function signature: parameter types and the return type, last.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FnSig {
@@ -139,6 +148,9 @@ pub enum TyKind {
     FnDef(CallableId, Substs),
     FnPtr(FnSig),
     Param(ParamIndex),
+    /// An associated type that is not known to be any other type: one of a
+    /// generic parameter, or not normalized yet.
+    Alias(AliasTy),
     Infer(InferTy),
     /// A type that could not be determined; a diagnostic was reported.
     Error,

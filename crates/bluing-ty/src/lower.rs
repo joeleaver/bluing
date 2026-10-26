@@ -280,9 +280,7 @@ impl TyCx<'_> {
             return self.interner.error();
         };
         if res.unresolved_segments > 0 {
-            let message = "associated types are not supported yet";
-            self.error(cx.file, path.range, Code::NotYetSupported, message);
-            return self.interner.error();
+            return self.lower_assoc_path(cx, path, res);
         }
         let Some((last, init)) = path.segments.split_last() else {
             return self.interner.error();
@@ -359,6 +357,11 @@ impl TyCx<'_> {
             Res::Def(_) | Res::QualifiedSelf | Res::Error => TyKind::Error,
         };
         self.interner.intern(kind)
+    }
+
+    /// The type a primitive type's name stands for.
+    pub fn prim_ty(&mut self, prim: PrimTy) -> Ty {
+        self.interner.intern(prim_kind(prim))
     }
 
     /// The identity arguments of an item: each parameter as itself.

@@ -1,4 +1,5 @@
-//! Type-relative paths: `Type::item`, `Self::Variant`, `Alias::CONST`.
+//! Type-relative paths: `Type::item`, `Self::Variant`, `Alias::CONST`, and
+//! items of traits: `Trait::item`, `T::item`, `<T as Trait>::item`.
 
 use bluing_base::{Code, TextRange};
 use bluing_hir::body::ExprId;
@@ -16,6 +17,9 @@ pub enum TypeRelative {
     Variant(VariantId, Substs),
     /// An item of an inherent impl, with the impl's arguments.
     Item(AssocItem, Substs),
+    /// An item of a trait, with the trait's arguments (its `Self` first),
+    /// whose impl the code requires.
+    TraitItem(AssocItem, Substs),
 }
 
 impl FnCtxt<'_, '_> {
@@ -48,9 +52,28 @@ impl FnCtxt<'_, '_> {
                 self.results.call_substs.insert(expr, impl_substs);
                 let ty = self.cx.items.const_tys[id];
                 let ty = bluing_ty::fold::subst(&mut self.cx.interner, ty, impl_substs);
-                self.erase_regions(ty)
+                let ty = self.erase_regions(ty);
+                self.normalize(ty, range)
             }
-            Some(TypeRelative::Item(AssocItem::TypeAlias(_), _)) | None => self.cx.interner.error(),
+            Some(TypeRelative::TraitItem(AssocItem::Fn(id), trait_substs)) => {
+                self.results.assoc_values.insert(expr, AssocValue::Fn(id));
+                self.fn_item(range, id, last_args, Some(trait_substs))
+            }
+            Some(TypeRelative::TraitItem(AssocItem::Const(id), trait_substs)) => {
+                self.results
+                    .assoc_values
+                    .insert(expr, AssocValue::Const(id));
+                self.results.call_substs.insert(expr, trait_substs);
+                let ty = self.cx.items.const_tys[id];
+                let ty = bluing_ty::fold::subst(&mut self.cx.interner, ty, trait_substs);
+                let ty = self.erase_regions(ty);
+                self.normalize(ty, range)
+            }
+            Some(
+                TypeRelative::Item(AssocItem::TypeAlias(_), _)
+                | TypeRelative::TraitItem(AssocItem::TypeAlias(_), _),
+            )
+            | None => self.cx.interner.error(),
         }
     }
 
@@ -99,17 +122,39 @@ impl FnCtxt<'_, '_> {
                 let ty = self.cx.impl_self_ty(id);
                 self.erase_regions(ty)
             }
-            Res::PrimTy(_) => {
-                return not_yet(
-                    self,
-                    "associated items of primitive types come with the standard library and are not supported yet",
-                );
+            Res::PrimTy(prim) => self.prim_ty(prim),
+            Res::Def(DefId::Trait(id)) => {
+                // `Trait::item`, its `Self` inferred.
+                let substs = self.path_substs(GenericOwner::Trait(id), type_args, range, None);
+                return self.trait_assoc(range, id, substs, &name);
             }
-            Res::GenericParam(_)
-            | Res::Def(DefId::Trait(_))
-            | Res::QualifiedSelf
-            | Res::SelfTy(_) => {
-                return not_yet(self, "associated items of traits are not supported yet");
+            Res::QualifiedSelf => {
+                let qself = path.qself.as_ref()?;
+                let self_ty = self.lower_body_ty(&qself.ty);
+                match &qself.trait_ref {
+                    Some(trait_path) => {
+                        let trait_ref = self.lower_body_trait_ref(self_ty, trait_path)?;
+                        return self.trait_assoc(
+                            range,
+                            trait_ref.trait_id,
+                            trait_ref.substs,
+                            &name,
+                        );
+                    }
+                    None => self_ty,
+                }
+            }
+            Res::GenericParam(id) => {
+                let param = bluing_ty::generics::param_index(self.cx.hir, id);
+                let self_ty = self.intern(TyKind::Param(param));
+                return self.bound_assoc(range, self_ty, &name);
+            }
+            Res::SelfTy(SelfTyOf::Trait(_)) => {
+                let self_ty = self.intern(TyKind::Param(bluing_ty::ty::ParamIndex(0)));
+                return self.bound_assoc(range, self_ty, &name);
+            }
+            Res::SelfTy(_) => {
+                return not_yet(self, "paths through `Self` here are not supported yet");
             }
             _ => return None,
         };
@@ -127,46 +172,37 @@ impl FnCtxt<'_, '_> {
             }
             return Some(TypeRelative::Variant(variant, substs));
         }
-        self.inherent_item(range, self_ty, &name, false)
-            .map(|(item, substs)| TypeRelative::Item(item, substs))
+        match self.inherent_item(range, self_ty, &name) {
+            Inherent::Found(item, substs) => Some(TypeRelative::Item(item, substs)),
+            Inherent::Reported => None,
+            Inherent::NotFound => self.scope_trait_assoc(range, self_ty, &name, res.base),
+        }
     }
 
     /// Finds the associated function or constant `name` in the inherent impls
-    /// that apply to `self_ty`, reporting errors. With `methods_only`, only
-    /// functions with a `self` parameter count. Returns the item and the
-    /// impl's arguments, whose bounds the code at `range` must satisfy.
-    pub fn inherent_item(
-        &mut self,
-        range: TextRange,
-        self_ty: Ty,
-        name: &Name,
-        methods_only: bool,
-    ) -> Option<(AssocItem, Substs)> {
+    /// that apply to `self_ty`. Returns the item and the impl's arguments,
+    /// whose bounds the code at `range` must satisfy.
+    fn inherent_item(&mut self, range: TextRange, self_ty: Ty, name: &Name) -> Inherent {
         let mut found = Vec::new();
-        for (impl_id, item) in self.inherent_items_named(self_ty, name, methods_only) {
+        for (impl_id, item) in self.inherent_items_named(self_ty, name, false) {
             if self.impl_applies(impl_id, self_ty) {
                 found.push((impl_id, item));
             }
         }
         let (impl_id, item) = match found.as_slice() {
-            [] => {
-                if !methods_only {
-                    self.missing_assoc(range, self_ty, name);
-                }
-                return None;
-            }
+            [] => return Inherent::NotFound,
             [one] => *one,
             _ => {
                 let message = format!("multiple applicable items named `{name}` in scope");
                 self.error(range, Code::Ambiguous, message);
-                return None;
+                return Inherent::Reported;
             }
         };
         let substs = self.instantiate(GenericOwner::Impl(impl_id), range);
         let impl_self = self.impl_self_ty_with(impl_id, substs);
         self.unify(impl_self, self_ty);
         self.check_item_visible(range, item, name);
-        Some((item, substs))
+        Inherent::Found(item, substs)
     }
 
     /// The items named `name` in the inherent impls of types like `self_ty`
@@ -244,35 +280,19 @@ impl FnCtxt<'_, '_> {
         }
     }
 
-    fn missing_assoc(&mut self, range: TextRange, self_ty: Ty, name: &Name) {
-        if self.some_trait_has_item(name) {
-            let message = "associated items of traits are not supported yet";
-            self.error(range, Code::NotYetSupported, message);
-            return;
-        }
+    pub(crate) fn missing_assoc(&mut self, range: TextRange, self_ty: Ty, name: &Name) {
         let message = format!(
             "no function or associated item named `{name}` found for `{}`",
             self.display(self_ty)
         );
         self.error(range, Code::Unresolved, message);
     }
-
-    /// Whether any trait declares an item called `name`: a missing inherent
-    /// item may then be a trait item, which milestone 3c handles.
-    pub fn some_trait_has_item(&self, name: &Name) -> bool {
-        let hir = self.cx.hir;
-        hir.traits.iter().any(|(_, t)| {
-            t.items
-                .iter()
-                .any(|&item| assoc_name(hir, item) == Some(name))
-        })
-    }
 }
 
-fn assoc_name(hir: &bluing_hir::Hir, item: AssocItem) -> Option<&Name> {
-    match item {
-        AssocItem::Fn(id) => Some(&hir.functions[id].name),
-        AssocItem::Const(id) => hir.consts[id].name.as_ref(),
-        AssocItem::TypeAlias(id) => Some(&hir.type_aliases[id].name),
-    }
+/// What looking in inherent impls found.
+enum Inherent {
+    Found(AssocItem, Substs),
+    NotFound,
+    /// An error was reported.
+    Reported,
 }

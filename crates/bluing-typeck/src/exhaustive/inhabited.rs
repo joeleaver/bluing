@@ -64,7 +64,7 @@ impl MatchCx<'_, '_, '_> {
             Fields::Unit => 0,
         };
         (0..count)
-            .map(|index| self.fcx.field_ty(owner, index, substs))
+            .map(|index| self.fcx.final_field_ty(owner, index, substs))
             .collect()
     }
 }

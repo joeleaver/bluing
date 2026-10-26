@@ -204,7 +204,9 @@ impl TyCx<'_> {
                     *slot = true;
                 }
             }
-            TyKind::Adt(_, substs) | TyKind::FnDef(_, substs) => {
+            TyKind::Adt(_, substs)
+            | TyKind::FnDef(_, substs)
+            | TyKind::Alias(crate::ty::AliasTy { substs, .. }) => {
                 for arg in self.interner.args(*substs) {
                     match arg {
                         GenericArg::Ty(ty) => self.mark_params(*ty, used),

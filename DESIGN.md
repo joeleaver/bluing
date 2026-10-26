@@ -369,10 +369,46 @@ yet" rather than accepted unchecked.
        (Rust requires `Sync`, which nothing else Bluing has so far lacks).
      - Results record the generic arguments of method calls and of
        associated constants.
-  2. Traits: trait methods and associated functions, constants and types
-     (with normalization), default methods, the checks on trait impls
-     (missing and extra items, signatures), and coherence (orphan rules,
-     overlapping impls).
+  2. *(done)* Traits: trait methods and associated functions, constants
+     and types (with normalization), default methods, the checks on trait
+     impls (missing and extra items, signatures), and coherence (orphan
+     rules, overlapping impls).
+     - Associated types: `T::Item` (through the bounds written on `T`, as
+       rustc looks them up), `Self::Item` in traits and trait impls, and
+       `<T as Trait>::Item`; bounds `Trait<Item = U>` and
+       `Trait<Item: Bound>`; bounds on declarations (`type Item: Copy;`,
+       `Sized` unless relaxed), which `T: Trait` implies. A projection
+       normalizes to the impl's type, to what a where clause says, or stays
+       rigid for a parameter; one whose `Self` is not known yet becomes an
+       inference variable that a projection obligation decides.
+     - Trait methods by method call: at each step of autoderef and
+       autoref, inherent methods first, then methods of the traits in
+       scope (defined, imported, glob-imported, `use Trait as _`, the
+       prelude) and of the bounds of a parameter; several applicable traits
+       are ambiguous. By path: `Trait::f` (its `Self` inferred),
+       `<T as Trait>::f`, `T::f` and `Self::f` through bounds, and
+       `Type::f` through traits in scope when no inherent impl has it.
+       Associated constants the same way. Default methods are checked
+       with `Self: Trait` assumed.
+     - Impls against their traits: missing items without defaults, items
+       the trait lacks or of another kind, `self` and parameter counts,
+       generic parameter counts, types (with the impl's `Self` and
+       arguments, normalized), stricter bounds, constants' types, and
+       `unsafe` on exactly the impls of `unsafe` traits.
+     - Coherence: the orphan rules of RFC 2451; no impls of `Sized`;
+       `Copy` only for types whose fields are all `Copy`; no two impls of
+       a trait that could apply to the same types (checked as rustc does,
+       where an obligation another crate could make hold, such as
+       `Option<String>: Copy`, may hold); inherent impls of overlapping
+       types may not define the same name.
+     - The standard library adds `Clone` and `Copy` for `Option` and
+       `Result`, as Rust's has.
+     - Not supported yet: impl methods whose lifetimes differ from the
+       trait's other than by renaming (comparing them needs region
+       checking), trait constants in patterns, and paths through several
+       associated types (`T::A::B`). Methods of traits not in scope on
+       primitive types are still reported as not supported yet, since the
+       standard library may have them.
   3. Operators through `std::ops` and `std::cmp`, with the standard
      library's impls for primitive types, and `Deref` for script types.
   4. The built-in derives.

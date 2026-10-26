@@ -93,10 +93,13 @@ pub enum Code {
     /// A trait bound that does not hold: a type that does not implement a
     /// trait an item requires.
     TraitBound,
+    /// An impl of a trait that does not match the trait: missing or extra
+    /// items, or items whose signatures differ from the trait's.
+    TraitImpl,
 }
 
 impl Code {
-    pub const ALL: [Code; 36] = [
+    pub const ALL: [Code; 37] = [
         Code::Syntax,
         Code::Unsafe,
         Code::Ffi,
@@ -133,6 +136,7 @@ impl Code {
         Code::Pattern,
         Code::NonExhaustive,
         Code::TraitBound,
+        Code::TraitImpl,
     ];
 
     /// The code whose [`Code::as_str`] is `name`.
@@ -179,6 +183,7 @@ impl Code {
             Code::Pattern => "pattern",
             Code::NonExhaustive => "non-exhaustive",
             Code::TraitBound => "trait-bound",
+            Code::TraitImpl => "trait-impl",
         }
     }
 }
@@ -254,6 +259,7 @@ mod tests {
             Code::Pattern => 33,
             Code::NonExhaustive => 34,
             Code::TraitBound => 35,
+            Code::TraitImpl => 36,
         }
     }
 

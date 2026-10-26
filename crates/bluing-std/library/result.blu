@@ -7,3 +7,17 @@ pub enum Result<T, E> {
     /// An error value.
     Err(E),
 }
+
+use crate::clone::Clone;
+use crate::marker::Copy;
+
+impl<T: Clone, E: Clone> Clone for Result<T, E> {
+    fn clone(&self) -> Self {
+        match self {
+            Result::Ok(value) => Result::Ok(value.clone()),
+            Result::Err(error) => Result::Err(error.clone()),
+        }
+    }
+}
+
+impl<T: Copy, E: Copy> Copy for Result<T, E> {}

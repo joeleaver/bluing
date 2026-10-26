@@ -3,18 +3,27 @@
 use bluing_hir::{GenericOwner, ImplId};
 use bluing_ty::TraitRef;
 use bluing_ty::fold::{EraseRegions, fold_substs, subst_substs};
+use bluing_ty::predicates::Predicate;
 use bluing_ty::ty::{GenericArg, InferTy, TyKind};
 
 use super::{RECURSION_LIMIT, Selection, Solver, fresh_substs, instantiate_predicates};
 
 /// A way an obligation could be proved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Candidate {
+pub(super) enum Candidate {
     /// A where clause in scope.
     Param(TraitRef),
     Impl(ImplId),
     /// One of the compiler's built-in impls.
     Builtin,
+}
+
+/// Which candidate proves an obligation, as far as can be told now.
+pub(super) enum Pick {
+    One(Candidate),
+    Ambiguous,
+    None,
+    Overflow,
 }
 
 /// What evaluating an obligation in a snapshot found.
@@ -66,12 +75,28 @@ impl Solver<'_, '_> {
             }
             _ => {}
         }
+        if self.intercrate && !self.is_knowable(trait_ref) {
+            return Selection::Ambiguous;
+        }
+        match self.pick(trait_ref, depth) {
+            Pick::One(candidate) => match self.confirm(candidate, trait_ref) {
+                Some(nested) => Selection::Selected(nested),
+                None => Selection::Unsatisfied,
+            },
+            Pick::Ambiguous => Selection::Ambiguous,
+            Pick::None => Selection::Unsatisfied,
+            Pick::Overflow => Selection::Overflow,
+        }
+    }
+
+    /// The one candidate that can prove `trait_ref`, if there is one.
+    pub(super) fn pick(&mut self, trait_ref: TraitRef, depth: u32) -> Pick {
         let mut viable = Vec::new();
         for candidate in self.assemble(trait_ref) {
             match self.evaluate_candidate(candidate, trait_ref, depth) {
                 Eval::Holds | Eval::Ambiguous => viable.push(candidate),
                 Eval::Fails => {}
-                Eval::Overflow => return Selection::Overflow,
+                Eval::Overflow => return Pick::Overflow,
             }
         }
         // A where clause wins over impls, as in rustc.
@@ -86,19 +111,22 @@ impl Solver<'_, '_> {
             }
         }
         match viable.as_slice() {
-            [] => Selection::Unsatisfied,
-            [candidate] => match self.confirm(*candidate, trait_ref) {
-                Some(nested) => Selection::Selected(nested),
-                None => Selection::Unsatisfied,
-            },
-            _ => Selection::Ambiguous,
+            [] => Pick::None,
+            [candidate] => Pick::One(*candidate),
+            _ => Pick::Ambiguous,
         }
     }
 
-    /// Whether `trait_ref` could hold, changing nothing.
-    fn evaluate(&mut self, trait_ref: TraitRef, depth: u32) -> Eval {
+    /// Whether `predicate` could hold (it holds, or may once more is known),
+    /// changing nothing.
+    pub fn may_hold(&mut self, predicate: Predicate) -> bool {
+        !matches!(self.evaluate(predicate, 0), Eval::Fails)
+    }
+
+    /// Whether `predicate` could hold, changing nothing.
+    fn evaluate(&mut self, predicate: Predicate, depth: u32) -> Eval {
         let snapshot = self.infer.snapshot();
-        let eval = match self.select(trait_ref, depth) {
+        let eval = match self.select_predicate(predicate, depth) {
             Selection::Selected(nested) => nested.into_iter().fold(Eval::Holds, |eval, nested| {
                 eval.and(self.evaluate(nested, depth + 1))
             }),
@@ -131,16 +159,23 @@ impl Solver<'_, '_> {
         let mut candidates: Vec<Candidate> = self
             .param_env
             .iter()
-            .filter(|env| env.trait_id == trait_ref.trait_id)
-            .map(|&env| Candidate::Param(env))
+            .filter_map(|predicate| match predicate {
+                Predicate::Trait(env) if env.trait_id == trait_ref.trait_id => {
+                    Some(Candidate::Param(*env))
+                }
+                _ => None,
+            })
             .collect();
-        candidates.extend(
-            self.cx
-                .impl_trait_refs
-                .iter()
-                .filter(|(_, impl_ref)| impl_ref.trait_id == trait_ref.trait_id)
-                .map(|(id, _)| Candidate::Impl(id)),
-        );
+        // Impls of `Sized` are errors; only the built-in rules decide it.
+        if Some(trait_ref.trait_id) != self.cx.lang_trait("sized") {
+            candidates.extend(
+                self.cx
+                    .impl_trait_refs
+                    .iter()
+                    .filter(|(_, impl_ref)| impl_ref.trait_id == trait_ref.trait_id)
+                    .map(|(id, _)| Candidate::Impl(id)),
+            );
+        }
         if self.builtin_nested(trait_ref).is_some() {
             candidates.push(Candidate::Builtin);
         }
@@ -149,7 +184,11 @@ impl Solver<'_, '_> {
 
     /// Applies a candidate: unifies what it proves with `trait_ref` and
     /// returns its nested obligations, or `None` if it does not apply.
-    fn confirm(&mut self, candidate: Candidate, trait_ref: TraitRef) -> Option<Vec<TraitRef>> {
+    pub(super) fn confirm(
+        &mut self,
+        candidate: Candidate,
+        trait_ref: TraitRef,
+    ) -> Option<Vec<Predicate>> {
         match candidate {
             Candidate::Param(env) => {
                 self.infer
@@ -157,20 +196,29 @@ impl Solver<'_, '_> {
                     .ok()?;
                 Some(Vec::new())
             }
-            Candidate::Impl(id) => {
-                let owner = GenericOwner::Impl(id);
-                let substs = fresh_substs(self.cx, self.infer, owner);
-                let impl_ref = self.cx.impl_trait_refs[id];
-                let impl_substs = subst_substs(&mut self.cx.interner, impl_ref.substs, substs);
-                let impl_substs =
-                    fold_substs(&mut EraseRegions(&mut self.cx.interner), impl_substs);
-                self.infer
-                    .unify_args(&mut self.cx.interner, impl_substs, trait_ref.substs)
-                    .ok()?;
-                let nested = instantiate_predicates(self.cx, owner, substs);
-                Some(nested.into_iter().map(|(nested, _)| nested).collect())
-            }
+            Candidate::Impl(id) => self.confirm_impl(id, trait_ref).map(|(_, nested)| nested),
             Candidate::Builtin => self.builtin_nested(trait_ref),
         }
+    }
+
+    /// Applies an impl to `trait_ref`: its arguments and nested obligations.
+    pub(super) fn confirm_impl(
+        &mut self,
+        id: ImplId,
+        trait_ref: TraitRef,
+    ) -> Option<(bluing_ty::ty::Substs, Vec<Predicate>)> {
+        let owner = GenericOwner::Impl(id);
+        let substs = fresh_substs(self.cx, self.infer, owner);
+        let impl_ref = self.cx.impl_trait_refs[id];
+        let impl_substs = subst_substs(&mut self.cx.interner, impl_ref.substs, substs);
+        let impl_substs = fold_substs(&mut EraseRegions(&mut self.cx.interner), impl_substs);
+        self.infer
+            .unify_args(&mut self.cx.interner, impl_substs, trait_ref.substs)
+            .ok()?;
+        let nested = instantiate_predicates(self.cx, owner, substs);
+        Some((
+            substs,
+            nested.into_iter().map(|(nested, _)| nested).collect(),
+        ))
     }
 }

@@ -210,7 +210,9 @@ impl TyCx<'_> {
     pub(crate) fn mentions_param_from(&self, ty: Ty, from: usize) -> bool {
         match self.interner.kind(ty) {
             TyKind::Param(index) => index.0 as usize >= from,
-            TyKind::Adt(_, substs) | TyKind::FnDef(_, substs) => {
+            TyKind::Adt(_, substs)
+            | TyKind::FnDef(_, substs)
+            | TyKind::Alias(crate::ty::AliasTy { substs, .. }) => {
                 self.interner.args(*substs).iter().any(|arg| match arg {
                     GenericArg::Ty(ty) => self.mentions_param_from(*ty, from),
                     GenericArg::Const(Const::Param(index)) => index.0 as usize >= from,

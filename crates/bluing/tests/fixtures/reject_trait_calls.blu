@@ -1,0 +1,76 @@
+// bluing: not-yet-supported, ambiguous, trait-bound, unresolved, trait-bound, unresolved, unresolved, ambiguous, type-mismatch, unresolved
+// rustc: error
+pub mod inner {
+    pub trait Hidden {
+        fn hidden(&self) -> u8;
+    }
+    impl Hidden for u8 {
+        fn hidden(&self) -> u8 {
+            *self
+        }
+    }
+}
+pub trait Shape {
+    type Unit;
+    fn area(&self) -> u32;
+    fn new() -> Self;
+}
+pub trait Other {
+    fn area(&self) -> u32;
+}
+pub struct Both;
+impl Shape for Both {
+    type Unit = u8;
+    fn area(&self) -> u32 {
+        1
+    }
+    fn new() -> Self {
+        Both
+    }
+}
+impl Other for Both {
+    fn area(&self) -> u32 {
+        2
+    }
+}
+pub struct NotShape;
+pub struct WrongUnit;
+impl Shape for WrongUnit {
+    type Unit = u16;
+    fn area(&self) -> u32 {
+        1
+    }
+    fn new() -> Self {
+        WrongUnit
+    }
+}
+fn needs_shape<S: Shape>(s: &S) -> u32 {
+    s.area()
+}
+fn projection_mismatch<S: Shape<Unit = u8>>(_s: S) {}
+pub fn not_in_scope(x: u8) -> u8 {
+    x.hidden()
+}
+pub fn ambiguous_method(b: Both) -> u32 {
+    b.area()
+}
+pub fn unsatisfied_call() -> u32 {
+    needs_shape(&NotShape)
+}
+pub fn no_bound<T>(t: &T) -> u32 {
+    t.area()
+}
+pub fn path_without_impl() -> NotShape {
+    <NotShape as Shape>::new()
+}
+pub fn param_without_bound<T>() -> T {
+    T::new()
+}
+pub fn missing_assoc_type<S: Shape>(_x: S::Missing) {}
+pub fn ambiguous_assoc_type(_x: Both::Unit) {}
+pub fn wrong_projection() {
+    projection_mismatch(WrongUnit);
+}
+pub fn qualified_missing<S: Shape>() {
+    let _ = <S as Shape>::missing;
+}

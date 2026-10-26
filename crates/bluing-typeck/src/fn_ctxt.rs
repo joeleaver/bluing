@@ -5,10 +5,10 @@ use bluing_base::{Code, Diagnostic, TextRange};
 use bluing_hir::body::{Body, BodyOwner, BreakTarget, ExprId, LocalId};
 use bluing_hir::hir::Container;
 use bluing_hir::{GenericOwner, ModuleId};
-use bluing_ty::TraitRef;
 use bluing_ty::TyCx;
 use bluing_ty::generics::{Generics, generics_of};
-use bluing_ty::ty::{GenericArg, Substs, Ty, TyKind};
+use bluing_ty::predicates::Predicate;
+use bluing_ty::ty::{Substs, Ty, TyKind};
 
 use crate::coerce::CoerceMany;
 use crate::infer::InferCtxt;
@@ -59,7 +59,7 @@ pub struct FnCtxt<'cx, 'a> {
     /// checked once types are final.
     pub deferred_negations: Vec<ExprId>,
     /// The where clauses that hold in the body.
-    pub param_env: Vec<TraitRef>,
+    pub param_env: Vec<Predicate>,
     /// Trait obligations still to prove.
     pub fulfillment: Fulfillment,
 }
@@ -112,18 +112,21 @@ impl<'cx, 'a> FnCtxt<'cx, 'a> {
 
     /// The trait solver, working on this body's inference variables.
     pub fn solver(&mut self) -> Solver<'_, 'a> {
+        let crate_id = self.cx.hir.modules[self.module].krate;
         Solver {
             cx: self.cx,
             infer: &mut self.infer,
             param_env: &self.param_env,
             generics: &self.generics,
+            crate_id,
+            intercrate: false,
         }
     }
 
-    /// Requires `trait_ref` to hold, for the code at `range`.
-    pub fn register(&mut self, trait_ref: TraitRef, range: TextRange) {
+    /// Requires `predicate` to hold, for the code at `range`.
+    pub fn register(&mut self, predicate: Predicate, range: TextRange) {
         self.fulfillment.register(Obligation {
-            trait_ref,
+            predicate,
             file: self.body.file,
             range,
             depth: 0,
@@ -132,10 +135,19 @@ impl<'cx, 'a> FnCtxt<'cx, 'a> {
 
     /// Requires `ty` to implement the lang item trait `lang`.
     pub fn require_lang(&mut self, ty: Ty, lang: &str, range: TextRange) {
-        if let Some(trait_id) = self.cx.lang_trait(lang) {
-            let substs = self.cx.interner.substs(vec![GenericArg::Ty(ty)]);
-            self.register(TraitRef { trait_id, substs }, range);
+        if let Some(predicate) = crate::traits::lang_predicate(self.cx, ty, lang) {
+            self.register(predicate, range);
         }
+    }
+
+    /// `ty` with its associated types normalized, for the code at `range`
+    /// (which then requires what that relies on).
+    pub fn normalize(&mut self, ty: Ty, range: TextRange) -> Ty {
+        let (ty, nested) = self.solver().normalize(ty, 0);
+        for predicate in nested {
+            self.register(predicate, range);
+        }
+        ty
     }
 
     /// Proves the obligations that can be proved with what is known now.
@@ -156,8 +168,8 @@ impl<'cx, 'a> FnCtxt<'cx, 'a> {
     /// Requires the bounds of `owner` (and its parents) to hold for
     /// `substs`.
     pub fn register_predicates(&mut self, owner: GenericOwner, substs: Substs, range: TextRange) {
-        for (trait_ref, _) in crate::traits::instantiate_predicates(self.cx, owner, substs) {
-            self.register(trait_ref, range);
+        for (predicate, _) in crate::traits::instantiate_predicates(self.cx, owner, substs) {
+            self.register(predicate, range);
         }
     }
 
@@ -169,15 +181,15 @@ impl<'cx, 'a> FnCtxt<'cx, 'a> {
         substs: Substs,
         range: TextRange,
     ) {
-        for (trait_ref, _) in crate::traits::instantiate_own_predicates(self.cx, owner, substs) {
-            self.register(trait_ref, range);
+        for (predicate, _) in crate::traits::instantiate_own_predicates(self.cx, owner, substs) {
+            self.register(predicate, range);
         }
     }
 
     /// Requires a type written in the body to be well-formed.
     pub fn register_wf(&mut self, ty: Ty, range: TextRange) {
-        for trait_ref in crate::traits::wf_obligations(self.cx, ty) {
-            self.register(trait_ref, range);
+        for predicate in crate::traits::wf_obligations(self.cx, ty) {
+            self.register(predicate, range);
         }
     }
 
@@ -209,6 +221,21 @@ impl<'cx, 'a> FnCtxt<'cx, 'a> {
 
     pub fn shallow(&mut self, ty: Ty) -> Ty {
         self.infer.shallow_resolve(&mut self.cx.interner, ty)
+    }
+
+    /// `ty` as far as it is known, after proving what can be proved if it
+    /// is still an unknown variable: as rustc does before it needs to know
+    /// a type's structure.
+    pub fn structurally_resolve(&mut self, ty: Ty) -> Ty {
+        let ty = self.shallow(ty);
+        if matches!(
+            self.cx.interner.kind(ty),
+            TyKind::Infer(bluing_ty::ty::InferTy::Ty(_))
+        ) {
+            self.select_obligations();
+            return self.shallow(ty);
+        }
+        ty
     }
 
     pub fn kind(&mut self, ty: Ty) -> TyKind {
@@ -266,7 +293,7 @@ impl<'cx, 'a> FnCtxt<'cx, 'a> {
             return true;
         }
         let range = self.coercion_range(expr);
-        if let Some(what) = self.later_coercion(actual, expected) {
+        if let Some(what) = self.later_coercion(actual, expected, range) {
             let message = format!("{what} coercions are not supported yet");
             self.error(range, Code::NotYetSupported, message);
             return false;
@@ -276,7 +303,12 @@ impl<'cx, 'a> FnCtxt<'cx, 'a> {
 
     /// The kind of milestone 3d coercion that could convert `actual` to
     /// `expected`, if any.
-    fn later_coercion(&mut self, actual: Ty, expected: Ty) -> Option<&'static str> {
+    fn later_coercion(
+        &mut self,
+        actual: Ty,
+        expected: Ty,
+        range: TextRange,
+    ) -> Option<&'static str> {
         use bluing_ty::ty::Mutability::{Mut, Not};
         let can_unify =
             |fcx: &mut Self, a: Ty, b: Ty| fcx.infer.can_unify(&mut fcx.cx.interner, a, b);
@@ -306,7 +338,7 @@ impl<'cx, 'a> FnCtxt<'cx, 'a> {
                 Some("pointer")
             }
             (TyKind::FnDef(callable, substs), TyKind::FnPtr(sig)) => {
-                let (inputs, output) = self.callable_sig(callable, substs);
+                let (inputs, output) = self.callable_sig(callable, substs, range);
                 let (ptr_inputs, ptr_output) = self.cx.interner.sig_parts(sig);
                 let (ptr_inputs, ptr_output) = (ptr_inputs.to_vec(), ptr_output);
                 let matches = inputs.len() == ptr_inputs.len()

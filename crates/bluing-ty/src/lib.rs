@@ -5,6 +5,7 @@
 //! `!` may appear, unused parameters, and impl headers.
 
 mod args;
+mod assoc_ty;
 mod coherence;
 mod collect;
 mod display;
@@ -43,6 +44,10 @@ pub struct TyCx<'a> {
     pub impl_trait_refs: ArenaMap<ImplId, TraitRef>,
     pub inherent_impls: BTreeMap<SimplifiedType, Vec<ImplId>>,
     alias_state: ArenaMap<TypeAliasId, collect::AliasState>,
+    predicates_in_progress: std::collections::BTreeSet<bluing_hir::GenericOwner>,
+    param_bounds: BTreeMap<GenericParamId, Vec<TraitRef>>,
+    param_bounds_in_progress: std::collections::BTreeSet<GenericParamId>,
+    impl_trait_refs_lowered: std::collections::BTreeSet<ImplId>,
     default_state: BTreeMap<GenericParamId, collect::Lazy<ty::GenericArg>>,
     /// Diagnostics reported so far.
     pub diagnostics: Vec<Diagnostic>,
@@ -60,6 +65,10 @@ pub fn collect<'a>(analysis: &'a Analysis, graph: &'a CrateGraph) -> TyCx<'a> {
         impl_trait_refs: ArenaMap::default(),
         inherent_impls: BTreeMap::new(),
         alias_state: ArenaMap::default(),
+        predicates_in_progress: Default::default(),
+        param_bounds: BTreeMap::new(),
+        param_bounds_in_progress: Default::default(),
+        impl_trait_refs_lowered: Default::default(),
         default_state: BTreeMap::new(),
         diagnostics: Vec::new(),
     };

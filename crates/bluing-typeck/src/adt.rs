@@ -31,6 +31,7 @@ impl FnCtxt<'_, '_> {
         name_range: TextRange,
     ) -> Ty {
         let base_ty = self.check_expr(base);
+        let base_ty = self.structurally_resolve(base_ty);
         let mut current = base_ty;
         let mut derefs = 0;
         loop {
@@ -46,7 +47,7 @@ impl FnCtxt<'_, '_> {
                             self.check_field_visible(name_range, owner, index, name);
                             self.record_derefs(base, derefs);
                             self.results.field_indices.insert(expr, index);
-                            return self.field_ty(owner, index, substs);
+                            return self.field_ty(owner, index, substs, name_range);
                         }
                         None => break,
                     }
@@ -106,10 +107,28 @@ impl FnCtxt<'_, '_> {
         }
     }
 
-    pub fn field_ty(&mut self, owner: FieldOwner, index: usize, substs: Substs) -> Ty {
+    /// The type of a field for the given arguments of its struct or enum,
+    /// normalized for the code at `range`.
+    pub fn field_ty(
+        &mut self,
+        owner: FieldOwner,
+        index: usize,
+        substs: Substs,
+        range: TextRange,
+    ) -> Ty {
         let ty = self.cx.items.fields[&owner][index];
         let ty = subst(&mut self.cx.interner, ty, substs);
-        self.erase_regions(ty)
+        let ty = self.erase_regions(ty);
+        self.normalize(ty, range)
+    }
+
+    /// [`Self::field_ty`] once the body's types are final: associated types
+    /// are normalized as far as possible, and nothing more is required.
+    pub fn final_field_ty(&mut self, owner: FieldOwner, index: usize, substs: Substs) -> Ty {
+        let ty = self.cx.items.fields[&owner][index];
+        let ty = subst(&mut self.cx.interner, ty, substs);
+        let ty = self.erase_regions(ty);
+        self.solver().normalize(ty, 0).0
     }
 
     pub fn check_field_visible(
@@ -132,7 +151,7 @@ impl FnCtxt<'_, '_> {
         if res.unresolved_segments > 0 {
             return match self.type_relative(range, path, res)? {
                 TypeRelative::Variant(id, substs) => Some(self.variant_named(id, substs)),
-                TypeRelative::Item(..) => {
+                TypeRelative::Item(..) | TypeRelative::TraitItem(..) => {
                     let message = "expected a struct or variant, found an associated item";
                     self.error(range, Code::WrongKind, message);
                     None
@@ -280,7 +299,7 @@ impl FnCtxt<'_, '_> {
                     }
                     seen[index] = true;
                     self.check_field_visible(field.range, named.owner, index, &field.name);
-                    let ty = self.field_ty(named.owner, index, named.substs);
+                    let ty = self.field_ty(named.owner, index, named.substs, field.range);
                     self.check_expr_coercible(field.value, ty);
                 }
                 None => {

@@ -156,16 +156,14 @@ impl FnCtxt<'_, '_> {
         for obligation in pending {
             let mut vars = Vec::new();
             let mut has_error = false;
-            for arg in self.cx.interner.args(obligation.trait_ref.substs).to_vec() {
-                if let bluing_ty::ty::GenericArg::Ty(ty) = arg {
-                    vars.extend(unknown_vars(&self.cx.interner, ty));
-                    has_error |= crate::traits::references_error(self.cx, ty);
-                }
+            for ty in predicate_tys(&self.cx.interner, obligation.predicate) {
+                vars.extend(unknown_vars(&self.cx.interner, ty));
+                has_error |= crate::traits::references_error(self.cx, ty);
             }
             if has_error || vars.iter().any(|var| reported.contains(var)) {
                 continue;
             }
-            let shown = self.solver().display_trait_ref(obligation.trait_ref);
+            let shown = self.solver().display_predicate(obligation.predicate);
             let message = format!("type annotations needed: cannot satisfy `{shown}`");
             self.error(obligation.range, Code::Inference, message);
         }
@@ -256,4 +254,26 @@ fn unknown_vars(interner: &bluing_ty::ty::Interner, ty: Ty) -> Vec<Var> {
         _ => {}
     });
     vars
+}
+
+/// The types a predicate mentions.
+fn predicate_tys(
+    interner: &bluing_ty::ty::Interner,
+    predicate: bluing_ty::predicates::Predicate,
+) -> Vec<Ty> {
+    use bluing_ty::predicates::Predicate;
+    use bluing_ty::ty::GenericArg;
+    let (substs, extra) = match predicate {
+        Predicate::Trait(trait_ref) => (trait_ref.substs, None),
+        Predicate::Projection(projection) => (projection.alias.substs, Some(projection.ty)),
+    };
+    interner
+        .args(substs)
+        .iter()
+        .filter_map(|arg| match arg {
+            GenericArg::Ty(ty) => Some(*ty),
+            _ => None,
+        })
+        .chain(extra)
+        .collect()
 }

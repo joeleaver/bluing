@@ -38,7 +38,8 @@ impl FnCtxt<'_, '_> {
             _ if !self.check_segment_args(path, &[]) => self.cx.interner.error(),
             Res::Def(DefId::Const(id)) => {
                 let ty = self.cx.items.const_tys[id];
-                self.erase_regions(ty)
+                let ty = self.erase_regions(ty);
+                self.normalize(ty, range)
             }
             Res::Def(DefId::Static(id)) => {
                 if self.cx.hir.statics[id].is_mut {
@@ -149,7 +150,10 @@ impl FnCtxt<'_, '_> {
             self.require_unsafe(range, "a call to an `unsafe` function");
         }
         let (inputs, output) = match self.kind(callee_ty) {
-            TyKind::FnDef(callable, substs) => self.callable_sig(callable, substs),
+            TyKind::FnDef(callable, substs) => {
+                let range = self.expr_range(expr);
+                self.callable_sig(callable, substs, range)
+            }
             TyKind::FnPtr(sig) => {
                 let (inputs, output) = self.cx.interner.sig_parts(sig);
                 (inputs.to_vec(), output)
@@ -198,8 +202,14 @@ impl FnCtxt<'_, '_> {
         }
     }
 
-    /// The parameter and return types of a function or constructor.
-    pub fn callable_sig(&mut self, callable: CallableId, substs: Substs) -> (Vec<Ty>, Ty) {
+    /// The parameter and return types of a function or constructor,
+    /// normalized for the code at `range`.
+    pub fn callable_sig(
+        &mut self,
+        callable: CallableId,
+        substs: Substs,
+        range: TextRange,
+    ) -> (Vec<Ty>, Ty) {
         let hir = self.cx.hir;
         let (field_owner, adt) = match callable {
             CallableId::Fn(id) => {
@@ -209,7 +219,8 @@ impl FnCtxt<'_, '_> {
                     .into_iter()
                     .map(|ty| {
                         let ty = subst(&mut self.cx.interner, ty, substs);
-                        self.erase_regions(ty)
+                        let ty = self.erase_regions(ty);
+                        self.normalize(ty, range)
                     })
                     .collect();
                 let (output, inputs) = all.split_last().expect("a signature has a return type");
@@ -226,7 +237,8 @@ impl FnCtxt<'_, '_> {
             .into_iter()
             .map(|ty| {
                 let ty = subst(&mut self.cx.interner, ty, substs);
-                self.erase_regions(ty)
+                let ty = self.erase_regions(ty);
+                self.normalize(ty, range)
             })
             .collect();
         (inputs, self.intern(TyKind::Adt(adt, substs)))

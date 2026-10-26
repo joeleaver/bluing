@@ -7,13 +7,16 @@
 
 mod adt;
 mod assoc;
+mod assoc_trait;
 mod call;
 mod coerce;
+mod coherence;
 mod control;
 mod exhaustive;
 mod expr;
 mod finish;
 mod fn_ctxt;
+mod impl_check;
 mod infer;
 mod matching;
 mod method;
@@ -21,6 +24,7 @@ mod ops;
 mod pat;
 mod path_args;
 mod results;
+mod scope;
 mod traits;
 mod unsafety;
 mod wf;
@@ -41,6 +45,8 @@ pub fn typeck(
     bodies: &BTreeMap<BodyOwner, Body>,
 ) -> BTreeMap<BodyOwner, TypeckResults> {
     wf::check_items(cx);
+    coherence::check(cx);
+    impl_check::check(cx);
     bodies
         .iter()
         .map(|(&owner, body)| (owner, check_body(cx, body, bodies)))
@@ -54,7 +60,14 @@ fn check_body(cx: &mut TyCx<'_>, body: &Body, bodies: &BTreeMap<BodyOwner, Body>
             let sig = fcx.cx.items.fn_sigs[id];
             fcx.in_unsafe = sig.is_unsafe;
             let all: Vec<_> = fcx.cx.interner.tys(sig.inputs_and_output).to_vec();
-            let all: Vec<_> = all.into_iter().map(|ty| fcx.erase_regions(ty)).collect();
+            let range = fcx.cx.hir.functions[id].loc.range;
+            let all: Vec<_> = all
+                .into_iter()
+                .map(|ty| {
+                    let ty = fcx.erase_regions(ty);
+                    fcx.normalize(ty, range)
+                })
+                .collect();
             let (output, mut inputs) = all
                 .split_last()
                 .map(|(o, i)| (*o, i.iter().copied()))
@@ -83,6 +96,8 @@ fn check_body(cx: &mut TyCx<'_>, body: &Body, bodies: &BTreeMap<BodyOwner, Body>
         BodyOwner::Const(id) => {
             let ty = fcx.cx.items.const_tys[id];
             let ty = fcx.erase_regions(ty);
+            let range = fcx.cx.hir.consts[id].loc.range;
+            let ty = fcx.normalize(ty, range);
             fcx.check_expr_coercible(body.root, ty);
         }
         BodyOwner::Static(id) => {
@@ -94,4 +109,27 @@ fn check_body(cx: &mut TyCx<'_>, body: &Body, bodies: &BTreeMap<BodyOwner, Body>
     fcx.finish();
     fcx.check_matches(bodies);
     fcx.results
+}
+
+/// The crate an item with generics is defined in.
+pub(crate) fn owner_crate(
+    hir: &bluing_hir::Hir,
+    owner: bluing_hir::GenericOwner,
+) -> bluing_hir::CrateId {
+    use bluing_hir::GenericOwner;
+    use bluing_hir::hir::Container;
+    let container_module = |container: Container| match container {
+        Container::Module(module) => module,
+        Container::Trait(id) => hir.traits[id].module,
+        Container::Impl(id) => hir.impls[id].module,
+    };
+    let module = match owner {
+        GenericOwner::Struct(id) => hir.structs[id].module,
+        GenericOwner::Enum(id) => hir.enums[id].module,
+        GenericOwner::Fn(id) => container_module(hir.functions[id].container),
+        GenericOwner::Trait(id) => hir.traits[id].module,
+        GenericOwner::Impl(id) => hir.impls[id].module,
+        GenericOwner::TypeAlias(id) => container_module(hir.type_aliases[id].container),
+    };
+    hir.modules[module].krate
 }
