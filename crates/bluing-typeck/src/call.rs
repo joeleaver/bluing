@@ -1,66 +1,52 @@
 //! Paths in expressions and function calls.
 
-use bluing_base::Code;
+use bluing_base::{Code, TextRange};
 use bluing_hir::body::ExprId;
-use bluing_hir::hir::{Fields, Path};
+use bluing_hir::hir::{Fields, GenericArgs, Path};
 use bluing_hir::resolve::{FieldOwner, Res, SelfTyOf};
 use bluing_hir::{DefId, FnId, GenericOwner, StructId, VariantId};
 use bluing_ty::fold::subst;
-use bluing_ty::generics::{ParamKind, generics_of};
-use bluing_ty::ty::{AdtId, CallableId, GenericArg, Region, Substs, Ty, TyKind};
+use bluing_ty::ty::{AdtId, CallableId, Substs, Ty, TyKind};
 
 use crate::fn_ctxt::FnCtxt;
 
 impl FnCtxt<'_, '_> {
-    fn not_yet(&mut self, expr: ExprId, message: &str) -> Ty {
-        let range = self.expr_range(expr);
-        self.error(range, Code::NotYetSupported, message);
-        self.cx.interner.error()
-    }
-
-    /// Erased arguments for an owner whose only parameters are lifetimes, or
-    /// `None` if it has type or const parameters (generics, milestone 3c).
-    pub fn lifetime_only_substs(&mut self, owner: GenericOwner) -> Option<Substs> {
-        let generics = generics_of(self.cx.hir, owner);
-        let mut args = Vec::new();
-        for param in &generics.params {
-            match param.kind {
-                ParamKind::Lifetime => args.push(GenericArg::Region(Region::Erased)),
-                _ => return None,
-            }
-        }
-        Some(self.cx.interner.substs(args))
-    }
-
     pub fn check_value_path(&mut self, expr: ExprId, path: &Path) -> Ty {
         let Some(res) = self.body.path_res(path) else {
             return self.cx.interner.error();
         };
-        if path.segments.iter().any(|segment| segment.args.is_some()) {
-            return self.not_yet(
-                expr,
-                "generic arguments in expression paths are not supported yet",
-            );
-        }
         if res.unresolved_segments > 0 {
             return self.check_assoc_path(expr, path, res);
         }
+        let last = path.segments.len() - 1;
+        let range = self.expr_range(expr);
         match res.base {
-            Res::Def(DefId::Fn(id)) => self.fn_item(expr, id),
+            Res::Def(DefId::Fn(id)) => {
+                self.check_segment_args(path, &[last]);
+                let args = path.segments[last].args.as_ref();
+                self.fn_item(range, id, args, None)
+            }
+            Res::Def(DefId::Struct(id)) => {
+                self.check_segment_args(path, &[last]);
+                let args = path.segments[last].args.as_ref();
+                self.struct_ctor(range, id, args)
+            }
+            Res::Def(DefId::Variant(id)) => {
+                let args = self.variant_args(path);
+                self.variant_ctor(range, id, args)
+            }
+            _ if !self.check_segment_args(path, &[]) => self.cx.interner.error(),
             Res::Def(DefId::Const(id)) => {
                 let ty = self.cx.items.const_tys[id];
                 self.erase_regions(ty)
             }
             Res::Def(DefId::Static(id)) => {
                 if self.cx.hir.statics[id].is_mut {
-                    let range = self.expr_range(expr);
                     self.require_unsafe(range, "use of a mutable static");
                 }
                 let ty = self.cx.items.static_tys[id];
                 self.erase_regions(ty)
             }
-            Res::Def(DefId::Struct(id)) => self.struct_ctor(expr, id),
-            Res::Def(DefId::Variant(id)) => self.variant_ctor(expr, id),
             Res::SelfTy(SelfTyOf::Impl(id)) => {
                 // `Self` as a value: the constructor of a tuple or unit struct.
                 let self_ty = self.cx.impl_self_ty(id);
@@ -69,7 +55,6 @@ impl FnCtxt<'_, '_> {
                     TyKind::Adt(AdtId::Struct(s), substs)
                         if !matches!(self.cx.hir.structs[s].fields, Fields::Record(_)) =>
                     {
-                        let range = self.expr_range(expr);
                         self.check_self_ctor_visible(range, s);
                         self.ctor_ty(
                             CallableId::StructCtor(s),
@@ -79,7 +64,6 @@ impl FnCtxt<'_, '_> {
                         )
                     }
                     _ => {
-                        let range = self.expr_range(expr);
                         let message =
                             "`Self` is not a tuple or unit struct here, so it is not a value";
                         self.error(range, Code::WrongKind, message);
@@ -99,33 +83,40 @@ impl FnCtxt<'_, '_> {
         }
     }
 
-    pub fn fn_item(&mut self, expr: ExprId, id: FnId) -> Ty {
-        match self.lifetime_only_substs(GenericOwner::Fn(id)) {
-            Some(substs) => self.intern(TyKind::FnDef(CallableId::Fn(id), substs)),
-            None => self.not_yet(expr, "using generic functions is not supported yet"),
+    /// The type of a function item: its generics instantiated (with `args`
+    /// if written, and `parent` for an associated function's impl), and its
+    /// bounds required at `range`.
+    pub fn fn_item(
+        &mut self,
+        range: TextRange,
+        id: FnId,
+        args: Option<&GenericArgs>,
+        parent: Option<Substs>,
+    ) -> Ty {
+        let owner = GenericOwner::Fn(id);
+        let substs = self.path_substs(owner, args, range, parent);
+        // The impl's bounds were required where its arguments were chosen.
+        match parent {
+            Some(_) => self.register_own_predicates(owner, substs, range),
+            None => self.register_predicates(owner, substs, range),
         }
+        self.intern(TyKind::FnDef(CallableId::Fn(id), substs))
     }
 
-    fn struct_ctor(&mut self, expr: ExprId, id: StructId) -> Ty {
-        let Some(substs) = self.lifetime_only_substs(GenericOwner::Struct(id)) else {
-            return self.not_yet(
-                expr,
-                "constructing values of generic types is not supported yet",
-            );
-        };
+    fn struct_ctor(&mut self, range: TextRange, id: StructId, args: Option<&GenericArgs>) -> Ty {
+        let owner = GenericOwner::Struct(id);
+        let substs = self.path_substs(owner, args, range, None);
+        self.register_predicates(owner, substs, range);
         let adt = self.intern(TyKind::Adt(AdtId::Struct(id), substs));
         let fields = self.cx.hir.structs[id].fields.clone();
         self.ctor_ty(CallableId::StructCtor(id), &fields, adt, substs)
     }
 
-    fn variant_ctor(&mut self, expr: ExprId, id: VariantId) -> Ty {
+    fn variant_ctor(&mut self, range: TextRange, id: VariantId, args: Option<&GenericArgs>) -> Ty {
         let parent = self.cx.hir.variants[id].parent;
-        let Some(substs) = self.lifetime_only_substs(GenericOwner::Enum(parent)) else {
-            return self.not_yet(
-                expr,
-                "constructing values of generic types is not supported yet",
-            );
-        };
+        let owner = GenericOwner::Enum(parent);
+        let substs = self.path_substs(owner, args, range, None);
+        self.register_predicates(owner, substs, range);
         let adt = self.intern(TyKind::Adt(AdtId::Enum(parent), substs));
         let fields = self.cx.hir.variants[id].fields.clone();
         self.ctor_ty(CallableId::VariantCtor(id), &fields, adt, substs)

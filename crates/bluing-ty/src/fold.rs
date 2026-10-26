@@ -151,3 +151,8 @@ impl TyFolder for EraseRegions<'_> {
 pub fn erase_regions(interner: &mut Interner, ty: Ty) -> Ty {
     EraseRegions(interner).fold_ty(ty)
 }
+
+/// `substs` with `by` substituted for the generic parameters they mention.
+pub fn subst_substs(interner: &mut Interner, substs: Substs, by: Substs) -> Substs {
+    fold_substs(&mut Subst::new(interner, by), substs)
+}

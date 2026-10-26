@@ -26,6 +26,8 @@ pub struct ItemTypes {
     /// The defaults of type and const parameters, in terms of the owner's
     /// parameters.
     pub param_defaults: BTreeMap<GenericParamId, GenericArg>,
+    /// Each item's own bounds and where clauses.
+    pub predicates: BTreeMap<GenericOwner, Vec<crate::predicates::Clause>>,
 }
 
 /// Progress of lowering something computed on demand (a type alias, a
@@ -96,6 +98,9 @@ impl TyCx<'_> {
                 self.alias_ty(id);
                 self.check_params_used(GenericOwner::TypeAlias(id), alias.loc.file);
             }
+        }
+        for &owner in &owners {
+            self.own_predicates(owner);
         }
     }
 
@@ -188,6 +193,25 @@ impl TyCx<'_> {
         );
         cx.self_ty = self.container_self_ty(container);
         self.lower_ty(&mut cx, ty)
+    }
+
+    /// The type `Self` stands for in the signature and bounds of `owner`.
+    pub(crate) fn owner_self_ty(&mut self, owner: GenericOwner) -> Option<Ty> {
+        let hir = self.hir;
+        match owner {
+            GenericOwner::Struct(id) => {
+                let substs = self.identity_substs(owner);
+                Some(self.interner.intern(TyKind::Adt(AdtId::Struct(id), substs)))
+            }
+            GenericOwner::Enum(id) => {
+                let substs = self.identity_substs(owner);
+                Some(self.interner.intern(TyKind::Adt(AdtId::Enum(id), substs)))
+            }
+            GenericOwner::Trait(_) => Some(self.interner.intern(TyKind::Param(ParamIndex(0)))),
+            GenericOwner::Impl(id) => Some(self.impl_self_ty(id)),
+            GenericOwner::Fn(id) => self.container_self_ty(hir.functions[id].container),
+            GenericOwner::TypeAlias(id) => self.container_self_ty(hir.type_aliases[id].container),
+        }
     }
 
     /// The type `Self` stands for inside items of `container`.

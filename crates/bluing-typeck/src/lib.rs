@@ -19,8 +19,11 @@ mod matching;
 mod method;
 mod ops;
 mod pat;
+mod path_args;
 mod results;
+mod traits;
 mod unsafety;
+mod wf;
 
 pub use results::{Adjustment, AssocValue, BindingMode, TypeckResults};
 
@@ -37,6 +40,7 @@ pub fn typeck(
     cx: &mut TyCx<'_>,
     bodies: &BTreeMap<BodyOwner, Body>,
 ) -> BTreeMap<BodyOwner, TypeckResults> {
+    wf::check_items(cx);
     bodies
         .iter()
         .map(|(&owner, body)| (owner, check_body(cx, body, bodies)))

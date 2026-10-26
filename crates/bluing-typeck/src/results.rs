@@ -1,7 +1,7 @@
 use bluing_hir::body::{ExprId, LocalId, PatId};
 use bluing_hir::resolve::FieldOwner;
 use bluing_hir::{ConstId, FnId, VariantId};
-use bluing_ty::ty::{Mutability, Ty};
+use bluing_ty::ty::{Mutability, Substs, Ty};
 use la_arena::ArenaMap;
 
 /// What type checking learned about one body. Every type is fully resolved.
@@ -12,6 +12,9 @@ pub struct TypeckResults {
     pub local_tys: ArenaMap<LocalId, Ty>,
     /// The function each method call calls.
     pub method_calls: ArenaMap<ExprId, FnId>,
+    /// The generic arguments of each method call's function (its impl's
+    /// first), and of each type-relative path to a constant (its impl's).
+    pub call_substs: ArenaMap<ExprId, Substs>,
     /// What each type-relative path (`Type::item`) names.
     pub assoc_values: ArenaMap<ExprId, AssocValue>,
     /// The index of the field each field access reads.

@@ -1,0 +1,76 @@
+// bluing: trait-bound, trait-bound, trait-bound, trait-bound, trait-bound, trait-bound, unsized, unsized, trait-bound, trait-bound, trait-bound, inference, trait-bound, trait-bound, inference, wrong-kind, duplicate, wrong-kind, generic-args, trait-bound, unresolved
+// rustc: error
+pub struct NotCopy;
+pub struct Wrapper<T: Copy>(pub T);
+pub trait Marker {}
+impl Marker for u8 {}
+impl Marker for u16 {}
+pub fn needs_copy<T: Copy>(x: T) -> T {
+    x
+}
+pub fn needs_marker<T: Marker>(x: T) -> T {
+    x
+}
+pub fn unknown<T: Copy>() -> Option<T> {
+    None
+}
+pub fn call_without_impl() {
+    needs_copy(NotCopy);
+}
+pub fn constructor() {
+    let _w = Wrapper(NotCopy);
+}
+pub fn written_type() {
+    let _w: Option<Wrapper<NotCopy>> = None;
+}
+pub fn signature(_w: Wrapper<NotCopy>) {}
+pub fn unproved_param<T>(_w: Wrapper<T>) {}
+pub struct Field {
+    pub w: Wrapper<NotCopy>,
+}
+pub struct UnsizedField {
+    pub bytes: [u8],
+    pub last: u8,
+}
+pub fn unsized_param<T: ?Sized>(_x: T) {}
+pub trait NeedsCopy: Copy {}
+impl NeedsCopy for NotCopy {}
+pub struct Defaulted<T: Copy = NotCopy>(pub T);
+pub fn integer_fallback() {
+    needs_marker(1);
+}
+pub fn ambiguous() {
+    let _x = unknown();
+}
+pub fn repeat() {
+    let _a = [NotCopy; 3];
+}
+pub fn explicit() {
+    needs_marker::<u32>(1);
+}
+pub fn const_unknown<const N: usize>() -> usize {
+    N
+}
+pub fn const_not_inferred() -> usize {
+    const_unknown()
+}
+pub fn relaxed_other<T: ?Copy>(_x: &T) {}
+pub fn relaxed_twice<T: ?Sized + ?Sized>(_x: &T) {}
+pub fn relaxed_not_param<T>(_x: &T)
+where
+    Option<T>: ?Sized,
+{
+}
+pub fn wrong_arg_count() {
+    needs_copy::<u8, u8>(1);
+}
+pub static POINTER: Option<*const u8> = None;
+pub struct Generic<T>(pub T);
+impl Generic<u8> {
+    pub fn only_u8(&self) -> u8 {
+        self.0
+    }
+}
+pub fn wrong_instance(g: Generic<u16>) -> u8 {
+    g.only_u8()
+}

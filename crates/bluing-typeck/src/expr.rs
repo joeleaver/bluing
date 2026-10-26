@@ -187,10 +187,9 @@ impl FnCtxt<'_, '_> {
         };
         // Repeating a value more than once copies it.
         let copies = !matches!(length, Const::Value(0 | 1) | Const::Error);
-        if copies && !self.is_trivially_copy(element) {
+        if copies {
             let range = self.expr_range(value);
-            let message = "repeat expressions with elements that are not of a primitive type are not supported yet";
-            self.error(range, Code::NotYetSupported, message);
+            self.require_lang(element, "copy", range);
         }
         self.intern(TyKind::Array(element, length))
     }
@@ -235,30 +234,6 @@ impl FnCtxt<'_, '_> {
                 self.error(range, Code::NotYetSupported, message);
                 Const::Error
             }
-        }
-    }
-
-    /// Whether `ty` is `Copy` by the language's built-in rules, without
-    /// consulting trait impls (which milestone 3c adds).
-    pub fn is_trivially_copy(&mut self, ty: Ty) -> bool {
-        match self.kind(ty) {
-            TyKind::Bool
-            | TyKind::Char
-            | TyKind::Int(_)
-            | TyKind::Uint(_)
-            | TyKind::Float(_)
-            | TyKind::Never
-            | TyKind::RawPtr(..)
-            | TyKind::FnPtr(_)
-            | TyKind::FnDef(..)
-            | TyKind::Error
-            | TyKind::Ref(_, _, Mutability::Not) => true,
-            TyKind::Tuple(list) => {
-                let tys = self.cx.interner.tys(list).to_vec();
-                tys.into_iter().all(|ty| self.is_trivially_copy(ty))
-            }
-            TyKind::Array(element, _) => self.is_trivially_copy(element),
-            _ => false,
         }
     }
 

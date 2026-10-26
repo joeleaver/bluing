@@ -1,14 +1,8 @@
-// bluing: not-yet-supported, not-yet-supported, not-yet-supported, not-yet-supported, not-yet-supported, not-yet-supported, macro-rules, not-yet-supported
+// bluing: not-yet-supported, not-yet-supported, not-yet-supported, not-yet-supported, macro-rules, not-yet-supported
 // rustc: ok
-// Patterns that need generics (3c), constant evaluation (3d), `PartialEq`
-// impls for constants of other types (3c), `std`'s associated constants or
-// macros are reported rather than checked.
-pub fn generic_enum(x: Option<u8>) -> u8 {
-    match x {
-        Some(n) => n,
-        None => 0,
-    }
-}
+// Patterns that need constant evaluation (3d), `PartialEq` impls for
+// constants of other types (3c), `std`'s associated constants or macros are
+// reported rather than checked.
 pub fn primitive_constant(x: i8) {
     match x {
         i8::MIN => {}

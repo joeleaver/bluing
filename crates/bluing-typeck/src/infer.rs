@@ -19,6 +19,22 @@ pub struct IntVid(u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FloatVid(u32);
 
+/// A constant variable: an inferred const generic argument.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ConstVid(u32);
+
+/// The value of a constant variable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ConstValue(pub Const);
+
+impl UnifyValue for ConstValue {
+    type Error = NoError;
+
+    fn unify_values(a: &Self, _: &Self) -> Result<Self, NoError> {
+        Ok(*a)
+    }
+}
+
 /// The value of a type variable.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TyVarValue {
@@ -53,6 +69,7 @@ macro_rules! unify_key {
 unify_key!(TyVid, TyVarValue, "TyVid");
 unify_key!(IntVid, Option<IntKind>, "IntVid");
 unify_key!(FloatVid, Option<FloatValue>, "FloatVid");
+unify_key!(ConstVid, Option<ConstValue>, "ConstVid");
 
 impl UnifyValue for TyVarValue {
     type Error = NoError;
@@ -91,10 +108,12 @@ impl UnifyValue for IntKind {
 #[derive(Debug)]
 pub struct Mismatch;
 
-struct InferSnapshot {
+/// A point to roll inference back to.
+pub struct InferSnapshot {
     tys: Snapshot<InPlace<TyVid>>,
     ints: Snapshot<InPlace<IntVid>>,
     floats: Snapshot<InPlace<FloatVid>>,
+    consts: Snapshot<InPlace<ConstVid>>,
 }
 
 #[derive(Default)]
@@ -102,6 +121,7 @@ pub struct InferCtxt {
     tys: InPlaceUnificationTable<TyVid>,
     ints: InPlaceUnificationTable<IntVid>,
     floats: InPlaceUnificationTable<FloatVid>,
+    consts: InPlaceUnificationTable<ConstVid>,
 }
 
 impl InferCtxt {
@@ -113,6 +133,22 @@ impl InferCtxt {
     pub fn new_int_var(&mut self, interner: &mut Interner) -> Ty {
         let vid = self.ints.new_key(None);
         interner.intern(TyKind::Infer(InferTy::Int(vid.0)))
+    }
+
+    pub fn new_const_var(&mut self) -> Const {
+        Const::Infer(self.consts.new_key(None).0)
+    }
+
+    /// Follows a constant variable to its value, or to the root of its
+    /// group.
+    pub fn resolve_const(&mut self, value: Const) -> Const {
+        match value {
+            Const::Infer(index) => match self.consts.probe_value(ConstVid(index)) {
+                Some(ConstValue(known)) => self.resolve_const(known),
+                None => Const::Infer(self.consts.find(ConstVid(index)).0),
+            },
+            other => other,
+        }
     }
 
     pub fn new_float_var(&mut self, interner: &mut Interner) -> Ty {
@@ -174,6 +210,22 @@ impl InferCtxt {
         result
     }
 
+    /// Makes two argument lists equal, as [`InferCtxt::unify`] does types.
+    pub fn unify_args(
+        &mut self,
+        interner: &mut Interner,
+        a: Substs,
+        b: Substs,
+    ) -> Result<(), Mismatch> {
+        let snapshot = self.snapshot();
+        let result = self.unify_substs(interner, a, b);
+        match result {
+            Ok(()) => self.commit(snapshot),
+            Err(_) => self.rollback_to(snapshot),
+        }
+        result
+    }
+
     /// Whether `a` and `b` could be made equal, changing nothing.
     pub fn can_unify(&mut self, interner: &mut Interner, a: Ty, b: Ty) -> bool {
         let snapshot = self.snapshot();
@@ -182,24 +234,27 @@ impl InferCtxt {
         result.is_ok()
     }
 
-    fn snapshot(&mut self) -> InferSnapshot {
+    pub fn snapshot(&mut self) -> InferSnapshot {
         InferSnapshot {
             tys: self.tys.snapshot(),
             ints: self.ints.snapshot(),
             floats: self.floats.snapshot(),
+            consts: self.consts.snapshot(),
         }
     }
 
-    fn commit(&mut self, snapshot: InferSnapshot) {
+    pub fn commit(&mut self, snapshot: InferSnapshot) {
         self.tys.commit(snapshot.tys);
         self.ints.commit(snapshot.ints);
         self.floats.commit(snapshot.floats);
+        self.consts.commit(snapshot.consts);
     }
 
-    fn rollback_to(&mut self, snapshot: InferSnapshot) {
+    pub fn rollback_to(&mut self, snapshot: InferSnapshot) {
         self.tys.rollback_to(snapshot.tys);
         self.ints.rollback_to(snapshot.ints);
         self.floats.rollback_to(snapshot.floats);
+        self.consts.rollback_to(snapshot.consts);
     }
 
     fn unify_inner(&mut self, interner: &mut Interner, a: Ty, b: Ty) -> Result<(), Mismatch> {
@@ -254,7 +309,7 @@ impl InferCtxt {
             (TyKind::Slice(x), TyKind::Slice(y)) => self.unify_inner(interner, x, y),
             (TyKind::Array(x, xn), TyKind::Array(y, yn)) => {
                 self.unify_inner(interner, x, y)?;
-                unify_consts(xn, yn)
+                self.unify_consts(xn, yn)
             }
             (TyKind::Tuple(xs), TyKind::Tuple(ys)) => {
                 let (xs, ys) = (interner.tys(xs).to_vec(), interner.tys(ys).to_vec());
@@ -294,11 +349,28 @@ impl InferCtxt {
         for (x, y) in xs.into_iter().zip(ys) {
             match (x, y) {
                 (GenericArg::Ty(x), GenericArg::Ty(y)) => self.unify_inner(interner, x, y)?,
-                (GenericArg::Const(x), GenericArg::Const(y)) => unify_consts(x, y)?,
+                (GenericArg::Const(x), GenericArg::Const(y)) => self.unify_consts(x, y)?,
                 _ => {}
             }
         }
         Ok(())
+    }
+
+    fn unify_consts(&mut self, x: Const, y: Const) -> Result<(), Mismatch> {
+        match (self.resolve_const(x), self.resolve_const(y)) {
+            (Const::Error, _) | (_, Const::Error) => Ok(()),
+            (x, y) if x == y => Ok(()),
+            (Const::Infer(v), Const::Infer(w)) => {
+                self.consts.union(ConstVid(v), ConstVid(w));
+                Ok(())
+            }
+            (Const::Infer(v), known) | (known, Const::Infer(v)) => {
+                self.consts
+                    .union_value(ConstVid(v), Some(ConstValue(known)));
+                Ok(())
+            }
+            _ => Err(Mismatch),
+        }
     }
 
     fn bind(&mut self, interner: &mut Interner, var: u32, ty: Ty) -> Result<(), Mismatch> {
@@ -339,14 +411,6 @@ impl InferCtxt {
             }
             _ => ty,
         }
-    }
-}
-
-fn unify_consts(x: Const, y: Const) -> Result<(), Mismatch> {
-    match (x, y) {
-        (Const::Error, _) | (_, Const::Error) => Ok(()),
-        (x, y) if x == y => Ok(()),
-        _ => Err(Mismatch),
     }
 }
 
@@ -398,5 +462,9 @@ impl TyFolder for Resolver<'_> {
             return resolved;
         }
         super_fold_ty(self, resolved)
+    }
+
+    fn fold_const(&mut self, value: Const) -> Const {
+        self.infer.resolve_const(value)
     }
 }

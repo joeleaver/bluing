@@ -129,18 +129,10 @@ impl FnCtxt<'_, '_> {
     /// pattern. Returns `None` after reporting an error.
     pub fn named_struct(&mut self, range: TextRange, path: &Path) -> Option<Named> {
         let res = self.body.path_res(path)?;
-        if path.segments.iter().any(|segment| segment.args.is_some()) {
-            self.error(
-                range,
-                Code::NotYetSupported,
-                "generic arguments on struct paths are not supported yet",
-            );
-            return None;
-        }
         if res.unresolved_segments > 0 {
             return match self.type_relative(range, path, res)? {
                 TypeRelative::Variant(id, substs) => Some(self.variant_named(id, substs)),
-                TypeRelative::Item(_) => {
+                TypeRelative::Item(..) => {
                     let message = "expected a struct or variant, found an associated item";
                     self.error(range, Code::WrongKind, message);
                     None
@@ -148,34 +140,48 @@ impl FnCtxt<'_, '_> {
             };
         }
         let hir = self.cx.hir;
-        let (owner, adt, is_variant, name) = match res.base {
-            Res::Def(DefId::Struct(id)) => (
-                FieldOwner::Struct(id),
-                AdtId::Struct(id),
-                false,
-                hir.structs[id].name.to_string(),
-            ),
+        let last = path.segments.len() - 1;
+        let (owner, adt, is_variant, name, args) = match res.base {
+            Res::Def(DefId::Struct(id)) => {
+                self.check_segment_args(path, &[last]);
+                (
+                    FieldOwner::Struct(id),
+                    AdtId::Struct(id),
+                    false,
+                    hir.structs[id].name.to_string(),
+                    path.segments[last].args.as_ref(),
+                )
+            }
             Res::Def(DefId::Variant(id)) => {
                 let parent = hir.variants[id].parent;
                 let name = format!("{}::{}", hir.enums[parent].name, hir.variants[id].name);
-                (FieldOwner::Variant(id), AdtId::Enum(parent), true, name)
+                let args = self.variant_args(path);
+                (
+                    FieldOwner::Variant(id),
+                    AdtId::Enum(parent),
+                    true,
+                    name,
+                    args,
+                )
             }
             Res::Def(DefId::TypeAlias(_)) | Res::SelfTy(SelfTyOf::Impl(_)) => {
                 let ty = match res.base {
                     Res::Def(DefId::TypeAlias(id)) => {
-                        if self
-                            .lifetime_only_substs(GenericOwner::TypeAlias(id))
-                            .is_none()
-                        {
-                            self.error(range, Code::NotYetSupported, "generic type aliases in struct literals and patterns are not supported yet");
-                            return None;
-                        }
-                        self.cx.alias_ty(id)
+                        self.check_segment_args(path, &[last]);
+                        let args = path.segments[last].args.as_ref();
+                        let owner = GenericOwner::TypeAlias(id);
+                        let substs = self.path_substs(owner, args, range, None);
+                        let ty = self.cx.alias_ty(id);
+                        bluing_ty::fold::subst(&mut self.cx.interner, ty, substs)
                     }
-                    Res::SelfTy(SelfTyOf::Impl(id)) => self.cx.impl_self_ty(id),
+                    Res::SelfTy(SelfTyOf::Impl(id)) => {
+                        self.check_segment_args(path, &[]);
+                        self.cx.impl_self_ty(id)
+                    }
                     _ => unreachable!("matched above"),
                 };
                 let ty = self.erase_regions(ty);
+                self.register_wf(ty, range);
                 return match self.kind(ty) {
                     TyKind::Adt(AdtId::Struct(id), substs) => Some(Named {
                         ty,
@@ -199,14 +205,8 @@ impl FnCtxt<'_, '_> {
             AdtId::Struct(id) => GenericOwner::Struct(id),
             AdtId::Enum(id) => GenericOwner::Enum(id),
         };
-        let Some(substs) = self.lifetime_only_substs(generic_owner) else {
-            self.error(
-                range,
-                Code::NotYetSupported,
-                "values and patterns of generic types are not supported yet",
-            );
-            return None;
-        };
+        let substs = self.path_substs(generic_owner, args, range, None);
+        self.register_predicates(generic_owner, substs, range);
         let ty = self.intern(TyKind::Adt(adt, substs));
         Some(Named {
             ty,

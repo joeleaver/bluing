@@ -13,6 +13,7 @@ use crate::infer::visit;
 
 impl FnCtxt<'_, '_> {
     pub fn finish(&mut self) {
+        self.select_obligations();
         // Integer and float literal variables nothing decided fall back to
         // `i32` and `f64`.
         let tys: Vec<Ty> = self
@@ -37,9 +38,12 @@ impl FnCtxt<'_, '_> {
             }
         }
 
+        // What the fallback decided may let more obligations be proved.
+        self.select_obligations();
+
         // Any type variable left could not be inferred. Report it once, where
         // it first appears.
-        let mut reported = BTreeSet::new();
+        let mut reported: BTreeSet<Var> = BTreeSet::new();
         let exprs: Vec<_> = self.results.expr_tys.iter().map(|(e, &t)| (e, t)).collect();
         let mut by_position: Vec<_> = exprs
             .into_iter()
@@ -48,19 +52,20 @@ impl FnCtxt<'_, '_> {
         by_position.sort_by_key(|(range, ..)| (range.start(), range.end()));
         for (range, expr, ty) in by_position {
             let resolved = self.resolve(ty);
-            let mut unknown = Vec::new();
-            visit(&self.cx.interner, resolved, &mut |kind| {
-                if let TyKind::Infer(InferTy::Ty(var)) = kind {
-                    unknown.push(*var);
-                }
-            });
+            let unknown = unknown_vars(&self.cx.interner, resolved);
             if let Some(&var) = unknown.first()
                 && reported.insert(var)
             {
-                let message = format!(
-                    "type annotations needed: cannot infer the type `{}`",
-                    self.display(resolved)
-                );
+                let message = match var {
+                    Var::Ty(_) => format!(
+                        "type annotations needed: cannot infer the type `{}`",
+                        self.display(resolved)
+                    ),
+                    Var::Const(_) => {
+                        "type annotations needed: cannot infer the value of a const parameter"
+                            .to_owned()
+                    }
+                };
                 self.error(range, Code::Inference, message);
             }
             let ty = self.final_ty(ty);
@@ -82,24 +87,26 @@ impl FnCtxt<'_, '_> {
         pats.sort_by_key(|(range, ..)| (range.start(), range.end()));
         for (range, pat, ty) in pats {
             let resolved = self.resolve(ty);
-            let mut unknown = Vec::new();
-            visit(&self.cx.interner, resolved, &mut |kind| {
-                if let TyKind::Infer(InferTy::Ty(var)) = kind {
-                    unknown.push(*var);
-                }
-            });
+            let unknown = unknown_vars(&self.cx.interner, resolved);
             if let Some(&var) = unknown.first()
                 && reported.insert(var)
             {
-                let message = format!(
-                    "type annotations needed: cannot infer the type `{}`",
-                    self.display(resolved)
-                );
+                let message = match var {
+                    Var::Ty(_) => format!(
+                        "type annotations needed: cannot infer the type `{}`",
+                        self.display(resolved)
+                    ),
+                    Var::Const(_) => {
+                        "type annotations needed: cannot infer the value of a const parameter"
+                            .to_owned()
+                    }
+                };
                 self.error(range, Code::Inference, message);
             }
             let ty = self.final_ty(ty);
             self.results.pat_tys.insert(pat, ty);
         }
+        self.report_ambiguous_obligations(&reported);
         let locals: Vec<_> = self
             .results
             .local_tys
@@ -109,6 +116,16 @@ impl FnCtxt<'_, '_> {
         for (local, ty) in locals {
             let ty = self.final_ty(ty);
             self.results.local_tys.insert(local, ty);
+        }
+        let calls: Vec<_> = self
+            .results
+            .call_substs
+            .iter()
+            .map(|(e, &s)| (e, s))
+            .collect();
+        for (expr, substs) in calls {
+            let substs = self.final_substs(substs);
+            self.results.call_substs.insert(expr, substs);
         }
         let adjusted: Vec<_> = self
             .results
@@ -131,11 +148,34 @@ impl FnCtxt<'_, '_> {
         }
     }
 
+    /// The obligations still unproved need more type information than the
+    /// body gives, unless a type they mention was already reported unknown.
+    fn report_ambiguous_obligations(&mut self, reported: &BTreeSet<Var>) {
+        let mut fulfillment = std::mem::take(&mut self.fulfillment);
+        let pending = fulfillment.take_pending(&mut self.solver());
+        for obligation in pending {
+            let mut vars = Vec::new();
+            let mut has_error = false;
+            for arg in self.cx.interner.args(obligation.trait_ref.substs).to_vec() {
+                if let bluing_ty::ty::GenericArg::Ty(ty) = arg {
+                    vars.extend(unknown_vars(&self.cx.interner, ty));
+                    has_error |= crate::traits::references_error(self.cx, ty);
+                }
+            }
+            if has_error || vars.iter().any(|var| reported.contains(var)) {
+                continue;
+            }
+            let shown = self.solver().display_trait_ref(obligation.trait_ref);
+            let message = format!("type annotations needed: cannot satisfy `{shown}`");
+            self.error(obligation.range, Code::Inference, message);
+        }
+    }
+
     /// A fully resolved type; anything still unknown becomes an error type
     /// (and was reported).
     fn final_ty(&mut self, ty: Ty) -> Ty {
         let resolved = self.resolve(ty);
-        let mut has_var = false;
+        let mut has_var = !unknown_vars(&self.cx.interner, resolved).is_empty();
         visit(&self.cx.interner, resolved, &mut |kind| {
             has_var |= matches!(kind, TyKind::Infer(_));
         });
@@ -144,6 +184,24 @@ impl FnCtxt<'_, '_> {
         } else {
             resolved
         }
+    }
+
+    /// Arguments with every type resolved, as [`Self::final_ty`].
+    fn final_substs(&mut self, substs: bluing_ty::ty::Substs) -> bluing_ty::ty::Substs {
+        use bluing_ty::ty::{Const, GenericArg};
+        let args: Vec<GenericArg> = self.cx.interner.args(substs).to_vec();
+        let args = args
+            .into_iter()
+            .map(|arg| match arg {
+                GenericArg::Ty(ty) => GenericArg::Ty(self.final_ty(ty)),
+                GenericArg::Const(value) => match self.infer.resolve_const(value) {
+                    Const::Infer(_) => GenericArg::Const(Const::Error),
+                    value => GenericArg::Const(value),
+                },
+                region => region,
+            })
+            .collect();
+        self.cx.interner.substs(args)
     }
 
     /// Literals must fit their final type (rustc's deny-by-default
@@ -172,4 +230,30 @@ impl FnCtxt<'_, '_> {
             }
         }
     }
+}
+
+/// An inference variable nothing decided.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Var {
+    Ty(u32),
+    Const(u32),
+}
+
+/// The type and constant variables left in a resolved type.
+fn unknown_vars(interner: &bluing_ty::ty::Interner, ty: Ty) -> Vec<Var> {
+    use bluing_ty::ty::{Const, GenericArg};
+    let mut vars = Vec::new();
+    visit(interner, ty, &mut |kind| match kind {
+        TyKind::Infer(InferTy::Ty(var)) => vars.push(Var::Ty(*var)),
+        TyKind::Array(_, Const::Infer(var)) => vars.push(Var::Const(*var)),
+        TyKind::Adt(_, substs) | TyKind::FnDef(_, substs) => {
+            for arg in interner.args(*substs) {
+                if let GenericArg::Const(Const::Infer(var)) = arg {
+                    vars.push(Var::Const(*var));
+                }
+            }
+        }
+        _ => {}
+    });
+    vars
 }

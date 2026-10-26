@@ -277,3 +277,47 @@ fn or_pattern_alternatives_give_the_shared_local_one_type() {
         assert_eq!(show(cx, results.local_tys[a]), "u8");
     });
 }
+
+#[test]
+fn generic_calls_record_their_inferred_arguments() {
+    let text = "
+        pub struct P<T> { pub x: T }
+        impl<T> P<T> { pub fn get<U>(self, _u: U) -> T { self.x } }
+        pub fn id<T>(x: T) -> T { x }
+        pub fn f() -> u8 { let a = id(1u8); let b = P { x: a }.get(true); b }
+    ";
+    with_results(text, "f", |cx, body, results| {
+        let call = let_init(body, 0);
+        let Expr::Call { callee, .. } = &body.exprs[call] else {
+            panic!("a call");
+        };
+        assert_eq!(show(cx, results.expr_tys[call]), "u8");
+        let callee_ty = results.expr_tys[*callee];
+        let bluing_ty::ty::TyKind::FnDef(_, substs) = *cx.interner.kind(callee_ty) else {
+            panic!("a function item");
+        };
+        let args: Vec<String> = cx
+            .interner
+            .args(substs)
+            .iter()
+            .map(|arg| match arg {
+                bluing_ty::ty::GenericArg::Ty(ty) => show(cx, *ty),
+                other => format!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(args, ["u8"]);
+        // The method's arguments: the impl's `T`, then its own `U`.
+        let method_call = let_init(body, 1);
+        let substs = results.call_substs[method_call];
+        let args: Vec<String> = cx
+            .interner
+            .args(substs)
+            .iter()
+            .map(|arg| match arg {
+                bluing_ty::ty::GenericArg::Ty(ty) => show(cx, *ty),
+                other => format!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(args, ["u8", "bool"]);
+    });
+}

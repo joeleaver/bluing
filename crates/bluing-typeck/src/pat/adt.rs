@@ -174,11 +174,6 @@ impl FnCtxt<'_, '_> {
         let Some(res) = body.path_res(path) else {
             return error;
         };
-        if path.segments.iter().any(|segment| segment.args.is_some()) {
-            let message = "generic arguments in pattern paths are not supported yet";
-            self.error(range, Code::NotYetSupported, message);
-            return error;
-        }
         if res.unresolved_segments > 0 {
             return match self.type_relative(range, path, res) {
                 Some(TypeRelative::Variant(id, substs)) => {
@@ -188,14 +183,16 @@ impl FnCtxt<'_, '_> {
                     let named = self.variant_named(id, substs);
                     self.unit_pat(pat, path, Some(named))
                 }
-                Some(TypeRelative::Item(bluing_hir::hir::AssocItem::Const(id))) => {
+                Some(TypeRelative::Item(bluing_hir::hir::AssocItem::Const(id), impl_substs)) => {
                     self.results
                         .assoc_values
                         .insert(expr, AssocValue::Const(id));
+                    self.results.call_substs.insert(expr, impl_substs);
                     let ty = self.cx.items.const_tys[id];
+                    let ty = bluing_ty::fold::subst(&mut self.cx.interner, ty, impl_substs);
                     self.erase_regions(ty)
                 }
-                Some(TypeRelative::Item(_)) => {
+                Some(TypeRelative::Item(..)) => {
                     let message =
                         "expected unit struct, unit variant or constant, found associated function";
                     self.error(range, Code::WrongKind, message);
@@ -205,12 +202,13 @@ impl FnCtxt<'_, '_> {
             };
         }
         match res.base {
+            Res::Def(DefId::Struct(_) | DefId::Variant(_)) | Res::SelfTy(SelfTyOf::Impl(_)) => {
+                self.unit_pat(pat, path, None)
+            }
+            _ if !self.check_segment_args(path, &[]) => error,
             Res::Def(DefId::Const(id)) => {
                 let ty = self.cx.items.const_tys[id];
                 self.erase_regions(ty)
-            }
-            Res::Def(DefId::Struct(_) | DefId::Variant(_)) | Res::SelfTy(SelfTyOf::Impl(_)) => {
-                self.unit_pat(pat, path, None)
             }
             Res::Def(DefId::Static(_)) => {
                 self.error(

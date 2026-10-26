@@ -122,7 +122,9 @@ impl FnCtxt<'_, '_> {
             RegionMode::Erased,
             Placeholder::Infer(&mut fresh),
         );
-        self.cx.lower_ty(&mut cx, ty)
+        let lowered = self.cx.lower_ty(&mut cx, ty);
+        self.register_wf(lowered, ty.range);
+        lowered
     }
 
     pub fn check_if(

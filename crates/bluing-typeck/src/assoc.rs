@@ -4,7 +4,7 @@ use bluing_base::{Code, TextRange};
 use bluing_hir::body::ExprId;
 use bluing_hir::hir::{AssocItem, Path};
 use bluing_hir::resolve::{PathRes, Res, SelfTyOf};
-use bluing_hir::{DefId, GenericOwner, Name, VariantId};
+use bluing_hir::{DefId, GenericOwner, ImplId, Name, VariantId};
 use bluing_ty::ty::{AdtId, CallableId, Substs, Ty, TyKind};
 
 use crate::fn_ctxt::FnCtxt;
@@ -14,7 +14,8 @@ use crate::results::AssocValue;
 pub enum TypeRelative {
     /// A variant of the enum the type is, with the enum's arguments.
     Variant(VariantId, Substs),
-    Item(AssocItem),
+    /// An item of an inherent impl, with the impl's arguments.
+    Item(AssocItem, Substs),
 }
 
 impl FnCtxt<'_, '_> {
@@ -22,6 +23,10 @@ impl FnCtxt<'_, '_> {
     /// an inherent impl.
     pub fn check_assoc_path(&mut self, expr: ExprId, path: &Path, res: PathRes) -> Ty {
         let range = self.expr_range(expr);
+        let last_args = path
+            .segments
+            .last()
+            .and_then(|segment| segment.args.as_ref());
         match self.type_relative(range, path, res) {
             Some(TypeRelative::Variant(id, substs)) => {
                 self.results
@@ -32,18 +37,20 @@ impl FnCtxt<'_, '_> {
                 let fields = self.cx.hir.variants[id].fields.clone();
                 self.ctor_ty(CallableId::VariantCtor(id), &fields, adt, substs)
             }
-            Some(TypeRelative::Item(AssocItem::Fn(id))) => {
+            Some(TypeRelative::Item(AssocItem::Fn(id), impl_substs)) => {
                 self.results.assoc_values.insert(expr, AssocValue::Fn(id));
-                self.fn_item(expr, id)
+                self.fn_item(range, id, last_args, Some(impl_substs))
             }
-            Some(TypeRelative::Item(AssocItem::Const(id))) => {
+            Some(TypeRelative::Item(AssocItem::Const(id), impl_substs)) => {
                 self.results
                     .assoc_values
                     .insert(expr, AssocValue::Const(id));
+                self.results.call_substs.insert(expr, impl_substs);
                 let ty = self.cx.items.const_tys[id];
+                let ty = bluing_ty::fold::subst(&mut self.cx.interner, ty, impl_substs);
                 self.erase_regions(ty)
             }
-            Some(TypeRelative::Item(AssocItem::TypeAlias(_))) | None => self.cx.interner.error(),
+            Some(TypeRelative::Item(AssocItem::TypeAlias(_), _)) | None => self.cx.interner.error(),
         }
     }
 
@@ -66,32 +73,27 @@ impl FnCtxt<'_, '_> {
                 "paths through several associated items are not supported yet",
             );
         }
-        let name = path
-            .segments
-            .last()
-            .expect("a partial path has segments")
-            .name
-            .clone();
-        let generic = "associated items of generic types are not supported yet";
+        let count = path.segments.len();
+        let name = path.segments[count - 1].name.clone();
+        let type_args = (count >= 2)
+            .then(|| path.segments[count - 2].args.as_ref())
+            .flatten();
+        let allowed: Vec<usize> = (count.saturating_sub(2)..count).collect();
+        self.check_segment_args(path, &allowed);
         let self_ty = match res.base {
             Res::Def(DefId::Struct(id)) => {
-                match self.lifetime_only_substs(GenericOwner::Struct(id)) {
-                    Some(substs) => self.intern(TyKind::Adt(AdtId::Struct(id), substs)),
-                    None => return not_yet(self, generic),
-                }
+                let substs = self.path_substs(GenericOwner::Struct(id), type_args, range, None);
+                self.intern(TyKind::Adt(AdtId::Struct(id), substs))
             }
-            Res::Def(DefId::Enum(id)) => match self.lifetime_only_substs(GenericOwner::Enum(id)) {
-                Some(substs) => self.intern(TyKind::Adt(AdtId::Enum(id), substs)),
-                None => return not_yet(self, generic),
-            },
+            Res::Def(DefId::Enum(id)) => {
+                let substs = self.path_substs(GenericOwner::Enum(id), type_args, range, None);
+                self.intern(TyKind::Adt(AdtId::Enum(id), substs))
+            }
             Res::Def(DefId::TypeAlias(id)) => {
-                match self.lifetime_only_substs(GenericOwner::TypeAlias(id)) {
-                    Some(_) => {
-                        let ty = self.cx.alias_ty(id);
-                        self.erase_regions(ty)
-                    }
-                    None => return not_yet(self, generic),
-                }
+                let substs = self.path_substs(GenericOwner::TypeAlias(id), type_args, range, None);
+                let ty = self.cx.alias_ty(id);
+                let ty = bluing_ty::fold::subst(&mut self.cx.interner, ty, substs);
+                self.erase_regions(ty)
             }
             Res::SelfTy(SelfTyOf::Impl(id)) => {
                 let ty = self.cx.impl_self_ty(id);
@@ -111,51 +113,83 @@ impl FnCtxt<'_, '_> {
             }
             _ => return None,
         };
+        self.register_wf(self_ty, range);
         if let TyKind::Adt(AdtId::Enum(id), substs) = self.kind(self_ty)
             && let Some(&variant) = self.cx.hir.enums[id]
                 .variants
                 .iter()
                 .find(|&&v| self.cx.hir.variants[v].name == name)
         {
+            if path.segments[count - 1].args.is_some() {
+                let message =
+                    format!("generic arguments are not allowed on the variant `{name}` here");
+                self.error(path.segments[count - 1].range, Code::GenericArgs, message);
+            }
             return Some(TypeRelative::Variant(variant, substs));
         }
         self.inherent_item(range, self_ty, &name, false)
-            .map(TypeRelative::Item)
+            .map(|(item, substs)| TypeRelative::Item(item, substs))
     }
 
     /// Finds the associated function or constant `name` in the inherent impls
-    /// of `self_ty`, reporting errors. With `methods_only`, only functions
-    /// with a `self` parameter count.
+    /// that apply to `self_ty`, reporting errors. With `methods_only`, only
+    /// functions with a `self` parameter count. Returns the item and the
+    /// impl's arguments, whose bounds the code at `range` must satisfy.
     pub fn inherent_item(
         &mut self,
         range: TextRange,
         self_ty: Ty,
         name: &Name,
         methods_only: bool,
-    ) -> Option<AssocItem> {
+    ) -> Option<(AssocItem, Substs)> {
+        let mut found = Vec::new();
+        for (impl_id, item) in self.inherent_items_named(self_ty, name, methods_only) {
+            if self.impl_applies(impl_id, self_ty) {
+                found.push((impl_id, item));
+            }
+        }
+        let (impl_id, item) = match found.as_slice() {
+            [] => {
+                if !methods_only {
+                    self.missing_assoc(range, self_ty, name);
+                }
+                return None;
+            }
+            [one] => *one,
+            _ => {
+                let message = format!("multiple applicable items named `{name}` in scope");
+                self.error(range, Code::Ambiguous, message);
+                return None;
+            }
+        };
+        let substs = self.instantiate(GenericOwner::Impl(impl_id), range);
+        let impl_self = self.impl_self_ty_with(impl_id, substs);
+        self.unify(impl_self, self_ty);
+        self.check_item_visible(range, item, name);
+        Some((item, substs))
+    }
+
+    /// The items named `name` in the inherent impls of types like `self_ty`
+    /// (whether or not the impls apply to it), with their impls.
+    pub fn inherent_items_named(
+        &mut self,
+        self_ty: Ty,
+        name: &Name,
+        methods_only: bool,
+    ) -> Vec<(ImplId, AssocItem)> {
         let hir = self.cx.hir;
-        let simplified = self.cx.simplify(self_ty)?;
+        let self_ty = self.shallow(self_ty);
+        let Some(simplified) = self.cx.simplify(self_ty) else {
+            return Vec::new();
+        };
         let impls = self
             .cx
             .inherent_impls
             .get(&simplified)
             .cloned()
             .unwrap_or_default();
+        let mut items = Vec::new();
         for impl_id in impls {
-            let impl_self = self.cx.impl_self_ty(impl_id);
-            let impl_self = self.erase_regions(impl_self);
-            if impl_self != self_ty {
-                if self
-                    .lifetime_only_substs(GenericOwner::Impl(impl_id))
-                    .is_none()
-                    && impl_has_item(hir, impl_id, name)
-                {
-                    let message = "items of generic impls are not supported yet";
-                    self.error(range, Code::NotYetSupported, message);
-                    return None;
-                }
-                continue;
-            }
             for &item in &hir.impls[impl_id].items {
                 let found = match item {
                     AssocItem::Fn(id) => {
@@ -168,15 +202,29 @@ impl FnCtxt<'_, '_> {
                     AssocItem::TypeAlias(_) => false,
                 };
                 if found {
-                    self.check_item_visible(range, item, name);
-                    return Some(item);
+                    items.push((impl_id, item));
                 }
             }
         }
-        if !methods_only {
-            self.missing_assoc(range, self_ty, name);
-        }
-        None
+        items
+    }
+
+    /// Whether the self type of an impl can be `self_ty`, changing nothing.
+    pub fn impl_applies(&mut self, impl_id: ImplId, self_ty: Ty) -> bool {
+        let snapshot = self.infer.snapshot();
+        let substs =
+            crate::traits::fresh_substs(self.cx, &mut self.infer, GenericOwner::Impl(impl_id));
+        let impl_self = self.impl_self_ty_with(impl_id, substs);
+        let applies = self.unify(impl_self, self_ty);
+        self.infer.rollback_to(snapshot);
+        applies
+    }
+
+    /// The self type of an impl for the given arguments, as seen in bodies.
+    pub fn impl_self_ty_with(&mut self, impl_id: ImplId, substs: Substs) -> Ty {
+        let ty = self.cx.impl_self_ty(impl_id);
+        let ty = bluing_ty::fold::subst(&mut self.cx.interner, ty, substs);
+        self.erase_regions(ty)
     }
 
     fn check_item_visible(&mut self, range: TextRange, item: AssocItem, name: &Name) {
@@ -219,13 +267,6 @@ impl FnCtxt<'_, '_> {
                 .any(|&item| assoc_name(hir, item) == Some(name))
         })
     }
-}
-
-fn impl_has_item(hir: &bluing_hir::Hir, impl_id: bluing_hir::ImplId, name: &Name) -> bool {
-    hir.impls[impl_id]
-        .items
-        .iter()
-        .any(|&item| assoc_name(hir, item) == Some(name))
 }
 
 fn assoc_name(hir: &bluing_hir::Hir, item: AssocItem) -> Option<&Name> {

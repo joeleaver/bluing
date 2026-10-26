@@ -13,6 +13,7 @@ pub mod generics;
 pub mod layout;
 pub mod lower;
 mod params;
+pub mod predicates;
 pub mod ty;
 
 pub use coherence::{SimplifiedType, TraitRef};

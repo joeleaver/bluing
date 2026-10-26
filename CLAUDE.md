@@ -22,13 +22,14 @@ decisions and the roadmap; update it when a decision changes.
 ## Where things stand
 
 The roadmap in DESIGN.md marks what is done. As of 2026-10-25: milestones 1,
-2, 3a and 3b are done; **next is 3c, generics and traits** ("Milestone 3:
-type checking" in DESIGN.md lists its scope). Today anything that
-instantiates a generic item (including patterns and values of generic enums
-such as `Option`), trait methods and operator traits are reported as not
-supported yet; `lifetime_only_substs` in `crates/bluing-typeck/src/call.rs`
-is where generic items are turned away, and `subset_*` fixtures pin those
-cases.
+2, 3a, 3b and part 1 of 3c are done; **next is 3c part 2, traits** (the
+parts are listed under "Milestone 3: type checking" in DESIGN.md): trait
+methods and associated items with normalization, default methods, checks on
+trait impls, and coherence (overlapping impls, including inherent ones, are
+not detected yet). The trait solver is `crates/bluing-typeck/src/traits/`;
+trait method calls are reported as not supported yet in
+`crates/bluing-typeck/src/method.rs` (`no_method`) and trait paths in
+`assoc.rs` (`type_relative`).
 
 ## How the compiler fits together
 
@@ -39,8 +40,10 @@ cases.
 2. `bluing-hir`: module tree and item lowering (`lower/`), name resolution
    (`resolve/`), body lowering with local names resolved (`body/`).
 3. `bluing-ty`: types, generics and every item's signature, impl checks.
-4. `bluing-typeck`: inference and checking of bodies (`pat/` for patterns),
-   then exhaustiveness and refutability on the final types (`exhaustive/`).
+4. `bluing-typeck`: well-formedness of items (`wf.rs`), then inference and
+   checking of bodies (`pat/` for patterns, `traits/` for the trait
+   solver), then exhaustiveness and refutability on the final types
+   (`exhaustive/`).
 
 `bluing-std` embeds the standard library's Bluing sources; `bluing-base`
 holds file ids and the one list of diagnostic codes.

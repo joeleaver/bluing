@@ -5,13 +5,15 @@ use bluing_base::{Code, Diagnostic, TextRange};
 use bluing_hir::body::{Body, BodyOwner, BreakTarget, ExprId, LocalId};
 use bluing_hir::hir::Container;
 use bluing_hir::{GenericOwner, ModuleId};
+use bluing_ty::TraitRef;
 use bluing_ty::TyCx;
 use bluing_ty::generics::{Generics, generics_of};
-use bluing_ty::ty::{Ty, TyKind};
+use bluing_ty::ty::{GenericArg, Substs, Ty, TyKind};
 
 use crate::coerce::CoerceMany;
 use crate::infer::InferCtxt;
 use crate::results::TypeckResults;
+use crate::traits::{Fulfillment, Obligation, Solver};
 
 /// What the context of an expression expects its type to be. It guides
 /// inference (an empty array, a literal) without being a requirement; the
@@ -56,26 +58,38 @@ pub struct FnCtxt<'cx, 'a> {
     /// Negated expressions whose type was an unresolved integer variable,
     /// checked once types are final.
     pub deferred_negations: Vec<ExprId>,
+    /// The where clauses that hold in the body.
+    pub param_env: Vec<TraitRef>,
+    /// Trait obligations still to prove.
+    pub fulfillment: Fulfillment,
 }
 
 impl<'cx, 'a> FnCtxt<'cx, 'a> {
     pub fn new(cx: &'cx mut TyCx<'a>, body: &'cx Body) -> Self {
         let hir = cx.hir;
-        let (module, generics) = match body.owner {
-            BodyOwner::Fn(id) => {
-                let module = container_module(hir, hir.functions[id].container);
-                (module, generics_of(hir, GenericOwner::Fn(id)))
-            }
+        let (module, generic_owner) = match body.owner {
+            BodyOwner::Fn(id) => (
+                container_module(hir, hir.functions[id].container),
+                Some(GenericOwner::Fn(id)),
+            ),
             BodyOwner::Const(id) => {
                 let container = hir.consts[id].container;
-                let generics = match container {
-                    Container::Module(_) => Generics::default(),
-                    Container::Trait(t) => generics_of(hir, GenericOwner::Trait(t)),
-                    Container::Impl(i) => generics_of(hir, GenericOwner::Impl(i)),
+                let owner = match container {
+                    Container::Module(_) => None,
+                    Container::Trait(t) => Some(GenericOwner::Trait(t)),
+                    Container::Impl(i) => Some(GenericOwner::Impl(i)),
                 };
-                (container_module(hir, container), generics)
+                (container_module(hir, container), owner)
             }
-            BodyOwner::Static(id) => (hir.statics[id].module, Generics::default()),
+            BodyOwner::Static(id) => (hir.statics[id].module, None),
+        };
+        let generics = match generic_owner {
+            Some(owner) => generics_of(hir, owner),
+            None => Generics::default(),
+        };
+        let param_env = match generic_owner {
+            Some(owner) => crate::traits::param_env(cx, owner),
+            None => Vec::new(),
         };
         FnCtxt {
             cx,
@@ -91,6 +105,79 @@ impl<'cx, 'a> FnCtxt<'cx, 'a> {
             int_literals: Vec::new(),
             float_literals: Vec::new(),
             deferred_negations: Vec::new(),
+            param_env,
+            fulfillment: Fulfillment::default(),
+        }
+    }
+
+    /// The trait solver, working on this body's inference variables.
+    pub fn solver(&mut self) -> Solver<'_, 'a> {
+        Solver {
+            cx: self.cx,
+            infer: &mut self.infer,
+            param_env: &self.param_env,
+            generics: &self.generics,
+        }
+    }
+
+    /// Requires `trait_ref` to hold, for the code at `range`.
+    pub fn register(&mut self, trait_ref: TraitRef, range: TextRange) {
+        self.fulfillment.register(Obligation {
+            trait_ref,
+            file: self.body.file,
+            range,
+            depth: 0,
+        });
+    }
+
+    /// Requires `ty` to implement the lang item trait `lang`.
+    pub fn require_lang(&mut self, ty: Ty, lang: &str, range: TextRange) {
+        if let Some(trait_id) = self.cx.lang_trait(lang) {
+            let substs = self.cx.interner.substs(vec![GenericArg::Ty(ty)]);
+            self.register(TraitRef { trait_id, substs }, range);
+        }
+    }
+
+    /// Proves the obligations that can be proved with what is known now.
+    pub fn select_obligations(&mut self) {
+        let mut fulfillment = std::mem::take(&mut self.fulfillment);
+        fulfillment.select_where_possible(&mut self.solver());
+        self.fulfillment = fulfillment;
+    }
+
+    /// Fresh arguments for the generics of `owner`, whose bounds the code at
+    /// `range` must then satisfy.
+    pub fn instantiate(&mut self, owner: GenericOwner, range: TextRange) -> Substs {
+        let substs = crate::traits::fresh_substs(self.cx, &mut self.infer, owner);
+        self.register_predicates(owner, substs, range);
+        substs
+    }
+
+    /// Requires the bounds of `owner` (and its parents) to hold for
+    /// `substs`.
+    pub fn register_predicates(&mut self, owner: GenericOwner, substs: Substs, range: TextRange) {
+        for (trait_ref, _) in crate::traits::instantiate_predicates(self.cx, owner, substs) {
+            self.register(trait_ref, range);
+        }
+    }
+
+    /// Requires the bounds `owner` states itself to hold for `substs`: for
+    /// an item of an impl whose own bounds were already required.
+    pub fn register_own_predicates(
+        &mut self,
+        owner: GenericOwner,
+        substs: Substs,
+        range: TextRange,
+    ) {
+        for (trait_ref, _) in crate::traits::instantiate_own_predicates(self.cx, owner, substs) {
+            self.register(trait_ref, range);
+        }
+    }
+
+    /// Requires a type written in the body to be well-formed.
+    pub fn register_wf(&mut self, ty: Ty, range: TextRange) {
+        for trait_ref in crate::traits::wf_obligations(self.cx, ty) {
+            self.register(trait_ref, range);
         }
     }
 

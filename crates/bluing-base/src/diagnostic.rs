@@ -90,10 +90,13 @@ pub enum Code {
     /// some value, or a refutable pattern where only an irrefutable one is
     /// allowed (`let`, function parameters).
     NonExhaustive,
+    /// A trait bound that does not hold: a type that does not implement a
+    /// trait an item requires.
+    TraitBound,
 }
 
 impl Code {
-    pub const ALL: [Code; 35] = [
+    pub const ALL: [Code; 36] = [
         Code::Syntax,
         Code::Unsafe,
         Code::Ffi,
@@ -129,6 +132,7 @@ impl Code {
         Code::DeniedLint,
         Code::Pattern,
         Code::NonExhaustive,
+        Code::TraitBound,
     ];
 
     /// The code whose [`Code::as_str`] is `name`.
@@ -174,6 +178,7 @@ impl Code {
             Code::DeniedLint => "denied-lint",
             Code::Pattern => "pattern",
             Code::NonExhaustive => "non-exhaustive",
+            Code::TraitBound => "trait-bound",
         }
     }
 }
@@ -248,6 +253,7 @@ mod tests {
             Code::DeniedLint => 32,
             Code::Pattern => 33,
             Code::NonExhaustive => 34,
+            Code::TraitBound => 35,
         }
     }
 

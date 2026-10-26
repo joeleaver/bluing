@@ -1,0 +1,123 @@
+// bluing: ok
+// rustc: ok
+// Generic functions, structs, enums and impls, instantiated with inference
+// or explicit arguments, with their bounds checked by the trait solver.
+pub struct Pair<T> {
+    pub first: T,
+    pub second: T,
+}
+
+impl<T> Pair<T> {
+    pub fn new(first: T, second: T) -> Pair<T> {
+        Pair { first, second }
+    }
+
+    pub fn swap(self) -> Self {
+        Pair {
+            first: self.second,
+            second: self.first,
+        }
+    }
+
+    pub fn first(&self) -> &T {
+        &self.first
+    }
+}
+
+impl<T: Copy> Pair<T> {
+    pub fn both(&self) -> (T, T) {
+        (self.first, self.second)
+    }
+}
+
+impl Pair<u8> {
+    pub fn sum(&self) -> u8 {
+        self.first + self.second
+    }
+}
+
+pub struct Wrapper<T: Copy = u8>(pub T);
+
+pub enum Either<L, R> {
+    Left(L),
+    Right(R),
+}
+
+pub struct Buffer<const N: usize> {
+    pub bytes: [u8; N],
+}
+
+impl<const N: usize> Buffer<N> {
+    pub fn len(&self) -> usize {
+        N
+    }
+}
+
+pub fn identity<T>(x: T) -> T {
+    x
+}
+
+pub fn duplicate<T: Copy>(x: T) -> (T, T) {
+    (x, x)
+}
+
+pub fn twice<T>(x: T) -> [T; 2]
+where
+    T: Clone + Copy,
+{
+    [x; 2]
+}
+
+pub fn length<const N: usize>(_bytes: [u8; N]) -> usize {
+    N
+}
+
+pub fn borrow<T: ?Sized>(x: &T) -> &T {
+    x
+}
+
+pub fn choose<L, R>(flag: bool, left: L, right: R) -> Either<L, R> {
+    if flag { Either::Left(left) } else { Either::Right(right) }
+}
+
+pub fn options(x: Option<u8>, r: Result<u8, bool>) -> u8 {
+    let a = match x {
+        Some(n) => n,
+        None => 0,
+    };
+    let b = match r {
+        Ok(n) => n,
+        Err(true) => 1,
+        Err(false) => 2,
+    };
+    let c: Option<u8> = None;
+    let d = Option::<u8>::None;
+    let e = None::<u8>;
+    if let Some(n) = c {
+        return n;
+    }
+    let Some(f) = Some(3u8) else { return 0 };
+    let _ = (d, e);
+    a + b + f
+}
+
+pub fn inference() -> u8 {
+    let p = Pair::new(1, 2);
+    let q: Pair<u16> = Pair::new(3, 4).swap();
+    let w = Wrapper(5u8);
+    let default: Wrapper = Wrapper(6);
+    let (x, _) = duplicate(7u8);
+    let i = identity::<u8>(8);
+    let f = identity;
+    let j: u8 = f(9);
+    let n = length([1, 2, 3]);
+    let buffer = Buffer { bytes: [0u8; 4] };
+    let refs = duplicate(&q);
+    let tuples = duplicate((1u8, true));
+    let arrays = twice([1u8, 2]);
+    let s = borrow("text");
+    let e = choose(true, 1u8, 'c');
+    let (a, b) = p.both();
+    let _ = (n, buffer.len(), refs, tuples, arrays, s, e, *q.first());
+    a + b + p.sum() + w.0 + default.0 + x + i + j
+}

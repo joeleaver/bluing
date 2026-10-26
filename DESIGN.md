@@ -335,7 +335,47 @@ yet" rather than accepted unchecked.
     (`unreachable_patterns`, `irrefutable_let_patterns`) are not reported.
 - **3c: generics and traits.** Instantiating generic items with inference,
   trait bounds and a trait solver, trait methods and associated items,
-  operator traits, `Copy`, `Clone`, `Sized`, and the built-in derives.
+  operator traits, `Copy`, `Clone`, `Sized`, and the built-in derives. In
+  four parts, each complete for what it covers:
+  1. *(done)* Bounds and where clauses as predicates, a trait solver
+     (impls, where clauses and supertraits, built-in impls), generic items
+     instantiated with inference and their bounds checked, `Sized`, and
+     well-formedness of the types in signatures and bodies.
+     - Predicates: inline bounds, where clauses and supertraits; type
+       parameters are `Sized` unless relaxed, and `?` only relaxes `Sized`
+       on the item's own parameters.
+     - The solver (in `bluing-typeck`, as it needs inference) proves
+       `T: Trait` from where clauses (elaborated with supertraits), impls
+       and built-in impls: `Sized` for every type of known size, `Copy` and
+       `Clone` for tuples, arrays and function types. The standard library
+       implements `Copy` and `Clone` for primitives, shared references and
+       raw pointers, as Rust's does. Candidates are evaluated in snapshots
+       so only those that can apply remain; one is selected, a where clause
+       wins over impls, and an obligation on an unknown type waits. An
+       integer literal takes the type of the only impl that can apply, or
+       falls back to `i32`. Obligations still ambiguous at the end need
+       type annotations.
+     - Generic functions, structs, enums, type aliases and inherent impls
+       are instantiated with inference variables (types and constants) or
+       explicit arguments (`f::<u8>`, `Option::<u8>::None`, `None::<u8>`),
+       in calls, constructors, struct literals, patterns, type-relative
+       paths and method calls; an inherent impl applies when its self type
+       unifies with the type. Their bounds are required where they are used.
+     - Well-formedness: the types in item signatures, fields, impl headers,
+       where clauses and bodies satisfy the bounds of what they name; all
+       fields but a struct's last are sized; an impl satisfies its trait's
+       supertraits and where clauses; defaults satisfy the bounds on their
+       parameters; and a non-`mut` static has no raw pointer in its type
+       (Rust requires `Sync`, which nothing else Bluing has so far lacks).
+     - Results record the generic arguments of method calls and of
+       associated constants.
+  2. Traits: trait methods and associated functions, constants and types
+     (with normalization), default methods, the checks on trait impls
+     (missing and extra items, signatures), and coherence (orphan rules,
+     overlapping impls).
+  3. Operators through `std::ops` and `std::cmp`, with the standard
+     library's impls for primitive types, and `Deref` for script types.
+  4. The built-in derives.
 - **3d: coercions, casts and constants.** Reborrowing, unsizing, deref and
   function-pointer coercions, `as` casts, constant evaluation (array lengths
   and constants beyond literals), and the deny-by-default lints that come

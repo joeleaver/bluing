@@ -300,16 +300,9 @@ impl FnCtxt<'_, '_> {
     }
 
     /// Requires a bound or passed value to have a size known at compile
-    /// time. Type parameters are sized unless bounded with `?Sized`, which
-    /// milestone 3c checks.
+    /// time.
     pub fn require_sized(&mut self, range: TextRange, ty: Ty) {
-        if matches!(self.kind(ty), TyKind::Str | TyKind::Slice(_)) {
-            let message = format!(
-                "the size of `{}` cannot be known at compile time",
-                self.display(ty)
-            );
-            self.error(range, Code::Unsized, message);
-        }
+        self.require_lang(ty, "sized", range);
     }
 }
 
