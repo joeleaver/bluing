@@ -66,6 +66,8 @@ pub struct FnCtxt<'cx, 'a> {
     /// Negated expressions whose type was an unresolved integer variable,
     /// checked once types are final.
     pub deferred_negations: Vec<ExprId>,
+    /// Type variables a value of type `!` was coerced to.
+    pub diverging_vars: Vec<Ty>,
     /// The `as` casts of the body, checked once inference is done.
     pub deferred_casts: Vec<crate::cast::DeferredCast>,
     /// How many diagnostics there were before this body, to tell whether
@@ -119,6 +121,7 @@ impl<'cx, 'a> FnCtxt<'cx, 'a> {
             int_literals: Vec::new(),
             float_literals: Vec::new(),
             deferred_negations: Vec::new(),
+            diverging_vars: Vec::new(),
             deferred_casts: Vec::new(),
             reported_before,
             param_env,

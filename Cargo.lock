@@ -45,6 +45,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "bluing-mir"
+version = "0.1.0"
+dependencies = [
+ "bluing-base",
+ "bluing-hir",
+ "bluing-std",
+ "bluing-ty",
+ "bluing-typeck",
+ "la-arena",
+]
+
+[[package]]
 name = "bluing-std"
 version = "0.1.0"
 

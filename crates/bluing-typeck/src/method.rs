@@ -49,12 +49,21 @@ impl FnCtxt<'_, '_> {
         let receiver_ty = self.structurally_resolve(receiver_ty);
         let range = self.expr_range(expr);
         let steps = self.autoderef(receiver_ty, range);
-        let Some(pick) = self.probe(receiver, &steps, receiver_ty, name, name_range) else {
+        let Some(mut pick) = self.probe(receiver, &steps, receiver_ty, name, name_range) else {
             for &arg in args {
                 self.check_expr(arg);
             }
             return self.cx.interner.error();
         };
+        // A reference taken by value is reborrowed (`&*r`, `&mut *r`), as in
+        // rustc, so that the call does not move it.
+        if pick.autoref.is_none()
+            && !pick.unsize
+            && let TyKind::Ref(_, _, mutability) = self.kind(steps[pick.derefs].ty)
+        {
+            pick.derefs += 1;
+            pick.autoref = Some(mutability);
+        }
         self.results.method_calls.insert(expr, pick.method);
         let hir = self.cx.hir;
         if let Source::Inherent(_) = pick.source {
@@ -74,6 +83,7 @@ impl FnCtxt<'_, '_> {
         self.apply_autoderef(receiver, &steps, pick.derefs, range);
         let adjustment = self.results.adjustments.entry(receiver).or_default();
         adjustment.borrow = pick.autoref.map(AutoBorrow::Ref);
+        adjustment.two_phase = pick.autoref == Some(Mutability::Mut);
         if pick.unsize {
             adjustment.pointer.push(PointerCoercion::Unsize);
             adjustment.target = Some(pick.receiver);

@@ -9,6 +9,7 @@ use bluing_ty::fold::subst;
 use bluing_ty::ty::{AdtId, CallableId, Substs, Ty, TyKind};
 
 use crate::fn_ctxt::FnCtxt;
+use crate::results::AutoBorrow;
 
 impl FnCtxt<'_, '_> {
     pub fn check_value_path(&mut self, expr: ExprId, path: &Path) -> Ty {
@@ -194,6 +195,13 @@ impl FnCtxt<'_, '_> {
             match inputs.get(i) {
                 Some(&input) => {
                     self.check_expr_coercible(arg, input);
+                    // A reborrowed argument's borrow is two-phase.
+                    if let Some(adjustment) = self.results.adjustments.get_mut(arg)
+                        && adjustment.borrow
+                            == Some(AutoBorrow::Ref(bluing_ty::ty::Mutability::Mut))
+                    {
+                        adjustment.two_phase = true;
+                    }
                 }
                 None => {
                     self.check_expr(arg);

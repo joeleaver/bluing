@@ -9,7 +9,7 @@ use bluing_ty::ty::{AdtId, Const, GenericArg, InferTy, Interner, ParamIndex, Sub
 
 use super::{Coercion, coerce_mutbls};
 use crate::fn_ctxt::FnCtxt;
-use crate::results::{Adjustment, AutoBorrow, DerefStep, PointerCoercion};
+use crate::results::{Adjustment, AutoBorrow, AutoDeref, DerefStep, PointerCoercion};
 
 /// How many struct tails unsizing and [`FnCtxt::struct_tail`] follow.
 const TAIL_LIMIT: usize = 128;
@@ -35,7 +35,13 @@ impl FnCtxt<'_, '_> {
         }
         Some(Coercion {
             adjustment: Adjustment {
-                derefs: borrow.map(|_| DerefStep::Builtin).into_iter().collect(),
+                derefs: borrow
+                    .map(|_| AutoDeref {
+                        step: DerefStep::Builtin,
+                        target: source,
+                    })
+                    .into_iter()
+                    .collect(),
                 borrow,
                 pointer: vec![PointerCoercion::Unsize],
                 ..Adjustment::default()

@@ -1,0 +1,243 @@
+//! Patterns, with the references default binding modes dereference made
+//! explicit, and constants as values.
+
+use std::collections::HashSet;
+
+use bluing_hir::DefId;
+use bluing_hir::body::{
+    BodyOwner, Expr as HirExpr, ExprId as HirExprId, Literal, LocalId, Pat as HirPat, PatId,
+    PathExpr, UnaryOp,
+};
+use bluing_hir::resolve::{FieldOwner, Res};
+use bluing_ty::layout;
+use bluing_ty::ty::{Ty, TyKind};
+use bluing_typeck::AssocValue;
+
+use super::Builder;
+use crate::thir::{ConstValue, FieldPat, Pat, PatKind};
+
+impl Builder<'_, '_> {
+    /// A whole pattern (of a `let`, parameter, arm or condition).
+    pub(super) fn pat_top(&mut self, pat: PatId) -> Pat {
+        let mut seen = HashSet::new();
+        self.pat(pat, &mut seen)
+    }
+
+    fn pat(&mut self, pat: PatId, seen: &mut HashSet<LocalId>) -> Pat {
+        let ty = self.results.pat_tys[pat];
+        let range = self.body.pat_ranges.get(pat).copied().unwrap_or_default();
+        let kind = self.pat_kind(pat, ty, seen);
+        let mut lowered = Pat { ty, range, kind };
+        // Each reference a default binding mode dereferenced, innermost
+        // last.
+        if let Some(outer) = self.results.pat_adjustments.get(pat) {
+            for &ref_ty in outer.iter().rev() {
+                lowered = Pat {
+                    ty: ref_ty,
+                    range,
+                    kind: PatKind::Deref {
+                        subpattern: Box::new(lowered),
+                    },
+                };
+            }
+        }
+        lowered
+    }
+
+    fn pat_kind(&mut self, pat: PatId, ty: Ty, seen: &mut HashSet<LocalId>) -> PatKind {
+        let body = self.body;
+        match &body.pats[pat] {
+            HirPat::Missing => unreachable!("THIR is only built for bodies without errors"),
+            HirPat::Wild => PatKind::Wild,
+            HirPat::Bind { local, subpat, .. } => PatKind::Binding {
+                local: *local,
+                mode: self.results.binding_modes[pat],
+                mutable: body.locals[*local].mutable,
+                subpattern: subpat.map(|sub| Box::new(self.pat(sub, seen))),
+                is_primary: seen.insert(*local),
+            },
+            HirPat::Tuple { elements, rest } => {
+                let TyKind::Tuple(list) = self.cx.interner.kind(ty) else {
+                    unreachable!("a tuple pattern has a tuple type")
+                };
+                let arity = self.cx.interner.tys(*list).len();
+                PatKind::Leaf {
+                    subpatterns: self.spread(elements, *rest, arity, seen),
+                }
+            }
+            HirPat::TupleStruct { elements, rest, .. } => {
+                let owner = self.results.pat_owners[pat];
+                let arity = self.field_count(owner);
+                let subpatterns = self.spread(elements, *rest, arity, seen);
+                self.owner_pat(owner, ty, subpatterns)
+            }
+            HirPat::Struct { fields, .. } => {
+                let owner = self.results.pat_owners[pat];
+                let subpatterns = fields
+                    .iter()
+                    .map(|field| FieldPat {
+                        field: self.field_index(owner, &field.name),
+                        pattern: self.pat(field.pat, seen),
+                    })
+                    .collect();
+                self.owner_pat(owner, ty, subpatterns)
+            }
+            HirPat::Path(expr) => match self.results.pat_owners.get(pat) {
+                Some(&owner) => self.owner_pat(owner, ty, Vec::new()),
+                None => PatKind::Constant {
+                    value: self.const_value(*expr, ty),
+                },
+            },
+            HirPat::Lit(expr) => PatKind::Constant {
+                value: self.const_value(*expr, ty),
+            },
+            HirPat::Range {
+                start,
+                end,
+                inclusive,
+            } => PatKind::Range {
+                lo: start.map(|e| self.const_value(e, ty)),
+                hi: end.map(|e| self.const_value(e, ty)),
+                inclusive: *inclusive,
+            },
+            HirPat::Ref { pat: inner, .. } => PatKind::Deref {
+                subpattern: Box::new(self.pat(*inner, seen)),
+            },
+            HirPat::Slice {
+                prefix,
+                rest,
+                suffix,
+            } => {
+                let prefix = prefix.iter().map(|&p| self.pat(p, seen)).collect();
+                let slice = rest.map(|p| Box::new(self.pat(p, seen)));
+                let suffix = suffix.iter().map(|&p| self.pat(p, seen)).collect();
+                match self.cx.interner.kind(ty) {
+                    TyKind::Array(..) => PatKind::Array {
+                        prefix,
+                        slice,
+                        suffix,
+                    },
+                    _ => PatKind::Slice {
+                        prefix,
+                        slice,
+                        suffix,
+                    },
+                }
+            }
+            HirPat::Or(alternatives) => PatKind::Or {
+                pats: alternatives.iter().map(|&p| self.pat(p, seen)).collect(),
+            },
+        }
+    }
+
+    /// The fields of a tuple pattern with `..` at `rest`, numbered by the
+    /// field each matches.
+    fn spread(
+        &mut self,
+        elements: &[PatId],
+        rest: Option<usize>,
+        arity: usize,
+        seen: &mut HashSet<LocalId>,
+    ) -> Vec<FieldPat> {
+        let split = rest.unwrap_or(elements.len());
+        let skipped = arity - elements.len();
+        elements
+            .iter()
+            .enumerate()
+            .map(|(position, &element)| FieldPat {
+                field: if position < split {
+                    position
+                } else {
+                    position + skipped
+                },
+                pattern: self.pat(element, seen),
+            })
+            .collect()
+    }
+
+    fn owner_pat(&mut self, owner: FieldOwner, ty: Ty, subpatterns: Vec<FieldPat>) -> PatKind {
+        match owner {
+            FieldOwner::Struct(_) => PatKind::Leaf { subpatterns },
+            FieldOwner::Variant(variant) => {
+                let TyKind::Adt(_, substs) = self.cx.interner.kind(ty) else {
+                    unreachable!("a variant pattern has an enum type")
+                };
+                PatKind::Variant {
+                    variant,
+                    substs: *substs,
+                    subpatterns,
+                }
+            }
+        }
+    }
+
+    /// The value of a literal, negated literal or constant (whose
+    /// initializer type checking made sure is a literal) in a pattern.
+    fn const_value(&self, expr: HirExprId, ty: Ty) -> ConstValue {
+        let body = self.body;
+        match &body.exprs[expr] {
+            HirExpr::Path(PathExpr::Item(path)) => {
+                let id = match self.results.assoc_values.get(expr) {
+                    Some(AssocValue::Const(id)) => *id,
+                    _ => match body.path_res(path).map(|res| res.base) {
+                        Some(Res::Def(DefId::Const(id))) => id,
+                        other => unreachable!("a constant pattern resolved to {other:?}"),
+                    },
+                };
+                let const_body = &self.bodies[&BodyOwner::Const(id)];
+                literal_value(const_body, const_body.root, ty, &self.cx.interner)
+            }
+            _ => literal_value(body, expr, ty, &self.cx.interner),
+        }
+    }
+}
+
+/// The value of literal `expr` (or a negated one) of type `ty`.
+fn literal_value(
+    body: &bluing_hir::body::Body,
+    expr: HirExprId,
+    ty: Ty,
+    interner: &bluing_ty::ty::Interner,
+) -> ConstValue {
+    let (lit, neg) = match &body.exprs[expr] {
+        HirExpr::Literal(lit) => (lit, false),
+        HirExpr::Unary {
+            op: UnaryOp::Neg,
+            expr: inner,
+        } => match &body.exprs[*inner] {
+            HirExpr::Literal(lit) => (lit, true),
+            other => unreachable!("a negated pattern constant {other:?}"),
+        },
+        // A block or parentheses around the literal of a constant.
+        HirExpr::Block(block) if block.stmts.is_empty() && block.tail.is_some() => {
+            return literal_value(body, block.tail.expect("checked above"), ty, interner);
+        }
+        other => unreachable!("a pattern constant {other:?}"),
+    };
+    match lit {
+        Literal::Bool(value) => ConstValue::Bool(*value),
+        Literal::Char(c) => ConstValue::Char(*c),
+        Literal::Byte(b) => ConstValue::Int(u128::from(*b)),
+        Literal::Int { value, .. } => {
+            let bits = match interner.kind(ty) {
+                TyKind::Int(int) => layout::int_bits(*int),
+                TyKind::Uint(uint) => layout::uint_bits(*uint),
+                other => unreachable!("an integer pattern of type {other:?}"),
+            };
+            let value = if neg { value.wrapping_neg() } else { *value };
+            let mask = if bits == 128 {
+                u128::MAX
+            } else {
+                (1 << bits) - 1
+            };
+            ConstValue::Int(value & mask)
+        }
+        Literal::Float { text, .. } => ConstValue::Float(if neg {
+            format!("-{text}")
+        } else {
+            text.clone()
+        }),
+        Literal::Str(s) => ConstValue::Str(s.clone()),
+        Literal::ByteStr(bytes) => ConstValue::ByteStr(bytes.clone()),
+    }
+}

@@ -574,9 +574,34 @@ as a debug build), so that a script behaves the same however it is built.
 
 In parts, each complete for what it covers:
 
-1. **THIR and region scopes.** The scope tree rustc computes from HIR
-   (blocks, statements, the temporaries of each expression and which of
+1. *(done)* **THIR and region scopes.** The scope tree rustc computes from
+   HIR (blocks, statements, the temporaries of each expression and which of
    them live longer: `let x = &temp();`), and THIR built from typed bodies.
+   - Region scopes (`bluing-mir/src/scope/`) follow rustc 1.98's region
+     resolution for edition 2024: destruction scopes for statements, block
+     tails, branches, arms and conditions (a condition that is not a let
+     chain gets rustc's `DropTemps` scope), `if let` scrutinees living
+     through the `then` branch, and extended temporaries (`&temp` and
+     `ref` bindings in `let` initializers, through struct, tuple, array and
+     tuple constructor fields, casts, block tails, `if` and `match`
+     branches; to the end of the program in constants). Borrow checking
+     will verify them against rustc's fixtures in milestone 5.
+   - THIR (`bluing-mir/src/thir/`) mirrors rustc's: adjustments as
+     expressions (overloaded dereferences as calls of `Deref::deref` and
+     `deref_mut`), method calls and overloaded operators, indexing and
+     dereferences as calls, constructor calls and unit structs as
+     aggregates, statics as dereferences of references to them, scope
+     wrappers, and patterns with the dereferences of default binding modes.
+     User type annotations (rustc's `AscribeUserType`), which only borrow
+     checking needs, come with it in milestone 5.
+   - Type checking now does what rustc's does where THIR shows it: a
+     block's tail is the coercion site of its value; a reference taken by
+     value as a method receiver is reborrowed (`&*r`); branches without an
+     expected type coerce to a fresh type variable, which falls back to `!`
+     when only values of type `!` flowed into it (edition 2024); `while` is
+     desugared as rustc does; each automatic dereference records its type,
+     automatic `&mut` borrows whether they are two-phase, and struct
+     updates their field types.
 2. **MIR building** for everything type checking supports: locals, places
    and temporaries with their storage, operators with overflow and bounds
    checks, control flow, calls, `match` lowered to a decision tree with

@@ -10,54 +10,54 @@ use crate::coerce::CoerceMany;
 use crate::fn_ctxt::{Breakable, Expectation, FnCtxt};
 
 impl FnCtxt<'_, '_> {
-    pub fn check_block(&mut self, block: &Block, expected: Expectation) -> Ty {
+    /// Checks block expression `expr`. As in rustc, the block's value (its
+    /// tail, or the `()` of a block without one, and for a labeled block
+    /// the values of its `break`s) coerces to the expected type inside the
+    /// block, so the tail is the coercion site.
+    pub fn check_block(&mut self, expr: ExprId, block: &Block, expected: Expectation) -> Ty {
         let outer_unsafe = self.in_unsafe;
         self.in_unsafe |= block.is_unsafe;
-        let ty = match block.target {
-            Some(target) => self.check_labeled_block(block, target, expected),
-            None => self.check_block_contents(block, expected),
-        };
-        self.in_unsafe = outer_unsafe;
-        ty
-    }
-
-    fn check_block_contents(&mut self, block: &Block, expected: Expectation) -> Ty {
         let outer = std::mem::replace(&mut self.diverges, false);
+        let coerce = CoerceMany::new(self, expected.only_has_type());
+        let mut coerce = match block.target {
+            Some(target) => {
+                self.breakables.push(Breakable {
+                    target,
+                    coerce: Some(coerce),
+                    may_break: false,
+                });
+                None
+            }
+            None => Some(coerce),
+        };
         for stmt in &block.stmts {
             self.check_stmt(stmt);
         }
-        let ty = match block.tail {
-            Some(tail) => self.check_expr_with(tail, expected),
-            // A block that always diverges before its end has type `!`.
-            None if self.diverges => self.intern(TyKind::Never),
-            None => self.cx.interner.unit(),
-        };
-        self.diverges |= outer;
-        ty
-    }
-
-    fn check_labeled_block(
-        &mut self,
-        block: &Block,
-        target: BreakTarget,
-        expected: Expectation,
-    ) -> Ty {
-        let outer = self.diverges;
-        self.breakables.push(Breakable {
-            target,
-            coerce: Some(CoerceMany::new(expected.only_has_type())),
-            may_break: false,
-        });
-        let ty = self.check_block_contents(block, expected);
-        let inner_diverges = self.diverges;
-        let breakable = self.breakables.pop().expect("pushed above");
-        let mut coerce = breakable.coerce.expect("labeled blocks collect values");
-        let range = match block.tail {
-            Some(tail) => self.expr_range(tail),
-            None => self.expr_range(self.body.break_targets[target.0 as usize]),
-        };
-        coerce.push(self, block.tail, ty, range);
-        self.diverges = outer || (inner_diverges && !breakable.may_break);
+        let tail_ty = block.tail.map(|tail| self.check_expr_with(tail, expected));
+        let mut may_break = false;
+        if block.target.is_some() {
+            let breakable = self.breakables.pop().expect("pushed above");
+            may_break = breakable.may_break;
+            coerce = breakable.coerce;
+        }
+        let mut coerce = coerce.expect("blocks collect their value");
+        match (block.tail, tail_ty) {
+            (Some(tail), Some(ty)) => {
+                let range = self.expr_range(tail);
+                coerce.push(self, Some(tail), ty, range);
+            }
+            // Without a tail, a block whose end is reached has the value
+            // `()`; one that always diverges has none.
+            _ if !self.diverges => {
+                let unit = self.cx.interner.unit();
+                let range = self.expr_range(expr);
+                coerce.push(self, None, unit, range);
+            }
+            _ => {}
+        }
+        // A `break` out of the block reaches its end.
+        self.diverges = outer || (self.diverges && !may_break);
+        self.in_unsafe = outer_unsafe;
         coerce.complete(self)
     }
 
@@ -97,7 +97,9 @@ impl FnCtxt<'_, '_> {
                 if let Some(else_branch) = *else_branch {
                     let outer = self.diverges;
                     let else_ty = self.check_expr(else_branch);
-                    if !matches!(self.kind(else_ty), TyKind::Never | TyKind::Error) {
+                    // The block's type must be `!` (an unknown one becomes it).
+                    let never = self.intern(TyKind::Never);
+                    if !self.unify(else_ty, never) && !matches!(self.kind(else_ty), TyKind::Error) {
                         let range = self.expr_range(else_branch);
                         let message = format!(
                             "`else` clause of `let...else` does not diverge: expected `!`, found `{}`",
@@ -149,7 +151,7 @@ impl FnCtxt<'_, '_> {
                 unit
             }
             Some(else_branch) => {
-                let mut coerce = CoerceMany::new(expected.only_has_type());
+                let mut coerce = CoerceMany::new(self, expected.only_has_type());
                 let expected = self.adjust_for_branches(expected);
                 let then_ty = self.check_expr_with(then_branch, expected);
                 let then_diverges = std::mem::replace(&mut self.diverges, false);
@@ -175,7 +177,7 @@ impl FnCtxt<'_, '_> {
         let outer = self.diverges;
         // Only a `loop` gives `break` a value; a `while` loop is `()`.
         let coerce = match source {
-            LoopSource::Loop => Some(CoerceMany::new(expected.only_has_type())),
+            LoopSource::Loop => Some(CoerceMany::new(self, expected.only_has_type())),
             LoopSource::While => None,
         };
         self.breakables.push(Breakable {
@@ -210,10 +212,7 @@ impl FnCtxt<'_, '_> {
             .expect("lowering resolved the break target to an enclosing loop or block");
         let coerce = self.breakables[index].coerce.take();
         if let Some(mut coerce) = coerce {
-            let expected = match coerce.target() {
-                Some(ty) => Expectation::Has(ty),
-                None => Expectation::None,
-            };
+            let expected = Expectation::Has(coerce.target());
             match value {
                 Some(value) => {
                     let ty = self.check_expr_with(value, expected);

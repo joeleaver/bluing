@@ -212,8 +212,9 @@ impl FnCtxt<'_, '_> {
             (Class::NonPrimitive, _) | (_, Class::NonPrimitive) => {
                 let (lang, method) = op_trait(op, assign);
                 if assign {
-                    self.results.adjustments.entry(lhs).or_default().borrow =
-                        Some(AutoBorrow::Ref(bluing_ty::ty::Mutability::Mut));
+                    let adjustment = self.results.adjustments.entry(lhs).or_default();
+                    adjustment.borrow = Some(AutoBorrow::Ref(bluing_ty::ty::Mutability::Mut));
+                    adjustment.two_phase = true;
                 }
                 return self
                     .overloaded_call(expr, &lang, &method, lhs_ty, Some(rhs_ty))

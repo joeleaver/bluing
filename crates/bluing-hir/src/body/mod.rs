@@ -15,6 +15,7 @@ mod lower;
 mod pat;
 mod pat_list;
 mod resolve;
+mod walk;
 
 pub use literal::{FloatSuffix, IntSuffix, Literal, LiteralError, lower_literal};
 

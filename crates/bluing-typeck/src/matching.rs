@@ -25,7 +25,7 @@ impl FnCtxt<'_, '_> {
             self.diverges = true;
             return self.intern(TyKind::Never);
         }
-        let mut coerce = CoerceMany::new(expected.only_has_type());
+        let mut coerce = CoerceMany::new(self, expected.only_has_type());
         let expected = self.adjust_for_branches(expected);
         let mut all_diverge = true;
         for arm in arms {

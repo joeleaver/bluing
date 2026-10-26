@@ -14,18 +14,24 @@ use super::Coercion;
 use crate::fn_ctxt::FnCtxt;
 use crate::results::PointerCoercion;
 
-/// Collects values that must all coerce to one type. Values of type `!`
-/// coerce to anything and do not decide the type.
+/// Collects values that must all coerce to one type: the expected type,
+/// or, without one, a fresh type variable (as in rustc), which the first
+/// value decides. A value of type `!` coerces to it without deciding it;
+/// if nothing decides it, it falls back to `!`.
 pub struct CoerceMany {
-    expected: Option<Ty>,
-    /// The common type of the values so far.
+    expected: Ty,
+    /// The common type of the values so far, once one was pushed.
     merged: Option<Ty>,
-    /// The values pushed so far, but those of type `!`.
+    /// The values pushed so far.
     exprs: Vec<ExprId>,
 }
 
 impl CoerceMany {
-    pub fn new(expected: Option<Ty>) -> Self {
+    pub fn new(fcx: &mut FnCtxt<'_, '_>, expected: Option<Ty>) -> Self {
+        let expected = match expected {
+            Some(ty) => ty,
+            None => fcx.new_var(),
+        };
         CoerceMany {
             expected,
             merged: None,
@@ -33,9 +39,10 @@ impl CoerceMany {
         }
     }
 
-    /// The type values must coerce to, if it is decided yet.
-    pub fn target(&self) -> Option<Ty> {
-        self.merged.or(self.expected)
+    /// The type values coerce to: the common type so far, or the expected
+    /// one.
+    pub fn target(&self) -> Ty {
+        self.merged.unwrap_or(self.expected)
     }
 
     /// Adds the value of `expr`, or an implicit value (such as the `()` of a
@@ -47,40 +54,29 @@ impl CoerceMany {
         ty: Ty,
         range: TextRange,
     ) {
-        if matches!(fcx.kind(ty), TyKind::Never) {
-            if let Some(expr) = expr {
-                fcx.coerce(expr, ty, ty);
-            }
-            return;
-        }
+        let target = self.target();
         let Some(expr) = expr else {
-            match self.target() {
-                Some(target) => {
-                    fcx.demand_eq(range, target, ty);
-                }
-                None => self.merged = Some(ty),
-            }
+            fcx.demand_eq(range, target, ty);
+            self.merged = Some(target);
             return;
         };
-        let merged = match (self.merged, self.expected) {
-            (None, Some(expected)) => {
-                fcx.coerce(expr, ty, expected);
-                expected
-            }
-            (None, None) => ty,
-            (Some(merged), _) => match fcx.coercion_lub(&self.exprs, merged, expr, ty) {
+        let merged = if self.merged.is_none() {
+            fcx.coerce(expr, ty, target);
+            target
+        } else {
+            match fcx.coercion_lub(&self.exprs, target, expr, ty) {
                 Some(lub) => lub,
                 None => {
-                    fcx.demand_eq(fcx.coercion_range(expr), merged, ty);
-                    merged
+                    fcx.demand_eq(fcx.coercion_range(expr), target, ty);
+                    target
                 }
-            },
+            }
         };
         self.merged = Some(merged);
         self.exprs.push(expr);
     }
 
-    /// The combined type: `!` if every value was `!` (or there were none).
+    /// The combined type: `!` if there were no values.
     pub fn complete(self, fcx: &mut FnCtxt<'_, '_>) -> Ty {
         match self.merged {
             Some(merged) => merged,
@@ -114,6 +110,7 @@ impl FnCtxt<'_, '_> {
         for &expr in prev {
             let unadjusted = match self.results.adjustments.get(expr).cloned() {
                 None => true,
+                Some(adjustment) if adjustment.never_to_any => true,
                 Some(adjustment) => {
                     let ty = self.results.expr_tys[expr];
                     let kind = self.kind(ty);
@@ -129,7 +126,12 @@ impl FnCtxt<'_, '_> {
             }
         }
         let coercion = self.try_coerce(prev_ty, new_ty, new_range)?;
-        for (index, &expr) in prev.iter().enumerate() {
+        let adjusted: Vec<ExprId> = prev
+            .iter()
+            .copied()
+            .filter(|&expr| !self.is_never_coerced(expr))
+            .collect();
+        for (index, &expr) in adjusted.iter().enumerate() {
             let range = self.coercion_range(expr);
             let mut coercion = coercion.clone();
             // What the coercion requires is required once.
@@ -168,10 +170,22 @@ impl FnCtxt<'_, '_> {
             Coercion::pointer(pointer)
         };
         for &expr in prev {
+            if self.is_never_coerced(expr) {
+                continue;
+            }
             let range = self.coercion_range(expr);
             self.apply_coercion(expr, coercion(prev_sig), pointer, range);
         }
         self.apply_coercion(new, coercion(new_sig), pointer, range);
         Some(pointer)
+    }
+
+    /// Whether `expr` is a value of type `!` coerced to another type, which
+    /// keeps that coercion.
+    fn is_never_coerced(&self, expr: ExprId) -> bool {
+        self.results
+            .adjustments
+            .get(expr)
+            .is_some_and(|adjustment| adjustment.never_to_any)
     }
 }

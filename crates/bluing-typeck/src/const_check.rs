@@ -129,21 +129,16 @@ impl FnCtxt<'_, '_> {
         let Some(adjustment) = self.results.adjustments.get(expr) else {
             return;
         };
-        let derefs = adjustment.derefs.clone();
-        let Some(&(mut ty)) = self.results.expr_tys.get(expr) else {
+        let Some(&first) = self.results.expr_tys.get(expr) else {
             return;
         };
-        for step in derefs {
-            match step {
-                DerefStep::Builtin => match self.cx.interner.kind(ty) {
-                    TyKind::Ref(_, pointee, _) | TyKind::RawPtr(pointee, _) => ty = *pointee,
-                    _ => return,
-                },
-                DerefStep::Overloaded(_) => {
-                    self.report_const_deref(ty, range, context);
-                    return;
-                }
+        let mut ty = first;
+        for deref in adjustment.derefs.clone() {
+            if let DerefStep::Overloaded(_) = deref.step {
+                self.report_const_deref(ty, range, context);
+                return;
             }
+            ty = deref.target;
         }
     }
 

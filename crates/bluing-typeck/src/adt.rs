@@ -300,6 +300,11 @@ impl FnCtxt<'_, '_> {
             }
             Some(base) => {
                 self.check_expr_coercible(base, named.ty);
+                // Every field's type, for the fields taken from the base.
+                let field_tys = (0..field_count)
+                    .map(|index| self.field_ty(named.owner, index, named.substs, range))
+                    .collect();
+                self.results.fru_field_tys.insert(expr, field_tys);
                 // Fields taken from the base must be visible too.
                 for index in (0..field_count).filter(|&i| !seen[i]) {
                     let name = self.field_name(named.owner, index);

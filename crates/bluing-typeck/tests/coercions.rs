@@ -6,14 +6,14 @@ use bluing_hir::body::Expr;
 use bluing_ty::ty::Mutability;
 use bluing_typeck::{Adjustment, AutoBorrow, DerefStep, PointerCoercion};
 
-use support::{let_init, show, with_results};
+use support::{let_init, show, steps, with_results};
 
 fn reborrow(mutability: Mutability) -> (Vec<DerefStep>, Option<AutoBorrow>) {
     (vec![DerefStep::Builtin], Some(AutoBorrow::Ref(mutability)))
 }
 
 fn parts(adjustment: &Adjustment) -> (Vec<DerefStep>, Option<AutoBorrow>) {
-    (adjustment.derefs.clone(), adjustment.borrow)
+    (steps(adjustment), adjustment.borrow)
 }
 
 #[test]
@@ -42,10 +42,16 @@ fn deref_coercions_record_each_dereference() {
             fn deref_mut(&mut self) -> &mut u8 { &mut self.0 }
         }
         pub fn f(b: &&B, m: &mut B) { let _a: &u8 = b; let _b: &mut u8 = m; }";
-    with_results(text, "f", |_, body, results| {
+    with_results(text, "f", |cx, body, results| {
         let shared = &results.adjustments[let_init(body, 0)];
+        let targets: Vec<String> = shared
+            .derefs
+            .iter()
+            .map(|deref| show(cx, deref.target))
+            .collect();
+        assert_eq!(targets, ["&B", "B", "u8"]);
         assert_eq!(
-            shared.derefs,
+            steps(shared),
             [
                 DerefStep::Builtin,
                 DerefStep::Builtin,
@@ -54,7 +60,7 @@ fn deref_coercions_record_each_dereference() {
         );
         let unique = &results.adjustments[let_init(body, 1)];
         assert_eq!(
-            unique.derefs,
+            steps(unique),
             [DerefStep::Builtin, DerefStep::Overloaded(Mutability::Mut)]
         );
         assert_eq!(unique.borrow, Some(AutoBorrow::Ref(Mutability::Mut)));

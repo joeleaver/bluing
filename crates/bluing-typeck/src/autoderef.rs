@@ -8,7 +8,7 @@ use bluing_ty::predicates::Predicate;
 use bluing_ty::ty::{AliasTy, GenericArg, InferTy, Mutability, Ty, TyKind};
 
 use crate::fn_ctxt::FnCtxt;
-use crate::results::DerefStep;
+use crate::results::{AutoDeref, DerefStep};
 
 /// How many dereferences autoderef tries, as rustc's recursion limit.
 pub const LIMIT: usize = 128;
@@ -97,7 +97,10 @@ impl FnCtxt<'_, '_> {
             if let DerefStep::Overloaded(_) = how {
                 self.require_lang(window[0].ty, "deref", range);
             }
-            derefs.push(how);
+            derefs.push(AutoDeref {
+                step: how,
+                target: window[1].ty,
+            });
         }
         if !derefs.is_empty() {
             self.results.adjustments.entry(expr).or_default().derefs = derefs;
@@ -112,16 +115,12 @@ impl FnCtxt<'_, '_> {
         };
         let mut ty = steps_from;
         let mut derefs = adjustment.derefs.clone();
-        for step in &mut derefs {
-            if let DerefStep::Overloaded(_) = step {
+        for deref in &mut derefs {
+            if let DerefStep::Overloaded(_) = deref.step {
                 self.require_lang(ty, "deref_mut", range);
-                *step = DerefStep::Overloaded(Mutability::Mut);
+                deref.step = DerefStep::Overloaded(Mutability::Mut);
             }
-            let steps = self.autoderef(ty, range);
-            ty = match steps.get(1) {
-                Some(next) => next.ty,
-                None => break,
-            };
+            ty = deref.target;
         }
         self.results.adjustments.entry(expr).or_default().derefs = derefs;
     }

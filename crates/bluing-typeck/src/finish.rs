@@ -38,6 +38,15 @@ impl FnCtxt<'_, '_> {
             }
         }
 
+        // A type variable only values of type `!` flowed into is `!`
+        // (edition 2024's fallback).
+        for var in std::mem::take(&mut self.diverging_vars) {
+            if let TyKind::Infer(InferTy::Ty(_)) = self.kind(var) {
+                let never = self.intern(TyKind::Never);
+                self.unify(var, never);
+            }
+        }
+
         // What the fallback decided may let more obligations be proved.
         self.select_obligations();
         // Casts are checked once the types are known, as in rustc.
@@ -151,15 +160,28 @@ impl FnCtxt<'_, '_> {
             let tys = tys.into_iter().map(|ty| self.final_ty(ty)).collect();
             self.results.pat_adjustments.insert(pat, tys);
         }
-        let coerced: Vec<_> = self
+        let fru: Vec<_> = self
+            .results
+            .fru_field_tys
+            .iter()
+            .map(|(e, tys)| (e, tys.clone()))
+            .collect();
+        for (expr, tys) in fru {
+            let tys = tys.into_iter().map(|ty| self.final_ty(ty)).collect();
+            self.results.fru_field_tys.insert(expr, tys);
+        }
+        let adjusted: Vec<_> = self
             .results
             .adjustments
             .iter()
-            .filter_map(|(e, adjustment)| Some((e, adjustment.target?)))
+            .map(|(e, adjustment)| (e, adjustment.clone()))
             .collect();
-        for (expr, target) in coerced {
-            let target = self.final_ty(target);
-            self.results.adjustments[expr].target = Some(target);
+        for (expr, mut adjustment) in adjusted {
+            for deref in &mut adjustment.derefs {
+                deref.target = self.final_ty(deref.target);
+            }
+            adjustment.target = adjustment.target.map(|ty| self.final_ty(ty));
+            self.results.adjustments.insert(expr, adjustment);
         }
 
         self.check_literals();

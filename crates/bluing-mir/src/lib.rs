@@ -1,0 +1,7 @@
+//! THIR, MIR and building MIR from type-checked bodies, as rustc builds
+//! them: region scopes from the body's HIR, then THIR (a tree in which
+//! everything type checking decided is explicit), then MIR. See "Milestone
+//! 4" in DESIGN.md.
+
+pub mod scope;
+pub mod thir;

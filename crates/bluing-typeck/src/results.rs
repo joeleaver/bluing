@@ -26,6 +26,9 @@ pub struct TypeckResults {
     pub overloaded: ArenaMap<ExprId, (FnId, Substs)>,
     /// What each `as` cast does.
     pub casts: ArenaMap<ExprId, CastKind>,
+    /// The types of every field of the struct a struct literal with a
+    /// base (`..base`) builds.
+    pub fru_field_tys: ArenaMap<ExprId, Vec<Ty>>,
     /// The struct or variant each struct literal builds.
     pub struct_owners: ArenaMap<ExprId, FieldOwner>,
     /// How each binding binds its value.
@@ -63,8 +66,13 @@ pub enum AssocValue {
 /// `!` to the expected type.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Adjustment {
-    pub derefs: Vec<DerefStep>,
+    pub derefs: Vec<AutoDeref>,
     pub borrow: Option<AutoBorrow>,
+    /// Whether a mutable `borrow` is two-phase, as rustc makes the
+    /// borrows of method receivers, of the operands of overloaded compound
+    /// assignments and the reborrows of call arguments: activated only when
+    /// the call happens.
+    pub two_phase: bool,
     pub pointer: Vec<PointerCoercion>,
     pub never_to_any: bool,
     /// The type after the adjustments, when a coercion changed the type.
@@ -120,7 +128,14 @@ pub enum CastKind {
     ArrayPtr,
 }
 
-/// One automatic dereference.
+/// One automatic dereference, and the type it gives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AutoDeref {
+    pub step: DerefStep,
+    pub target: Ty,
+}
+
+/// How a value is dereferenced.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DerefStep {
     /// Of a reference or raw pointer.

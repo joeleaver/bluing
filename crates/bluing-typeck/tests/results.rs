@@ -5,9 +5,9 @@ mod support;
 use bluing_hir::body::{Expr, Pat, Stmt};
 use bluing_hir::resolve::FieldOwner;
 use bluing_ty::ty::Mutability;
-use bluing_typeck::{Adjustment, AssocValue, AutoBorrow, BindingMode, DerefStep};
+use bluing_typeck::{AssocValue, AutoBorrow, BindingMode, DerefStep};
 
-use support::{let_init, show, with_results};
+use support::{let_init, show, steps, with_results};
 
 #[test]
 fn literals_take_their_type_from_use_or_fall_back() {
@@ -41,13 +41,11 @@ fn method_calls_record_the_method_and_receiver_adjustment() {
         let Expr::MethodCall { receiver, .. } = &body.exprs[call] else {
             panic!("a method call");
         };
-        // `r: &P` already has the receiver type `&P`: no adjustment.
-        let adjustment = results
-            .adjustments
-            .get(*receiver)
-            .cloned()
-            .unwrap_or_default();
-        assert_eq!(adjustment, Adjustment::default());
+        // `r: &P` already has the receiver type `&P`; it is reborrowed
+        // (`&*r`), as in rustc, so the call does not move it.
+        let adjustment = &results.adjustments[*receiver];
+        assert_eq!(steps(adjustment), [DerefStep::Builtin]);
+        assert_eq!(adjustment.borrow, Some(AutoBorrow::Ref(Mutability::Not)));
         // `p.bump()` borrows `p` mutably.
         let Expr::Block(block) = &body.exprs[body.root] else {
             unreachable!()
@@ -76,7 +74,7 @@ fn field_access_through_references_records_derefs() {
             panic!("a field access")
         };
         assert_eq!(
-            results.adjustments[*base].derefs,
+            steps(&results.adjustments[*base]),
             [DerefStep::Builtin, DerefStep::Builtin]
         );
     });
@@ -91,7 +89,16 @@ fn diverging_branches_coerce_to_the_other_branch() {
         let Expr::If { then_branch, .. } = &body.exprs[if_expr] else {
             panic!("an if")
         };
-        assert!(results.adjustments[*then_branch].never_to_any);
+        // The branch's value, its tail, is where `!` becomes `u8`.
+        let Expr::Block(block) = &body.exprs[*then_branch] else {
+            panic!("a block")
+        };
+        let tail = block.tail.expect("a tail");
+        assert!(results.adjustments[tail].never_to_any);
+        assert_eq!(
+            show(cx, results.adjustments[tail].target.expect("a coercion")),
+            "u8"
+        );
     });
 }
 
@@ -304,7 +311,7 @@ fn overloaded_operators_record_their_trait_methods() {
             panic!("a field access");
         };
         assert_eq!(
-            results.adjustments[*base].derefs,
+            steps(&results.adjustments[*base]),
             [DerefStep::Overloaded(Mutability::Not)]
         );
         assert_eq!(show(cx, results.expr_tys[field]), "i32");

@@ -34,8 +34,8 @@ mod unsafety;
 mod wf;
 
 pub use results::{
-    Adjustment, AssocValue, AutoBorrow, BindingMode, CastKind, DerefStep, PointerCoercion,
-    TypeckResults,
+    Adjustment, AssocValue, AutoBorrow, AutoDeref, BindingMode, CastKind, DerefStep,
+    PointerCoercion, TypeckResults,
 };
 
 use std::collections::BTreeMap;

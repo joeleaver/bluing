@@ -1,5 +1,8 @@
 //! Type checks small scripts for the tests.
 
+// Each test binary uses only some of the helpers.
+#![allow(dead_code)]
+
 use std::collections::BTreeMap;
 
 use bluing_hir::body::{BodyOwner, Expr, ExprId, Stmt};
@@ -86,4 +89,9 @@ pub fn let_init(body: &bluing_hir::body::Body, index: usize) -> ExprId {
 
 pub fn show(cx: &TyCx<'_>, ty: Ty) -> String {
     cx.display(ty, None)
+}
+
+/// The kinds of an adjustment's dereferences.
+pub fn steps(adjustment: &bluing_typeck::Adjustment) -> Vec<bluing_typeck::DerefStep> {
+    adjustment.derefs.iter().map(|deref| deref.step).collect()
 }

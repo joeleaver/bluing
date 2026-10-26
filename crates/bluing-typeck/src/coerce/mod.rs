@@ -18,7 +18,7 @@ use bluing_ty::ty::{CallableId, FnSig, InferTy, Mutability, Region, Ty, TyKind};
 pub use many::CoerceMany;
 
 use crate::fn_ctxt::FnCtxt;
-use crate::results::{Adjustment, AutoBorrow, DerefStep, PointerCoercion};
+use crate::results::{Adjustment, AutoBorrow, AutoDeref, DerefStep, PointerCoercion};
 
 /// How a coercion converts a value, and the `Deref` or `DerefMut` impls
 /// its overloaded dereferences use (the type dereferenced and the lang
@@ -51,9 +51,17 @@ impl Coercion {
     pub fn is_reborrow_of(&self, ty: TyKind) -> bool {
         let a = &self.adjustment;
         match (a.derefs.as_slice(), a.borrow, a.pointer.is_empty(), ty) {
-            ([DerefStep::Builtin], Some(AutoBorrow::Ref(m)), true, TyKind::Ref(_, _, from)) => {
-                m == from
-            }
+            (
+                [
+                    AutoDeref {
+                        step: DerefStep::Builtin,
+                        ..
+                    },
+                ],
+                Some(AutoBorrow::Ref(m)),
+                true,
+                TyKind::Ref(_, _, from),
+            ) => m == from,
             _ => false,
         }
     }
@@ -110,6 +118,11 @@ impl FnCtxt<'_, '_> {
             return Some(Coercion::default());
         }
         if let TyKind::Never = a_kind {
+            // A variable `!` flows into falls back to `!` if nothing else
+            // decides it.
+            if let TyKind::Infer(InferTy::Ty(_)) = b_kind {
+                self.diverging_vars.push(b);
+            }
             let mut coercion = Coercion::default();
             coercion.adjustment.never_to_any = true;
             return Some(coercion);
@@ -168,7 +181,10 @@ impl FnCtxt<'_, '_> {
         let coercion = if is_ref {
             Coercion {
                 adjustment: Adjustment {
-                    derefs: vec![DerefStep::Builtin],
+                    derefs: vec![AutoDeref {
+                        step: DerefStep::Builtin,
+                        target: pointee,
+                    }],
                     borrow: Some(AutoBorrow::RawPtr(to)),
                     ..Adjustment::default()
                 },
@@ -221,7 +237,10 @@ impl FnCtxt<'_, '_> {
                 }
                 DerefStep::Builtin => DerefStep::Builtin,
             };
-            derefs.push(how);
+            derefs.push(AutoDeref {
+                step: how,
+                target: next,
+            });
             ty = next;
             let candidate = self.intern(TyKind::Ref(Region::Erased, ty, to));
             if self.unify_or_rollback(candidate, b) {

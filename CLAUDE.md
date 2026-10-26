@@ -22,12 +22,13 @@ decisions and the roadmap; update it when a decision changes.
 ## Where things stand
 
 The roadmap in DESIGN.md marks what is done. As of 2026-10-26: milestones 1
-to 3 are done; **next is milestone 4: MIR, constant evaluation (on MIR,
-moved there from 3d) and wasm codegen**. Until then Bluing accepts
-programs rustc rejects only through constant evaluation; DESIGN.md lists
-them. The trait solver is `crates/bluing-typeck/src/traits/`; operators
-are `ops.rs` and `ops_overloaded.rs` there, coercions `coerce/`, casts
-`cast.rs`, const checking `const_check.rs`. Derives generate impl source in
+to 3 and part 1 of milestone 4 (THIR and region scopes, in `bluing-mir`)
+are done; **next is part 2, MIR building** ("Milestone 4" in DESIGN.md).
+Until constant evaluation (part 3) Bluing accepts programs rustc rejects
+only through constant evaluation; DESIGN.md lists them. The trait solver
+is `crates/bluing-typeck/src/traits/`; operators are `ops.rs` and
+`ops_overloaded.rs` there, coercions `coerce/`, casts `cast.rs`, const
+checking `const_check.rs`. Derives generate impl source in
 `crates/bluing-hir/src/lower/derive/`. `std`'s generated impls come from
 `crates/bluing-std/build/generate.rs`.
 
@@ -44,6 +45,9 @@ are `ops.rs` and `ops_overloaded.rs` there, coercions `coerce/`, casts
    checking of bodies (`pat/` for patterns, `traits/` for the trait
    solver), then exhaustiveness and refutability on the final types
    (`exhaustive/`).
+5. `bluing-mir`: region scopes (`scope/`) and THIR (`thir/`) of each body
+   (only its tests build them until MIR building, which comes next, joins
+   the driver).
 
 `bluing-std` embeds the standard library's Bluing sources; `bluing-base`
 holds file ids and the one list of diagnostic codes.

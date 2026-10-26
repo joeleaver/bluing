@@ -29,7 +29,7 @@ impl FnCtxt<'_, '_> {
             Expr::Literal(literal) => self.check_literal(expr, literal, expected),
             Expr::Path(PathExpr::Local(local)) => self.local_ty(*local),
             Expr::Path(PathExpr::Item(path)) => self.check_value_path(expr, path),
-            Expr::Block(block) => self.check_block(block, expected),
+            Expr::Block(block) => self.check_block(expr, block, expected),
             Expr::If {
                 condition,
                 then_branch,
@@ -169,12 +169,9 @@ impl FnCtxt<'_, '_> {
             self.new_var()
         } else {
             let target = self.element_of(expected.hint());
-            let mut coerce = CoerceMany::new(target);
+            let mut coerce = CoerceMany::new(self, target);
+            let hint = Expectation::Has(coerce.target());
             for &element in elements {
-                let hint = match target {
-                    Some(ty) => Expectation::Has(ty),
-                    None => Expectation::None,
-                };
                 let ty = self.check_expr_with(element, hint);
                 let range = self.expr_range(element);
                 coerce.push(self, Some(element), ty, range);
