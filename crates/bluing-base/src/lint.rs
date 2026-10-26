@@ -55,8 +55,13 @@ pub enum Lint {
     /// A binding in a pattern named like a unit variant of the matched
     /// enum (`match e { A => ... }` without `E::`).
     BindingsWithVariantName,
+    /// A dereference of a null pointer (`*(0 as *const u8)`).
+    DerefNullptr,
     /// An attribute in a form rustc once accepted (`#[inline = ".."]`).
     IllFormedAttributeInput,
+    /// A shared reference cast to a mutable raw pointer and written
+    /// through, or to a pointer to more than its allocation.
+    InvalidReferenceCasting,
     /// A default of a function's or impl's type parameter.
     InvalidTypeParamDefault,
     /// A literal out of its type's range.
@@ -73,13 +78,17 @@ pub enum Lint {
     TextDirectionCodepointInLiteral,
     /// An `#[expect(lint)]` whose lint did not fire.
     UnfulfilledLintExpectations,
+    /// A static whose type has no values.
+    UninhabitedStatic,
 }
 
 impl Lint {
-    pub const ALL: [Lint; 10] = [
+    pub const ALL: [Lint; 13] = [
         Lint::AmbiguousAssociatedItems,
         Lint::BindingsWithVariantName,
+        Lint::DerefNullptr,
         Lint::IllFormedAttributeInput,
+        Lint::InvalidReferenceCasting,
         Lint::InvalidTypeParamDefault,
         Lint::OverflowingLiterals,
         Lint::PatternsInFnsWithoutBody,
@@ -87,13 +96,16 @@ impl Lint {
         Lint::TextDirectionCodepointInComment,
         Lint::TextDirectionCodepointInLiteral,
         Lint::UnfulfilledLintExpectations,
+        Lint::UninhabitedStatic,
     ];
 
     pub fn name(self) -> &'static str {
         match self {
             Lint::AmbiguousAssociatedItems => "ambiguous_associated_items",
             Lint::BindingsWithVariantName => "bindings_with_variant_name",
+            Lint::DerefNullptr => "deref_nullptr",
             Lint::IllFormedAttributeInput => "ill_formed_attribute_input",
+            Lint::InvalidReferenceCasting => "invalid_reference_casting",
             Lint::InvalidTypeParamDefault => "invalid_type_param_default",
             Lint::OverflowingLiterals => "overflowing_literals",
             Lint::PatternsInFnsWithoutBody => "patterns_in_fns_without_body",
@@ -101,6 +113,7 @@ impl Lint {
             Lint::TextDirectionCodepointInComment => "text_direction_codepoint_in_comment",
             Lint::TextDirectionCodepointInLiteral => "text_direction_codepoint_in_literal",
             Lint::UnfulfilledLintExpectations => "unfulfilled_lint_expectations",
+            Lint::UninhabitedStatic => "uninhabited_static",
         }
     }
 
@@ -118,7 +131,8 @@ impl Lint {
             Lint::AmbiguousAssociatedItems
             | Lint::IllFormedAttributeInput
             | Lint::InvalidTypeParamDefault
-            | Lint::PatternsInFnsWithoutBody => &["future_incompatible"],
+            | Lint::PatternsInFnsWithoutBody
+            | Lint::UninhabitedStatic => &["future_incompatible"],
             Lint::StaticMutRefs => &["rust_2024_compatibility"],
             _ => &[],
         }

@@ -137,6 +137,19 @@ pub struct Struct {
     pub vis: RawVisibility,
     pub generics: GenericParams,
     pub fields: Fields,
+    pub repr: Repr,
+}
+
+/// The `#[repr(...)]` hints of a struct or enum Bluing supports.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Repr {
+    /// The first `repr` attribute, if there is one.
+    pub range: Option<TextRange>,
+    /// `repr(C)`: fields in order, as C lays them out.
+    pub c: bool,
+    /// `repr(transparent)`: laid out as its one field that is not a
+    /// zero-sized type of alignment 1.
+    pub transparent: bool,
 }
 
 #[derive(Debug)]
@@ -147,6 +160,7 @@ pub struct Enum {
     pub vis: RawVisibility,
     pub generics: GenericParams,
     pub variants: Vec<VariantId>,
+    pub repr: Repr,
 }
 
 #[derive(Debug)]

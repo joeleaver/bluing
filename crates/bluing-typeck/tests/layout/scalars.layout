@@ -1,0 +1,721 @@
+== Bool
+Layout {
+    size: Size(1 bytes),
+    align: AbiAlign {
+        abi: Align(1 bytes),
+    },
+    backend_repr: Scalar(
+        Initialized {
+            value: Int(
+                I8,
+                false,
+            ),
+            valid_range: 0..=1,
+        },
+    ),
+    fields: Primitive,
+    largest_niche: Some(
+        Niche {
+            offset: Size(0 bytes),
+            value: Int(
+                I8,
+                false,
+            ),
+            valid_range: 0..=1,
+        },
+    ),
+    uninhabited: false,
+    variants: Single {
+        index: 0,
+    },
+    max_repr_align: None,
+    unadjusted_abi_align: Align(1 bytes),
+}
+== Char
+Layout {
+    size: Size(4 bytes),
+    align: AbiAlign {
+        abi: Align(4 bytes),
+    },
+    backend_repr: Scalar(
+        Initialized {
+            value: Int(
+                I32,
+                false,
+            ),
+            valid_range: 0..=1114111,
+        },
+    ),
+    fields: Primitive,
+    largest_niche: Some(
+        Niche {
+            offset: Size(0 bytes),
+            value: Int(
+                I32,
+                false,
+            ),
+            valid_range: 0..=1114111,
+        },
+    ),
+    uninhabited: false,
+    variants: Single {
+        index: 0,
+    },
+    max_repr_align: None,
+    unadjusted_abi_align: Align(4 bytes),
+}
+== I8
+Layout {
+    size: Size(1 bytes),
+    align: AbiAlign {
+        abi: Align(1 bytes),
+    },
+    backend_repr: Scalar(
+        Initialized {
+            value: Int(
+                I8,
+                true,
+            ),
+            valid_range: 0..=255,
+        },
+    ),
+    fields: Primitive,
+    largest_niche: None,
+    uninhabited: false,
+    variants: Single {
+        index: 0,
+    },
+    max_repr_align: None,
+    unadjusted_abi_align: Align(1 bytes),
+}
+== U16
+Layout {
+    size: Size(2 bytes),
+    align: AbiAlign {
+        abi: Align(2 bytes),
+    },
+    backend_repr: Scalar(
+        Initialized {
+            value: Int(
+                I16,
+                false,
+            ),
+            valid_range: 0..=65535,
+        },
+    ),
+    fields: Primitive,
+    largest_niche: None,
+    uninhabited: false,
+    variants: Single {
+        index: 0,
+    },
+    max_repr_align: None,
+    unadjusted_abi_align: Align(2 bytes),
+}
+== I32
+Layout {
+    size: Size(4 bytes),
+    align: AbiAlign {
+        abi: Align(4 bytes),
+    },
+    backend_repr: Scalar(
+        Initialized {
+            value: Int(
+                I32,
+                true,
+            ),
+            valid_range: 0..=4294967295,
+        },
+    ),
+    fields: Primitive,
+    largest_niche: None,
+    uninhabited: false,
+    variants: Single {
+        index: 0,
+    },
+    max_repr_align: None,
+    unadjusted_abi_align: Align(4 bytes),
+}
+== Usize
+Layout {
+    size: Size(4 bytes),
+    align: AbiAlign {
+        abi: Align(4 bytes),
+    },
+    backend_repr: Scalar(
+        Initialized {
+            value: Int(
+                I32,
+                false,
+            ),
+            valid_range: 0..=4294967295,
+        },
+    ),
+    fields: Primitive,
+    largest_niche: None,
+    uninhabited: false,
+    variants: Single {
+        index: 0,
+    },
+    max_repr_align: None,
+    unadjusted_abi_align: Align(4 bytes),
+}
+== I64
+Layout {
+    size: Size(8 bytes),
+    align: AbiAlign {
+        abi: Align(8 bytes),
+    },
+    backend_repr: Scalar(
+        Initialized {
+            value: Int(
+                I64,
+                true,
+            ),
+            valid_range: 0..=18446744073709551615,
+        },
+    ),
+    fields: Primitive,
+    largest_niche: None,
+    uninhabited: false,
+    variants: Single {
+        index: 0,
+    },
+    max_repr_align: None,
+    unadjusted_abi_align: Align(8 bytes),
+}
+== U128
+Layout {
+    size: Size(16 bytes),
+    align: AbiAlign {
+        abi: Align(16 bytes),
+    },
+    backend_repr: Scalar(
+        Initialized {
+            value: Int(
+                I128,
+                false,
+            ),
+            valid_range: 0..=340282366920938463463374607431768211455,
+        },
+    ),
+    fields: Primitive,
+    largest_niche: None,
+    uninhabited: false,
+    variants: Single {
+        index: 0,
+    },
+    max_repr_align: None,
+    unadjusted_abi_align: Align(16 bytes),
+}
+== F32
+Layout {
+    size: Size(4 bytes),
+    align: AbiAlign {
+        abi: Align(4 bytes),
+    },
+    backend_repr: Scalar(
+        Initialized {
+            value: Float(
+                F32,
+            ),
+            valid_range: 0..=4294967295,
+        },
+    ),
+    fields: Primitive,
+    largest_niche: None,
+    uninhabited: false,
+    variants: Single {
+        index: 0,
+    },
+    max_repr_align: None,
+    unadjusted_abi_align: Align(4 bytes),
+}
+== F64
+Layout {
+    size: Size(8 bytes),
+    align: AbiAlign {
+        abi: Align(8 bytes),
+    },
+    backend_repr: Scalar(
+        Initialized {
+            value: Float(
+                F64,
+            ),
+            valid_range: 0..=18446744073709551615,
+        },
+    ),
+    fields: Primitive,
+    largest_niche: None,
+    uninhabited: false,
+    variants: Single {
+        index: 0,
+    },
+    max_repr_align: None,
+    unadjusted_abi_align: Align(8 bytes),
+}
+== Unit
+Layout {
+    size: Size(0 bytes),
+    align: AbiAlign {
+        abi: Align(1 bytes),
+    },
+    backend_repr: Memory {
+        sized: true,
+    },
+    fields: Arbitrary {
+        offsets: [],
+        in_memory_order: [],
+    },
+    largest_niche: None,
+    uninhabited: false,
+    variants: Single {
+        index: 0,
+    },
+    max_repr_align: None,
+    unadjusted_abi_align: Align(1 bytes),
+}
+== Never
+Layout {
+    size: Size(1 bytes),
+    align: AbiAlign {
+        abi: Align(1 bytes),
+    },
+    backend_repr: Scalar(
+        Initialized {
+            value: Int(
+                I8,
+                false,
+            ),
+            valid_range: 0..=255,
+        },
+    ),
+    fields: Arbitrary {
+        offsets: [
+            Size(0 bytes),
+            Size(1 bytes),
+        ],
+        in_memory_order: [
+            0,
+            1,
+        ],
+    },
+    largest_niche: None,
+    uninhabited: true,
+    variants: Single {
+        index: 0,
+    },
+    max_repr_align: None,
+    unadjusted_abi_align: Align(1 bytes),
+}
+== Empty
+Layout {
+    size: Size(0 bytes),
+    align: AbiAlign {
+        abi: Align(1 bytes),
+    },
+    backend_repr: Memory {
+        sized: true,
+    },
+    fields: Primitive,
+    largest_niche: None,
+    uninhabited: true,
+    variants: Empty,
+    max_repr_align: None,
+    unadjusted_abi_align: Align(1 bytes),
+}
+== Ref
+Layout {
+    size: Size(4 bytes),
+    align: AbiAlign {
+        abi: Align(4 bytes),
+    },
+    backend_repr: Scalar(
+        Initialized {
+            value: Pointer(
+                AddressSpace(
+                    0,
+                ),
+            ),
+            valid_range: 1..=4294967295,
+        },
+    ),
+    fields: Primitive,
+    largest_niche: Some(
+        Niche {
+            offset: Size(0 bytes),
+            value: Pointer(
+                AddressSpace(
+                    0,
+                ),
+            ),
+            valid_range: 1..=4294967295,
+        },
+    ),
+    uninhabited: false,
+    variants: Single {
+        index: 0,
+    },
+    max_repr_align: None,
+    unadjusted_abi_align: Align(4 bytes),
+}
+== RawPtr
+Layout {
+    size: Size(4 bytes),
+    align: AbiAlign {
+        abi: Align(4 bytes),
+    },
+    backend_repr: Scalar(
+        Initialized {
+            value: Pointer(
+                AddressSpace(
+                    0,
+                ),
+            ),
+            valid_range: 0..=4294967295,
+        },
+    ),
+    fields: Primitive,
+    largest_niche: None,
+    uninhabited: false,
+    variants: Single {
+        index: 0,
+    },
+    max_repr_align: None,
+    unadjusted_abi_align: Align(4 bytes),
+}
+== FnPtr
+Layout {
+    size: Size(4 bytes),
+    align: AbiAlign {
+        abi: Align(4 bytes),
+    },
+    backend_repr: Scalar(
+        Initialized {
+            value: Pointer(
+                AddressSpace(
+                    0,
+                ),
+            ),
+            valid_range: 1..=4294967295,
+        },
+    ),
+    fields: Primitive,
+    largest_niche: Some(
+        Niche {
+            offset: Size(0 bytes),
+            value: Pointer(
+                AddressSpace(
+                    0,
+                ),
+            ),
+            valid_range: 1..=4294967295,
+        },
+    ),
+    uninhabited: false,
+    variants: Single {
+        index: 0,
+    },
+    max_repr_align: None,
+    unadjusted_abi_align: Align(4 bytes),
+}
+== SliceRef
+Layout {
+    size: Size(8 bytes),
+    align: AbiAlign {
+        abi: Align(4 bytes),
+    },
+    backend_repr: ScalarPair(
+        Initialized {
+            value: Pointer(
+                AddressSpace(
+                    0,
+                ),
+            ),
+            valid_range: 1..=4294967295,
+        },
+        Initialized {
+            value: Int(
+                I32,
+                false,
+            ),
+            valid_range: 0..=4294967295,
+        },
+    ),
+    fields: Arbitrary {
+        offsets: [
+            Size(0 bytes),
+            Size(4 bytes),
+        ],
+        in_memory_order: [
+            0,
+            1,
+        ],
+    },
+    largest_niche: Some(
+        Niche {
+            offset: Size(0 bytes),
+            value: Pointer(
+                AddressSpace(
+                    0,
+                ),
+            ),
+            valid_range: 1..=4294967295,
+        },
+    ),
+    uninhabited: false,
+    variants: Single {
+        index: 0,
+    },
+    max_repr_align: None,
+    unadjusted_abi_align: Align(4 bytes),
+}
+== StrRef
+Layout {
+    size: Size(8 bytes),
+    align: AbiAlign {
+        abi: Align(4 bytes),
+    },
+    backend_repr: ScalarPair(
+        Initialized {
+            value: Pointer(
+                AddressSpace(
+                    0,
+                ),
+            ),
+            valid_range: 1..=4294967295,
+        },
+        Initialized {
+            value: Int(
+                I32,
+                false,
+            ),
+            valid_range: 0..=4294967295,
+        },
+    ),
+    fields: Arbitrary {
+        offsets: [
+            Size(0 bytes),
+            Size(4 bytes),
+        ],
+        in_memory_order: [
+            0,
+            1,
+        ],
+    },
+    largest_niche: Some(
+        Niche {
+            offset: Size(0 bytes),
+            value: Pointer(
+                AddressSpace(
+                    0,
+                ),
+            ),
+            valid_range: 1..=4294967295,
+        },
+    ),
+    uninhabited: false,
+    variants: Single {
+        index: 0,
+    },
+    max_repr_align: None,
+    unadjusted_abi_align: Align(4 bytes),
+}
+== Array
+Layout {
+    size: Size(6 bytes),
+    align: AbiAlign {
+        abi: Align(2 bytes),
+    },
+    backend_repr: Memory {
+        sized: true,
+    },
+    fields: Array {
+        stride: Size(2 bytes),
+        count: 3,
+    },
+    largest_niche: None,
+    uninhabited: false,
+    variants: Single {
+        index: 0,
+    },
+    max_repr_align: None,
+    unadjusted_abi_align: Align(2 bytes),
+}
+== EmptyArray
+Layout {
+    size: Size(0 bytes),
+    align: AbiAlign {
+        abi: Align(8 bytes),
+    },
+    backend_repr: Memory {
+        sized: true,
+    },
+    fields: Array {
+        stride: Size(8 bytes),
+        count: 0,
+    },
+    largest_niche: None,
+    uninhabited: false,
+    variants: Single {
+        index: 0,
+    },
+    max_repr_align: None,
+    unadjusted_abi_align: Align(8 bytes),
+}
+== Pair
+Layout {
+    size: Size(8 bytes),
+    align: AbiAlign {
+        abi: Align(4 bytes),
+    },
+    backend_repr: ScalarPair(
+        Initialized {
+            value: Int(
+                I8,
+                false,
+            ),
+            valid_range: 0..=255,
+        },
+        Initialized {
+            value: Int(
+                I32,
+                false,
+            ),
+            valid_range: 0..=4294967295,
+        },
+    ),
+    fields: Arbitrary {
+        offsets: [
+            Size(0 bytes),
+            Size(4 bytes),
+        ],
+        in_memory_order: [
+            0,
+            1,
+        ],
+    },
+    largest_niche: None,
+    uninhabited: false,
+    variants: Single {
+        index: 0,
+    },
+    max_repr_align: None,
+    unadjusted_abi_align: Align(4 bytes),
+}
+== Triple
+Layout {
+    size: Size(16 bytes),
+    align: AbiAlign {
+        abi: Align(8 bytes),
+    },
+    backend_repr: Memory {
+        sized: true,
+    },
+    fields: Arbitrary {
+        offsets: [
+            Size(8 bytes),
+            Size(0 bytes),
+            Size(10 bytes),
+        ],
+        in_memory_order: [
+            1,
+            0,
+            2,
+        ],
+    },
+    largest_niche: None,
+    uninhabited: false,
+    variants: Single {
+        index: 0,
+    },
+    max_repr_align: None,
+    unadjusted_abi_align: Align(8 bytes),
+}
+== Bools
+Layout {
+    size: Size(2 bytes),
+    align: AbiAlign {
+        abi: Align(1 bytes),
+    },
+    backend_repr: ScalarPair(
+        Initialized {
+            value: Int(
+                I8,
+                false,
+            ),
+            valid_range: 0..=1,
+        },
+        Initialized {
+            value: Int(
+                I8,
+                false,
+            ),
+            valid_range: 0..=1,
+        },
+    ),
+    fields: Arbitrary {
+        offsets: [
+            Size(0 bytes),
+            Size(1 bytes),
+        ],
+        in_memory_order: [
+            0,
+            1,
+        ],
+    },
+    largest_niche: Some(
+        Niche {
+            offset: Size(0 bytes),
+            value: Int(
+                I8,
+                false,
+            ),
+            valid_range: 0..=1,
+        },
+    ),
+    uninhabited: false,
+    variants: Single {
+        index: 0,
+    },
+    max_repr_align: None,
+    unadjusted_abi_align: Align(1 bytes),
+}
+== Nested
+Layout {
+    size: Size(12 bytes),
+    align: AbiAlign {
+        abi: Align(4 bytes),
+    },
+    backend_repr: Memory {
+        sized: true,
+    },
+    fields: Arbitrary {
+        offsets: [
+            Size(4 bytes),
+            Size(0 bytes),
+            Size(8 bytes),
+        ],
+        in_memory_order: [
+            1,
+            0,
+            2,
+        ],
+    },
+    largest_niche: Some(
+        Niche {
+            offset: Size(8 bytes),
+            value: Int(
+                I32,
+                false,
+            ),
+            valid_range: 0..=1114111,
+        },
+    ),
+    uninhabited: false,
+    variants: Single {
+        index: 0,
+    },
+    max_repr_align: None,
+    unadjusted_abi_align: Align(4 bytes),
+}

@@ -262,6 +262,29 @@ impl BodyEnv {
         }
     }
 
+    /// The environment of item `owner`'s own where clauses (in `module`).
+    pub fn for_item(cx: &mut TyCx<'_>, owner: GenericOwner, module: ModuleId) -> BodyEnv {
+        BodyEnv {
+            module,
+            crate_id: cx.hir.modules[module].krate,
+            generics: generics_of(cx.hir, owner),
+            param_env: param_env(cx, owner),
+            infer: InferCtxt::default(),
+        }
+    }
+
+    /// The environment of code in `module` without where clauses: for
+    /// types without parameters.
+    pub fn for_module(cx: &TyCx<'_>, module: ModuleId) -> BodyEnv {
+        BodyEnv {
+            module,
+            crate_id: cx.hir.modules[module].krate,
+            generics: Generics::default(),
+            param_env: Vec::new(),
+            infer: InferCtxt::default(),
+        }
+    }
+
     /// The module the body is in.
     pub fn module(&self) -> ModuleId {
         self.module
@@ -323,5 +346,14 @@ impl BodyEnv {
     /// where clauses allow, and lifetimes erased.
     pub fn normalize(&mut self, cx: &mut TyCx<'_>, ty: Ty) -> Ty {
         self.solver(cx).normalize_erased(ty)
+    }
+
+    /// The layout of `ty` with the body's where clauses.
+    pub fn layout_of(
+        &mut self,
+        cx: &mut TyCx<'_>,
+        ty: Ty,
+    ) -> Result<std::rc::Rc<bluing_ty::layout::Layout>, bluing_ty::layout::LayoutError> {
+        self.solver(cx).layout_of(ty)
     }
 }

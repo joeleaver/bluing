@@ -7,6 +7,7 @@ use bluing_syntax::ra_ap_syntax::{
 };
 
 use crate::Name;
+use crate::hir::Repr;
 
 /// The names inside every `#[derive(...)]` on `node`, with their ranges.
 pub(crate) fn derives(node: &impl HasAttrs) -> Vec<(Name, TextRange)> {
@@ -68,4 +69,32 @@ pub(crate) fn lang(node: &impl HasAttrs) -> Vec<Result<(Name, TextRange), TextRa
             Some(value.map(|value| (Name::new(&value), range)).ok_or(range))
         })
         .collect()
+}
+
+/// The `repr` hints on `node`.
+pub(crate) fn repr(node: &impl HasAttrs) -> Repr {
+    let mut repr = Repr::default();
+    for attr in node.attrs() {
+        let Some(ast::Meta::TokenTreeMeta(meta)) = attr.meta() else {
+            continue;
+        };
+        let is_repr = meta
+            .path()
+            .and_then(|path| path.as_single_name_ref())
+            .is_some_and(|name| name.text() == "repr");
+        let Some(tree) = meta.token_tree().filter(|_| is_repr) else {
+            continue;
+        };
+        repr.range.get_or_insert(attr.syntax().text_range());
+        for element in tree.syntax().children_with_tokens() {
+            if let NodeOrToken::Token(token) = element {
+                match token.text() {
+                    "C" => repr.c = true,
+                    "transparent" => repr.transparent = true,
+                    _ => {}
+                }
+            }
+        }
+    }
+    repr
 }

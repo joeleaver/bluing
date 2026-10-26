@@ -1,0 +1,26 @@
+// Scalars, pointers, arrays, tuples and unit.
+pub type Bool = bool;
+pub type Char = char;
+pub type I8 = i8;
+pub type U16 = u16;
+pub type I32 = i32;
+pub type Usize = usize;
+pub type I64 = i64;
+pub type U128 = u128;
+pub type F32 = f32;
+pub type F64 = f64;
+pub type Unit = ();
+pub enum Void {}
+pub type Never = (u8, Void);
+pub type Empty = Void;
+pub type Ref = &'static u8;
+pub type RawPtr = *const u64;
+pub type FnPtr = fn(u8) -> u8;
+pub type SliceRef = &'static [u16];
+pub type StrRef = &'static str;
+pub type Array = [u16; 3];
+pub type EmptyArray = [u64; 0];
+pub type Pair = (u8, u32);
+pub type Triple = (u8, u64, u16);
+pub type Bools = (bool, bool);
+pub type Nested = ((u8, bool), u32, char);

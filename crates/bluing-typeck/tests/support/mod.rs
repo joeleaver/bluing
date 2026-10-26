@@ -75,6 +75,24 @@ pub fn with_results(
     f(&mut cx, &checked.analysis.bodies[&owner], &results[&owner]);
 }
 
+/// Type checks `text` and calls `f` with the context and the script's
+/// root module.
+pub fn with_cx(text: &str, f: impl FnOnce(&mut TyCx<'_>, &Analysis, bluing_hir::ModuleId)) {
+    let checked = analyze_script(text);
+    let mut cx = bluing_ty::collect(&checked.analysis, &checked.graph);
+    let _ = typeck(&mut cx, &checked.analysis.bodies, &[checked.script]);
+    assert!(cx.diagnostics.is_empty(), "{:?}", cx.diagnostics);
+    let root = checked
+        .analysis
+        .hir
+        .modules
+        .iter()
+        .find(|(_, module)| module.krate == checked.script && module.parent.is_none())
+        .map(|(id, _)| id)
+        .expect("the script has a root module");
+    f(&mut cx, &checked.analysis, root);
+}
+
 pub fn let_init(body: &bluing_hir::body::Body, index: usize) -> ExprId {
     let Expr::Block(block) = &body.exprs[body.root] else {
         panic!("a function body is a block");

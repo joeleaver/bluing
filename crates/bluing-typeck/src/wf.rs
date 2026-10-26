@@ -1,8 +1,10 @@
 //! Well-formedness of items: the types in every signature, field and impl
 //! header satisfy the bounds of the items they name, fields are sized
 //! (except a struct's last), an impl satisfies its trait's supertraits and
-//! where clauses, and statics can be shared (no raw pointers).
+//! where clauses, and statics can be shared (no raw pointers) and have
+//! values.
 
+use bluing_base::lint::Lint;
 use bluing_base::{Code, Diagnostic, FileId, TextRange};
 use bluing_hir::hir::Fields;
 use bluing_hir::resolve::FieldOwner;
@@ -130,6 +132,17 @@ pub fn check_items(cx: &mut TyCx<'_>, crates: &[bluing_hir::CrateId]) {
         wf.finish();
         if !s.is_mut {
             check_shareable(cx, id, ty);
+        }
+        // Nothing could initialize it, nor be read from it (rustc's
+        // `uninhabited_static`).
+        let mut env = crate::facts::BodyEnv::for_module(cx, s.module);
+        if env.layout_of(cx, ty).is_ok_and(|layout| layout.uninhabited) {
+            cx.diagnostics.push(Diagnostic::lint(
+                s.loc.file,
+                s.loc.range,
+                Lint::UninhabitedStatic,
+                "static of uninhabited type",
+            ));
         }
     }
 }

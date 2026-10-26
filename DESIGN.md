@@ -275,13 +275,14 @@ lint, and applies their levels last (`bluing_hir::lint`), as rustc does:
   error (E0710), and malformed lint attributes too (E0452).
 - **The deny-by-default lints.** Bluing checks those its subset can
   trigger: `ambiguous_associated_items`, `bindings_with_variant_name`,
-  `ill_formed_attribute_input`, `invalid_type_param_default`,
+  `deref_nullptr`, `ill_formed_attribute_input`,
+  `invalid_reference_casting`, `invalid_type_param_default`,
   `overflowing_literals`, `patterns_in_fns_without_body`,
-  `static_mut_refs`, and the two `text_direction_codepoint` lints.
-  Constant evaluation brings `arithmetic_overflow`, `unconditional_panic`
-  and `long_running_const_eval` (milestone 4, part 3), and layout
-  `deref_nullptr`, `invalid_reference_casting` and `uninhabited_static`
-  (part 3, step 2). Those about the standard library's functions
+  `static_mut_refs`, `uninhabited_static`, and the two
+  `text_direction_codepoint` lints. Constant evaluation brings
+  `arithmetic_overflow`, `unconditional_panic` and
+  `long_running_const_eval` (milestone 4, part 3). Those about the
+  standard library's functions
   (`dangerous_implicit_autorefs` through methods, `enum_intrinsics_non_enums`,
   `invalid_atomic_ordering`, `invalid_from_utf8_unchecked`,
   `invalid_null_arguments`, `let_underscore_lock`, `mutable_transmutes`,
@@ -622,12 +623,10 @@ a temporary (`const X: &mut u8 = &mut 0;`); and the deny-by-default lints
 constant propagation in every body (`let x: u8 = 255; x + 1`). Constants
 whose value Bluing needs (array lengths, discriminants and constants in
 patterns that are not literals, constant items as generic arguments) are
-reported as not supported yet until then. Until step 2 of its part 3,
-layout, so are programs rustc rejects only by what needs layout:
-`repr(transparent)` with more than one field that is not a zero-sized type
-of alignment 1 or with more than one variant, `repr` on an enum without
-variants, and the `deref_nullptr`, `invalid_reference_casting` and
-`uninhabited_static` lints.
+reported as not supported yet until then. Until code generation (its
+part 4), programs that rustc rejects only because code generation lays
+out a value too big for wasm32 (`let x: [u8; 1 << 31];` in a public
+function) are accepted.
 
 ## Milestone 4: MIR, constant evaluation and codegen
 
@@ -751,13 +750,26 @@ In parts, each complete for what it covers:
       patterns make their variables visible. THIR records each node's
       lint root (the innermost node with lint level attributes around
       it), which source scopes keep for the MIR lints of later steps.
-   2. **Layout** of every type as rustc computes it for
+   2. *(done)* **Layout** of every type as rustc computes it for
       `wasm32-unknown-unknown` (`rustc_abi`): sizes, alignments, field
-      order and offsets, enum tags and niches; with it the checks that
-      need it: `repr(transparent)` (one field that is not a zero-sized
-      type of alignment 1, E0690; one variant, E0731), `repr` on an enum
+      order and offsets (fields reordered by alignment with the largest
+      niche at an end, unless `repr(C)`), enum tags (the smallest integer,
+      widened to the first fields' alignment) and niches (the other
+      variants in invalid values of the largest's fields, when that is
+      smaller), scalar and scalar pair passing. `bluing-ty/src/layout/`
+      describes and computes layouts from fields, `bluing-typeck`'s
+      `layout_of` each type's, as rustc's `layout_of`.
+      `crates/bluing-typeck/tests/layout` compares them with rustc's
+      `#[rustc_dump_layout(debug)]`. With layouts come the checks that
+      need them: `repr(transparent)` (at most one field that is not
+      trivial, E0690, where stable rustc 1.98 counts zero-sized fields
+      holding a `repr(C)` type, or a type of another crate with private
+      fields, as not trivial; one variant, E0731), `repr` on an enum
       without variants (E0084), and the `deref_nullptr`,
-      `invalid_reference_casting` and `uninhabited_static` lints.
+      `invalid_reference_casting` and `uninhabited_static` lints. Types
+      too big for wasm32 are reported where code generation lays out the
+      places of reachable functions (part 4); until then Bluing accepts
+      what rustc rejects only for that.
    3. **The interpreter**, as rustc's (`rustc_const_eval::interpret`):
       allocations of bytes with provenance and initialization, places and
       operands, calls of `const fn`, the final value's interning and

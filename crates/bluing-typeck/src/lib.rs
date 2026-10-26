@@ -22,6 +22,8 @@ mod finish;
 mod fn_ctxt;
 mod impl_check;
 mod infer;
+mod late_lints;
+mod layout;
 mod matching;
 mod method;
 mod ops;
@@ -29,6 +31,7 @@ mod ops_overloaded;
 mod pat;
 mod path_args;
 mod relate;
+mod repr;
 mod results;
 mod scope;
 mod traits;
@@ -60,6 +63,7 @@ pub fn typeck(
     crates: &[CrateId],
 ) -> BTreeMap<BodyOwner, TypeckResults> {
     wf::check_items(cx, crates);
+    repr::check(cx, crates);
     coherence::check(cx, crates);
     impl_check::check(cx, crates);
     bodies
@@ -133,6 +137,7 @@ fn check_body(cx: &mut TyCx<'_>, body: &Body, bodies: &BTreeMap<BodyOwner, Body>
     fcx.finish();
     fcx.check_matches(bodies);
     fcx.check_const_context();
+    fcx.check_late_lints();
     fcx.results
 }
 

@@ -23,16 +23,17 @@ decisions and the roadmap; update it when a decision changes.
 
 The roadmap in DESIGN.md marks what is done. As of 2026-10-26: milestones 1
 to 3 and parts 1 and 2 of milestone 4 (THIR, region scopes and MIR
-building, in `bluing-mir`) are done, and step 1 of part 3 (lint levels,
-attributes and MIR source scopes); **next is step 2 of part 3, layout**
-("Milestone 4" in DESIGN.md). Until part 3 is done Bluing accepts programs
-rustc rejects only through constant evaluation or layout; DESIGN.md lists
-them. Lints are diagnostics with a `bluing_base::lint::Lint`, whose levels
+building, in `bluing-mir`) are done, and steps 1 and 2 of part 3 (lint
+levels, attributes and MIR source scopes; layout); **next is step 3 of
+part 3, the interpreter** ("Milestone 4" in DESIGN.md). Until part 3 is
+done Bluing accepts programs rustc rejects only through constant
+evaluation; DESIGN.md lists them. Lints are diagnostics with a `bluing_base::lint::Lint`, whose levels
 `bluing_hir::lint` applies last ("Lints and attributes" in DESIGN.md);
 attribute checks are `bluing-syntax/src/attrs/`. The trait solver is `crates/bluing-typeck/src/traits/`; operators
 are `ops.rs` and `ops_overloaded.rs` there, coercions `coerce/`, casts
 `cast.rs`, const checking `const_check.rs`, region variables `infer/` and
-`relate.rs`. Derives generate impl source in
+`relate.rs`, layouts `layout.rs` (from `bluing-ty/src/layout/`). Derives
+generate impl source in
 `crates/bluing-hir/src/lower/derive/`. `std`'s generated impls come from
 `crates/bluing-std/build/generate.rs`.
 

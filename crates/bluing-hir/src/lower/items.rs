@@ -78,6 +78,7 @@ impl Collector<'_> {
             vis,
             generics,
             fields,
+            repr: super::attrs::repr(it),
         });
         self.lang(ctx, it, Some(DefId::Struct(id)));
         Some(id)
@@ -141,6 +142,7 @@ impl Collector<'_> {
             vis,
             generics,
             variants: Vec::new(),
+            repr: super::attrs::repr(it),
         });
         self.lang(ctx, it, Some(DefId::Enum(id)));
         for variant in it

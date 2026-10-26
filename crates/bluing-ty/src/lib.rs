@@ -24,7 +24,8 @@ pub use coherence::{SimplifiedType, TraitRef};
 pub use collect::ItemTypes;
 pub use display::TyDisplay;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
 
 use bluing_base::Diagnostic;
 use bluing_hir::{
@@ -56,6 +57,8 @@ pub struct TyCx<'a> {
     default_state: BTreeMap<GenericParamId, collect::Lazy<ty::GenericArg>>,
     /// The variances of every struct, enum and function, once asked for.
     variances: Option<BTreeMap<bluing_hir::GenericOwner, Vec<variance::Variance>>>,
+    /// The layouts of types without parameters, once asked for.
+    pub layouts: HashMap<Ty, Result<Rc<layout::Layout>, layout::LayoutError>>,
     /// Diagnostics reported so far.
     pub diagnostics: Vec<Diagnostic>,
 }
@@ -78,6 +81,7 @@ pub fn collect<'a>(analysis: &'a Analysis, graph: &'a CrateGraph) -> TyCx<'a> {
         param_bounds_in_progress: Default::default(),
         impl_trait_refs_lowered: Default::default(),
         default_state: BTreeMap::new(),
+        layouts: HashMap::new(),
         variances: None,
         diagnostics: Vec::new(),
     };
