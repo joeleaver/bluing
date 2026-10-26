@@ -298,8 +298,41 @@ yet" rather than accepted unchecked.
     item, a trait method, an operator on a non-primitive type, a coercion
     of 3d, a method of a primitive type from `std`), it is reported as not
     supported yet, never as an error the program does not have.
-- **3b: patterns and `match`.** All patterns, `match`, `if let`, `while let`,
-  `let ... else`, and exhaustiveness and refutability checking.
+- **3b: patterns and `match`.** *(done)*
+  - Every pattern kind: bindings with `ref`, `mut` and `@`, wildcards,
+    tuples, structs and tuple structs (and variants) with `..`, unit
+    structs, unit variants and constants by name or path, literals
+    (including negative numbers and byte strings, which also match slices),
+    ranges (`a..=b`, `a..b`, `a..`, `..=b`, `..b`) of integers, `char`s and
+    floats, `&` and `&mut`, slices with `..` or `rest @ ..` against arrays
+    and slices, and or-patterns at any depth. Alternatives of an or-pattern
+    bind the same names to the same locals, with the same binding mode and
+    type.
+  - Rust 2024's default binding modes: patterns dereference references
+    implicitly and bindings below them bind by reference, and writing `mut`,
+    `ref`, `&` or `&mut` where the default mode is by reference is an error.
+  - `match` with guards, `if let`, `while let` and let chains (`&&` between
+    `let`s and conditions) in `if`, `while` and guards, `let ... else` (the
+    `else` block must diverge), and destructuring assignments, lowered as
+    rustc does to a `let` with fresh locals followed by assignments.
+  - Type-relative variant paths (`Self::Variant`, `Alias::Variant`) in
+    expressions, struct literals and patterns.
+  - Exhaustiveness of `match` and refutability of `let`, parameters and
+    destructuring assignments, with rustc's usefulness algorithm and
+    witnesses in its messages: integer and `char` ranges (`usize` and
+    `isize` count as unbounded, so only `0..` covers `usize`), slices of
+    every length, and empty types (`!`, enums without variants, structs with
+    an empty field visible from the match), whose arms may be left out
+    unless the value is behind a reference.
+  - Type checking records each binding's mode, the references each pattern
+    dereferences implicitly, and the struct or variant each pattern and
+    struct literal names, for MIR building.
+  - Not supported yet: patterns of generic types such as `Option` (3c);
+    constants in patterns whose initializer is not a literal (3d's constant
+    evaluation) or whose type is not a primitive or `&str` (3c, which checks
+    their `PartialEq` impls); associated constants of primitive types such as
+    `i8::MIN` (the standard library, milestone 6). rustc's warnings
+    (`unreachable_patterns`, `irrefutable_let_patterns`) are not reported.
 - **3c: generics and traits.** Instantiating generic items with inference,
   trait bounds and a trait solver, trait methods and associated items,
   operator traits, `Copy`, `Clone`, `Sized`, and the built-in derives.

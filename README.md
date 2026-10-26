@@ -17,8 +17,9 @@ or LLVM.
 
 Early. Today `blu check` loads a script and its module files, enforces the
 subset rules, resolves every name, and type-checks item signatures and
-function bodies that do not use generics or traits, all checked against
-rustc. Generics and traits, borrow checking and code generation are next;
+function bodies that do not use generics or traits, including every kind of
+pattern, `match` with exhaustiveness checking, and `if let` / `let ... else`,
+all checked against rustc. Generics and traits, borrow checking and code generation are next;
 see [DESIGN.md](DESIGN.md) for the plan.
 
 ```bash

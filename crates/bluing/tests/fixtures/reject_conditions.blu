@@ -1,0 +1,36 @@
+// bluing: type-mismatch, inference, syntax, syntax, syntax, syntax, syntax, syntax, syntax, unsupported, pattern
+// rustc: error
+pub fn else_does_not_diverge(x: bool) {
+    let true = x else {};
+}
+pub fn else_without_initializer() {
+    let y else { return };
+}
+pub fn lazy_and_in_let_else(x: bool, y: bool) {
+    let true = x && y else { return };
+}
+pub fn brace_before_else(x: bool) {
+    let true = if x { true } else { false } else { return };
+}
+pub fn parenthesized_let(x: bool) {
+    if (let true = x) {}
+}
+pub fn or_in_let_chain(x: bool, y: bool) {
+    if y || let true = x {}
+}
+pub fn let_as_value(x: bool) {
+    let b = let true = x;
+}
+pub fn top_level_or_param(true | false: bool) {}
+pub fn range_from_in_slice(s: &[u8]) {
+    match s {
+        [1.., ..] => {}
+        _ => {}
+    }
+}
+pub fn const_block(x: u8) {
+    match x {
+        const { 1 } => {}
+        _ => {}
+    }
+}

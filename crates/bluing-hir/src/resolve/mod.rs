@@ -18,7 +18,7 @@ pub use visibility::Visibility;
 
 pub(crate) use env::{Lookup, NameEnv};
 pub(crate) use signatures::{container_scope, scope};
-pub(crate) use types::{LexScope, TypeResolver};
+pub(crate) use types::{LexScope, TypeResolver, peek_value_path};
 
 use std::collections::BTreeMap;
 

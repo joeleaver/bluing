@@ -1,6 +1,7 @@
 //! Blocks, statements and control flow, including whether control can reach
 //! the end of an expression (divergence).
 
+use bluing_base::Code;
 use bluing_hir::body::{Block, BreakTarget, ExprId, Stmt};
 use bluing_ty::lower::{LowerCtx, PathSource, Placeholder, RegionMode};
 use bluing_ty::ty::{Ty, TyKind};
@@ -72,7 +73,13 @@ impl FnCtxt<'_, '_> {
                     self.coerce(*expr, ty, unit);
                 }
             }
-            Stmt::Let { pat, ty, init } => {
+            Stmt::Let {
+                pat,
+                ty,
+                init,
+                else_branch,
+                ..
+            } => {
                 let declared = ty.as_ref().map(|ty| self.lower_body_ty(ty));
                 let init_ty = init.map(|init| match declared {
                     Some(declared) => {
@@ -86,7 +93,20 @@ impl FnCtxt<'_, '_> {
                     Some(ty) => ty,
                     None => self.new_var(),
                 };
-                self.check_pat(*pat, ty);
+                self.check_pat_top(*pat, ty);
+                if let Some(else_branch) = *else_branch {
+                    let outer = self.diverges;
+                    let else_ty = self.check_expr(else_branch);
+                    if !matches!(self.kind(else_ty), TyKind::Never | TyKind::Error) {
+                        let range = self.expr_range(else_branch);
+                        let message = format!(
+                            "`else` clause of `let...else` does not diverge: expected `!`, found `{}`",
+                            self.display(else_ty)
+                        );
+                        self.error(range, Code::TypeMismatch, message);
+                    }
+                    self.diverges = outer;
+                }
             }
         }
     }

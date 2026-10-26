@@ -110,6 +110,17 @@ impl FnCtxt<'_, '_> {
             let ty = self.final_ty(ty);
             self.results.local_tys.insert(local, ty);
         }
+        let adjusted: Vec<_> = self
+            .results
+            .pat_adjustments
+            .iter()
+            .map(|(p, _)| p)
+            .collect();
+        for pat in adjusted {
+            let tys = std::mem::take(&mut self.results.pat_adjustments[pat]);
+            let tys = tys.into_iter().map(|ty| self.final_ty(ty)).collect();
+            self.results.pat_adjustments.insert(pat, tys);
+        }
 
         self.check_literals();
         for expr in std::mem::take(&mut self.deferred_negations) {

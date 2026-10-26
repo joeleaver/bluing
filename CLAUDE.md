@@ -22,12 +22,13 @@ decisions and the roadmap; update it when a decision changes.
 ## Where things stand
 
 The roadmap in DESIGN.md marks what is done. As of 2026-10-25: milestones 1,
-2 and 3a are done; **next is 3b, patterns and `match`** ("Milestone 3:
-type checking" in DESIGN.md lists its scope): every pattern kind, `match`,
-`if let`, `while let`, `let ... else`, and exhaustiveness and refutability
-checking. Pattern lowering lives in `crates/bluing-hir/src/body/pat.rs`
-(today it reports everything beyond 3a's binding patterns as not supported
-yet) and pattern checking in `crates/bluing-typeck/src/pat.rs`.
+2, 3a and 3b are done; **next is 3c, generics and traits** ("Milestone 3:
+type checking" in DESIGN.md lists its scope). Today anything that
+instantiates a generic item (including patterns and values of generic enums
+such as `Option`), trait methods and operator traits are reported as not
+supported yet; `lifetime_only_substs` in `crates/bluing-typeck/src/call.rs`
+is where generic items are turned away, and `subset_*` fixtures pin those
+cases.
 
 ## How the compiler fits together
 
@@ -38,7 +39,8 @@ yet) and pattern checking in `crates/bluing-typeck/src/pat.rs`.
 2. `bluing-hir`: module tree and item lowering (`lower/`), name resolution
    (`resolve/`), body lowering with local names resolved (`body/`).
 3. `bluing-ty`: types, generics and every item's signature, impl checks.
-4. `bluing-typeck`: inference and checking of bodies.
+4. `bluing-typeck`: inference and checking of bodies (`pat/` for patterns),
+   then exhaustiveness and refutability on the final types (`exhaustive/`).
 
 `bluing-std` embeds the standard library's Bluing sources; `bluing-base`
 holds file ids and the one list of diagnostic codes.

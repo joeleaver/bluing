@@ -42,8 +42,12 @@ pub(super) fn resolve_paths(
         }
     }
     for (_, pat) in body.pats.iter() {
-        if let Pat::Struct { path, .. } = pat {
-            resolver.resolve_struct_path(&scope, path);
+        match pat {
+            Pat::Struct { path, .. } => resolver.resolve_struct_path(&scope, path),
+            Pat::TupleStruct { path, .. } => resolver.resolve_value_path(&scope, path),
+            // Path, literal and range patterns hold expressions, resolved
+            // above.
+            _ => {}
         }
     }
 }

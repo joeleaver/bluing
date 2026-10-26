@@ -82,10 +82,18 @@ pub enum Code {
     RequiresUnsafe,
     /// Code that one of rustc's deny-by-default lints rejects, such as a reference to a mutable static.
     DeniedLint,
+    /// An invalid pattern: an empty range, `..` where it is not allowed, a
+    /// binding missing from some alternatives of an or-pattern, `mut` or
+    /// `ref` where the default binding mode forbids it, ...
+    Pattern,
+    /// Patterns that do not cover every value: a `match` without a case for
+    /// some value, or a refutable pattern where only an irrefutable one is
+    /// allowed (`let`, function parameters).
+    NonExhaustive,
 }
 
 impl Code {
-    pub const ALL: [Code; 33] = [
+    pub const ALL: [Code; 35] = [
         Code::Syntax,
         Code::Unsafe,
         Code::Ffi,
@@ -119,6 +127,8 @@ impl Code {
         Code::Unsized,
         Code::RequiresUnsafe,
         Code::DeniedLint,
+        Code::Pattern,
+        Code::NonExhaustive,
     ];
 
     /// The code whose [`Code::as_str`] is `name`.
@@ -162,6 +172,8 @@ impl Code {
             Code::Unsized => "unsized",
             Code::RequiresUnsafe => "requires-unsafe",
             Code::DeniedLint => "denied-lint",
+            Code::Pattern => "pattern",
+            Code::NonExhaustive => "non-exhaustive",
         }
     }
 }
@@ -234,6 +246,8 @@ mod tests {
             Code::Unsized => 30,
             Code::RequiresUnsafe => 31,
             Code::DeniedLint => 32,
+            Code::Pattern => 33,
+            Code::NonExhaustive => 34,
         }
     }
 

@@ -271,13 +271,8 @@ impl TypeResolver<'_, '_> {
                 self.error(scope.file, path.range, Code::WrongKind, "expected a trait");
                 PathRes::full(Res::Error)
             }
-            Expect::Struct => {
-                let message =
-                    "struct literals and patterns through associated types are not supported yet";
-                self.error(scope.file, path.range, Code::NotYetSupported, message);
-                PathRes::full(Res::Error)
-            }
-            Expect::Type | Expect::GenericArg | Expect::Value => PathRes {
+            // `Self::Variant { .. }`: type checking finds the variant.
+            Expect::Type | Expect::GenericArg | Expect::Value | Expect::Struct => PathRes {
                 base,
                 unresolved_segments: remaining,
             },

@@ -6,20 +6,23 @@
 //! DESIGN.md; anything beyond it is reported as not supported yet.
 
 mod adt;
+mod assoc;
 mod call;
 mod coerce;
 mod control;
+mod exhaustive;
 mod expr;
 mod finish;
 mod fn_ctxt;
 mod infer;
+mod matching;
 mod method;
 mod ops;
 mod pat;
 mod results;
 mod unsafety;
 
-pub use results::{Adjustment, AssocValue, TypeckResults};
+pub use results::{Adjustment, AssocValue, BindingMode, TypeckResults};
 
 use std::collections::BTreeMap;
 
@@ -36,11 +39,11 @@ pub fn typeck(
 ) -> BTreeMap<BodyOwner, TypeckResults> {
     bodies
         .iter()
-        .map(|(&owner, body)| (owner, check_body(cx, body)))
+        .map(|(&owner, body)| (owner, check_body(cx, body, bodies)))
         .collect()
 }
 
-fn check_body(cx: &mut TyCx<'_>, body: &Body) -> TypeckResults {
+fn check_body(cx: &mut TyCx<'_>, body: &Body, bodies: &BTreeMap<BodyOwner, Body>) -> TypeckResults {
     let mut fcx = FnCtxt::new(cx, body);
     match body.owner {
         BodyOwner::Fn(id) => {
@@ -64,7 +67,7 @@ fn check_body(cx: &mut TyCx<'_>, body: &Body) -> TypeckResults {
                     let range = body.pat_ranges.get(pat).copied().unwrap_or_default();
                     fcx.require_sized(range, ty);
                 }
-                fcx.check_pat(pat, ty);
+                fcx.check_pat_top(pat, ty);
             }
             if !matches!(fcx.cx.interner.kind(output), TyKind::Never) {
                 let range = fcx.cx.hir.functions[id].loc.range;
@@ -85,5 +88,6 @@ fn check_body(cx: &mut TyCx<'_>, body: &Body) -> TypeckResults {
         }
     }
     fcx.finish();
+    fcx.check_matches(bodies);
     fcx.results
 }

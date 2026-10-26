@@ -294,28 +294,6 @@ impl FnCtxt<'_, '_> {
     }
 
     pub fn check_assign(&mut self, lhs: ExprId, rhs: ExprId) -> Ty {
-        let destructuring = match &self.body.exprs[lhs] {
-            Expr::Tuple(_) | Expr::Array(_) | Expr::Struct { .. } => true,
-            // `S(a, b) = ...` destructures; any other call is not a place.
-            Expr::Call { callee, .. } => match &self.body.exprs[*callee] {
-                Expr::Path(PathExpr::Item(path)) => matches!(
-                    self.body.path_res(path).map(|res| res.base),
-                    Some(Res::Def(DefId::Struct(_) | DefId::Variant(_)) | Res::SelfTy(_))
-                ),
-                _ => false,
-            },
-            _ => false,
-        };
-        if destructuring {
-            let range = self.expr_range(lhs);
-            self.error(
-                range,
-                Code::NotYetSupported,
-                "destructuring assignments are not supported yet",
-            );
-            self.check_expr(rhs);
-            return self.cx.interner.unit();
-        }
         self.check_place(lhs);
         let lhs_ty = self.check_expr(lhs);
         self.check_expr_coercible(rhs, lhs_ty);

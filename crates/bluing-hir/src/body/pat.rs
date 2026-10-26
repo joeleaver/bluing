@@ -1,22 +1,64 @@
-//! Lowering of patterns. Milestone 3a handles the irrefutable binding
-//! patterns: names, `_`, tuples and struct patterns; the rest is 3b.
+//! Lowering of patterns: bindings and the names a lone identifier may
+//! resolve to, references, literals, ranges and paths. Patterns with lists
+//! of subpatterns are in `pat_list`.
 
 use bluing_base::{Code, TextRange};
 use bluing_syntax::ra_ap_syntax::{
     AstNode,
-    ast::{self, HasName},
+    ast::{self, HasName, RangeItem},
 };
 
+use super::literal::{self, LiteralError};
 use super::lower::Lowerer;
-use super::{FieldPat, Local, LocalId, Pat, PatId};
+use super::{BindingAnnotation, Expr, ExprId, Local, LocalId, Pat, PatId, PathExpr, UnaryOp};
 use crate::hir::Fields;
 use crate::resolve::{Lookup, Namespace, Res};
 use crate::{DefId, Name};
 
+/// Where a pattern stands at the top, which decides whether it may be an
+/// or-pattern without parentheses.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum TopPat {
+    /// A `let` statement.
+    Let,
+    /// A function parameter.
+    Param,
+    /// A match arm or a `let` condition, where `a | b` is allowed.
+    Alternatives,
+}
+
 impl Lowerer<'_, '_> {
-    /// Lowers a pattern. New bindings are appended to `bound`; the caller
-    /// brings them into scope where the language says they start.
-    pub fn pat(&mut self, pat: Option<&ast::Pat>, bound: &mut Vec<(Name, LocalId)>) -> PatId {
+    /// Lowers the whole pattern of a `let`, parameter, arm or condition. New
+    /// bindings are appended to `bound`; the caller brings them into scope
+    /// where the language says they start.
+    pub(super) fn top_pat(
+        &mut self,
+        pat: Option<&ast::Pat>,
+        bound: &mut Vec<(Name, LocalId)>,
+        top: TopPat,
+    ) -> PatId {
+        if let Some(ast::Pat::OrPat(or)) = pat
+            && or.pats().nth(1).is_some()
+        {
+            let place = match top {
+                TopPat::Let => Some("`let` bindings"),
+                TopPat::Param => Some("function parameters"),
+                TopPat::Alternatives => None,
+            };
+            if let Some(place) = place {
+                let message = format!("{place} require top-level or-patterns in parentheses");
+                self.error(or.syntax().text_range(), Code::Syntax, message);
+            }
+        }
+        self.pat(pat, bound)
+    }
+
+    /// Lowers a subpattern.
+    pub(super) fn pat(
+        &mut self,
+        pat: Option<&ast::Pat>,
+        bound: &mut Vec<(Name, LocalId)>,
+    ) -> PatId {
         let Some(pat) = pat else {
             // A syntax error the parser already reported.
             return self.alloc_pat(Pat::Missing, TextRange::default());
@@ -26,18 +68,14 @@ impl Lowerer<'_, '_> {
         self.alloc_pat(lowered, range)
     }
 
-    fn alloc_pat(&mut self, pat: Pat, range: TextRange) -> PatId {
+    pub(super) fn alloc_pat(&mut self, pat: Pat, range: TextRange) -> PatId {
         let id = self.pats.alloc(pat);
         self.pat_ranges.insert(id, range);
         id
     }
 
-    fn pat_not_yet(&mut self, range: TextRange, what: &str) -> Pat {
-        self.error(
-            range,
-            Code::NotYetSupported,
-            format!("{what} are not supported yet"),
-        );
+    pub(super) fn pat_error(&mut self, range: TextRange, code: Code, message: &str) -> Pat {
+        self.error(range, code, message);
         Pat::Missing
     }
 
@@ -49,83 +87,142 @@ impl Lowerer<'_, '_> {
                 Some(inner) => self.pat_kind(&inner, bound),
                 None => Pat::Missing,
             },
-            ast::Pat::IdentPat(p) => self.ident_pat(p, bound),
-            ast::Pat::TuplePat(p) => {
-                if p.fields()
-                    .any(|field| matches!(field, ast::Pat::RestPat(_)))
-                {
-                    return self.pat_not_yet(range, "`..` in tuple patterns");
-                }
-                let fields = p
-                    .fields()
-                    .map(|field| self.pat(Some(&field), bound))
-                    .collect();
-                Pat::Tuple(fields)
-            }
+            ast::Pat::IdentPat(p) => self.ident_pat(p, bound, false),
+            ast::Pat::TuplePat(p) => self.tuple_pat(p, bound),
+            ast::Pat::TupleStructPat(p) => self.tuple_struct_pat(p, bound),
             ast::Pat::RecordPat(p) => self.record_pat(p, bound),
-            ast::Pat::LiteralPat(_) => self.pat_not_yet(range, "literal patterns"),
-            ast::Pat::RangePat(_) => self.pat_not_yet(range, "range patterns"),
-            ast::Pat::RefPat(_) => self.pat_not_yet(range, "reference patterns"),
-            ast::Pat::SlicePat(_) => self.pat_not_yet(range, "slice patterns"),
-            ast::Pat::TupleStructPat(_) => self.pat_not_yet(range, "tuple struct patterns"),
-            ast::Pat::PathPat(_) => self.pat_not_yet(range, "path patterns"),
-            ast::Pat::OrPat(_) => self.pat_not_yet(range, "or-patterns"),
-            ast::Pat::RestPat(_) => self.pat_not_yet(range, "`..` patterns"),
-            ast::Pat::MacroPat(_) => self.pat_not_yet(range, "macros in patterns"),
-            ast::Pat::ConstBlockPat(_) => self.pat_not_yet(range, "`const` block patterns"),
+            ast::Pat::SlicePat(p) => self.slice_pat(p, bound),
+            ast::Pat::OrPat(p) => self.or_pat(p, bound),
+            ast::Pat::RefPat(p) => Pat::Ref {
+                mutable: p.mut_token().is_some(),
+                pat: self.pat(p.pat().as_ref(), bound),
+            },
+            ast::Pat::LiteralPat(p) => match self.literal_pat_expr(p) {
+                Some(expr) => Pat::Lit(expr),
+                None => Pat::Missing,
+            },
+            ast::Pat::RangePat(p) => self.range_pat(p),
+            ast::Pat::PathPat(p) => match p.path().and_then(|path| self.types().path(&path)) {
+                Some(path) => {
+                    let range = path.range;
+                    Pat::Path(self.alloc(Expr::Path(PathExpr::Item(path)), range))
+                }
+                None => Pat::Missing,
+            },
+            ast::Pat::RestPat(_) => {
+                self.pat_error(range, Code::Pattern, "`..` patterns are not allowed here")
+            }
+            ast::Pat::MacroPat(_) => self.pat_error(
+                range,
+                Code::NotYetSupported,
+                "macros in patterns are not supported yet",
+            ),
+            ast::Pat::ConstBlockPat(_) => self.pat_error(
+                range,
+                Code::Pattern,
+                "`const` blocks cannot be used as patterns",
+            ),
             ast::Pat::BoxPat(_)
             | ast::Pat::DerefPat(_)
             | ast::Pat::NotNull(_)
-            | ast::Pat::CfgPredPat(_) => {
-                let message = "`box`, `deref` and `builtin #` patterns are not supported in Bluing";
-                self.error(range, Code::Unsupported, message);
-                Pat::Missing
-            }
+            | ast::Pat::CfgPredPat(_) => self.pat_error(
+                range,
+                Code::Unsupported,
+                "`box`, `deref` and `builtin #` patterns are not supported in Bluing",
+            ),
         }
     }
 
-    fn ident_pat(&mut self, p: &ast::IdentPat, bound: &mut Vec<(Name, LocalId)>) -> Pat {
+    /// Lowers a binding. With `in_slice`, `name @ ..` binds the rest of a
+    /// slice pattern, which the caller places.
+    pub(super) fn ident_pat(
+        &mut self,
+        p: &ast::IdentPat,
+        bound: &mut Vec<(Name, LocalId)>,
+        in_slice: bool,
+    ) -> Pat {
         let range = p.syntax().text_range();
         let Some(name_node) = p.name() else {
             return Pat::Missing;
         };
-        if p.ref_token().is_some() {
-            return self.pat_not_yet(range, "`ref` bindings");
-        }
-        if p.at_token().is_some() || p.pat().is_some() {
-            return self.pat_not_yet(range, "`name @ pattern` bindings");
-        }
         let name = Name::new(name_node.text());
-        let mutable = p.mut_token().is_some();
+        let annotation = BindingAnnotation {
+            by_ref: p.ref_token().is_some(),
+            mutable: p.mut_token().is_some(),
+        };
+        let plain = !annotation.by_ref && !annotation.mutable && p.at_token().is_none();
         // An identifier is a new binding unless it names a unit struct, unit
         // variant or constant in scope; those make it a constant pattern. It
-        // may not shadow a tuple struct, tuple variant or static, and a `mut`
-        // binding (which cannot be a constant pattern) may not shadow any of
-        // them.
+        // may not shadow a tuple struct, tuple variant or static, and a
+        // binding with `ref`, `mut` or `@` (which cannot be a constant
+        // pattern) may not shadow any of them.
         match self.pattern_name(&name) {
             PatternName::Binding => {}
-            PatternName::Constant(_) if !mutable => {
-                return self.pat_not_yet(range, "constant patterns");
+            PatternName::Constant(_) if plain => {
+                let path = self.single_name_path(name, name_node.syntax().text_range());
+                return Pat::Path(self.alloc(Expr::Path(PathExpr::Item(path)), range));
+            }
+            PatternName::ConstParam if plain => {
+                let message = "constant parameters cannot be referenced in patterns";
+                return self.pat_error(range, Code::WrongKind, message);
+            }
+            PatternName::ConstParam => {
+                let message = format!("a binding cannot shadow the const parameter `{name}`");
+                return self.pat_error(range, Code::WrongKind, &message);
             }
             PatternName::Constant(what) | PatternName::CannotShadow(what) => {
                 let message = format!("a binding cannot shadow {what} `{name}`");
-                self.error(range, Code::WrongKind, message);
-                return Pat::Missing;
+                return self.pat_error(range, Code::WrongKind, &message);
             }
         }
         if bound.iter().any(|(n, _)| n == &name) {
             let message =
                 format!("identifier `{name}` is bound more than once in the same pattern");
-            self.error(range, Code::Duplicate, message);
-            return Pat::Missing;
+            return self.pat_error(range, Code::Duplicate, &message);
+        }
+        let local = self.binding_local(&name, annotation, name_node.syntax().text_range());
+        bound.push((name, local));
+        let subpat = match p.pat() {
+            Some(ast::Pat::RestPat(_)) if in_slice => None,
+            Some(ast::Pat::RestPat(rest)) => {
+                let message = "`..` patterns are not allowed here";
+                self.error(rest.syntax().text_range(), Code::Pattern, message);
+                None
+            }
+            Some(sub) => Some(self.pat(Some(&sub), bound)),
+            None => None,
+        };
+        Pat::Bind {
+            local,
+            annotation,
+            subpat,
+        }
+    }
+
+    /// The local a binding introduces: a new one, or, in a later
+    /// alternative of an or-pattern, the one the first alternative bound.
+    pub(super) fn binding_local(
+        &mut self,
+        name: &Name,
+        annotation: BindingAnnotation,
+        range: TextRange,
+    ) -> LocalId {
+        if let Some(&(_, local, first)) = self.or_reuse.iter().rev().find(|(n, ..)| n == name) {
+            if first != annotation {
+                let message = format!(
+                    "variable `{name}` is bound inconsistently across alternatives separated by `|`"
+                );
+                self.error(range, Code::Pattern, message);
+            }
+            return local;
         }
         let local = self.locals.alloc(Local {
             name: name.clone(),
-            mutable,
-            range: name_node.syntax().text_range(),
+            mutable: annotation.mutable && !annotation.by_ref,
+            range,
         });
-        bound.push((name, local));
-        Pat::Bind { local }
+        self.annotations.insert(local, annotation);
+        local
     }
 
     /// What a lone name in a pattern refers to.
@@ -137,7 +234,7 @@ impl Lowerer<'_, '_> {
             })
         });
         if is_const_param {
-            return PatternName::Constant("a const parameter");
+            return PatternName::ConstParam;
         }
         let module = self.scope.module;
         match self
@@ -161,36 +258,69 @@ impl Lowerer<'_, '_> {
         }
     }
 
-    fn record_pat(&mut self, p: &ast::RecordPat, bound: &mut Vec<(Name, LocalId)>) -> Pat {
-        let Some(path) = p.path().and_then(|path| self.types().path(&path)) else {
-            return Pat::Missing;
+    /// A literal pattern as an expression: the literal, negated if written
+    /// with `-`.
+    fn literal_pat_expr(&mut self, p: &ast::LiteralPat) -> Option<ExprId> {
+        let lit = p.literal()?;
+        let lit_range = lit.syntax().text_range();
+        let lowered = match literal::lower(&lit) {
+            Ok(lit) => Expr::Literal(lit),
+            Err(LiteralError::Reported) => Expr::Missing,
+            Err(LiteralError::Error(code, message)) => {
+                self.error(lit_range, code, message);
+                Expr::Missing
+            }
         };
-        let list = p.record_pat_field_list();
-        let mut fields = Vec::new();
-        for field in list.iter().flat_map(|list| list.fields()) {
-            let field_range = field.syntax().text_range();
-            let name = match (field.name_ref(), field.pat()) {
-                (Some(name), _) => Name::new(name.text()),
-                // Shorthand `S { x }`: the field name is the binding's name.
-                (None, Some(ast::Pat::IdentPat(ident))) => match ident.name() {
-                    Some(name) => Name::new(name.text()),
-                    None => continue,
-                },
-                _ => continue,
-            };
-            let pat = self.pat(field.pat().as_ref(), bound);
-            fields.push(FieldPat {
-                name,
-                range: field_range,
-                pat,
-            });
+        let expr = self.alloc(lowered, lit_range);
+        if p.minus_token().is_none() {
+            return Some(expr);
         }
-        let has_rest = list.is_some_and(|list| list.rest_pat().is_some());
-        Pat::Struct {
-            path,
-            fields,
-            has_rest,
+        let negated = Expr::Unary {
+            op: UnaryOp::Neg,
+            expr,
+        };
+        Some(self.alloc(negated, p.syntax().text_range()))
+    }
+
+    fn range_pat(&mut self, p: &ast::RangePat) -> Pat {
+        let range = p.syntax().text_range();
+        let inclusive = matches!(p.op_kind(), Some(ast::RangeOp::Inclusive));
+        if inclusive && p.end().is_none() {
+            let message = "inclusive range patterns must have an end (`..=end`)";
+            return self.pat_error(range, Code::Pattern, message);
         }
+        let start = p.start().map(|bound| self.range_bound(&bound));
+        let end = p.end().map(|bound| self.range_bound(&bound));
+        match (start, end) {
+            (Some(None), _) | (_, Some(None)) => Pat::Missing,
+            (start, end) => Pat::Range {
+                start: start.flatten(),
+                end: end.flatten(),
+                inclusive,
+            },
+        }
+    }
+
+    /// A bound of a range pattern, which is a literal or a path to a
+    /// constant. `None` after reporting an error.
+    fn range_bound(&mut self, bound: &ast::Pat) -> Option<ExprId> {
+        let range = bound.syntax().text_range();
+        let path = match bound {
+            ast::Pat::LiteralPat(p) => return self.literal_pat_expr(p),
+            ast::Pat::PathPat(p) => p.path().and_then(|path| self.types().path(&path))?,
+            ast::Pat::IdentPat(p)
+                if p.ref_token().is_none() && p.mut_token().is_none() && p.pat().is_none() =>
+            {
+                let name = p.name()?;
+                self.single_name_path(Name::new(name.text()), name.syntax().text_range())
+            }
+            _ => {
+                let message = "range pattern bounds must be literals or paths to constants";
+                self.error(range, Code::Pattern, message);
+                return None;
+            }
+        };
+        Some(self.alloc(Expr::Path(PathExpr::Item(path)), range))
     }
 }
 
@@ -199,6 +329,8 @@ enum PatternName {
     Binding,
     /// Something a plain name pattern would match as a constant.
     Constant(&'static str),
+    /// A const generic parameter, which patterns cannot use.
+    ConstParam,
     /// Something no binding may shadow.
     CannotShadow(&'static str),
 }

@@ -23,6 +23,29 @@ pub(crate) struct LexScope<'h> {
     pub in_impl_self_type: bool,
 }
 
+/// What a value path resolves to, without recording the resolution or
+/// reporting errors (the path is resolved again, for real, later). Body
+/// lowering uses it where Rust's syntax depends on resolution: whether an
+/// assignee `S(a, b)` destructures a tuple struct or names a place.
+pub(crate) fn peek_value_path(
+    env: &NameEnv<'_>,
+    scope: &LexScope<'_>,
+    path: &Path,
+    path_count: usize,
+    lifetime_count: usize,
+) -> PathRes {
+    let mut diagnostics = Vec::new();
+    let mut paths = vec![None; path_count];
+    let mut lifetimes = vec![None; lifetime_count];
+    let mut resolver = TypeResolver {
+        env,
+        diagnostics: &mut diagnostics,
+        paths: &mut paths,
+        lifetimes: &mut lifetimes,
+    };
+    resolver.path_res(scope, path, Expect::Value)
+}
+
 /// Resolves the paths and lifetimes in types, recording each resolution in
 /// the given tables (indexed by path and lifetime id).
 pub(crate) struct TypeResolver<'e, 'o> {

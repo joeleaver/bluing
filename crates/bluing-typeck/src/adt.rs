@@ -5,10 +5,11 @@ use bluing_base::{Code, TextRange};
 use bluing_hir::body::{ExprId, FieldInit};
 use bluing_hir::hir::{Fields, Path};
 use bluing_hir::resolve::{FieldOwner, Res, SelfTyOf};
-use bluing_hir::{DefId, GenericOwner, Name};
+use bluing_hir::{DefId, GenericOwner, Name, StructId, VariantId};
 use bluing_ty::fold::subst;
 use bluing_ty::ty::{AdtId, InferTy, Substs, Ty, TyKind};
 
+use crate::assoc::TypeRelative;
 use crate::fn_ctxt::FnCtxt;
 
 /// The struct or variant a struct literal or pattern names, with its type.
@@ -136,6 +137,16 @@ impl FnCtxt<'_, '_> {
             );
             return None;
         }
+        if res.unresolved_segments > 0 {
+            return match self.type_relative(range, path, res)? {
+                TypeRelative::Variant(id, substs) => Some(self.variant_named(id, substs)),
+                TypeRelative::Item(_) => {
+                    let message = "expected a struct or variant, found an associated item";
+                    self.error(range, Code::WrongKind, message);
+                    None
+                }
+            };
+        }
         let hir = self.cx.hir;
         let (owner, adt, is_variant, name) = match res.base {
             Res::Def(DefId::Struct(id)) => (
@@ -206,6 +217,37 @@ impl FnCtxt<'_, '_> {
         })
     }
 
+    /// Requires the constructor of a tuple struct named by `Self` to be
+    /// visible: it is only as visible as its least visible field. Name
+    /// resolution checks this for constructors named by path.
+    pub fn check_self_ctor_visible(&mut self, range: TextRange, id: StructId) {
+        let owner = FieldOwner::Struct(id);
+        let hir = self.cx.hir;
+        let visible = self.cx.resolutions.field_visibilities[&owner]
+            .iter()
+            .all(|vis| vis.is_accessible_from(hir, self.module));
+        if !visible {
+            let message = format!(
+                "tuple struct constructor `{}` is private",
+                hir.structs[id].name
+            );
+            self.error(range, Code::Private, message);
+        }
+    }
+
+    /// A variant of an enum with the given arguments.
+    pub fn variant_named(&mut self, id: VariantId, substs: Substs) -> Named {
+        let hir = self.cx.hir;
+        let parent = hir.variants[id].parent;
+        Named {
+            ty: self.intern(TyKind::Adt(AdtId::Enum(parent), substs)),
+            owner: FieldOwner::Variant(id),
+            substs,
+            is_variant: true,
+            name: format!("{}::{}", hir.enums[parent].name, hir.variants[id].name),
+        }
+    }
+
     pub fn check_struct_literal(
         &mut self,
         expr: ExprId,
@@ -223,6 +265,7 @@ impl FnCtxt<'_, '_> {
             }
             return self.cx.interner.error();
         };
+        self.results.struct_owners.insert(expr, named.owner);
         let field_count = match self.fields_of(named.owner) {
             Fields::Record(fields) | Fields::Tuple(fields) => fields.len(),
             Fields::Unit => 0,

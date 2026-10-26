@@ -35,6 +35,8 @@ impl FnCtxt<'_, '_> {
                 then_branch,
                 else_branch,
             } => self.check_if(*condition, *then_branch, *else_branch, expected),
+            Expr::Let { pat, scrutinee } => self.check_let_expr(*pat, *scrutinee),
+            Expr::Match { scrutinee, arms } => self.check_match(*scrutinee, arms, expected),
             Expr::Loop { body, target } => self.check_loop(*body, *target, expected),
             Expr::While {
                 condition,

@@ -6,7 +6,8 @@ use bluing_syntax::ra_ap_syntax::{AstNode, SyntaxNode, ast};
 use la_arena::{Arena, ArenaMap};
 
 use super::control::TargetScope;
-use super::{Body, BodyOwner, Expr, ExprId, LocalId};
+use super::pat::TopPat;
+use super::{BindingAnnotation, Body, BodyOwner, Expr, ExprId, LocalId};
 use crate::hir::PathKind;
 use crate::lower::TypeLowerer;
 use crate::resolve::{LexScope, NameEnv};
@@ -108,6 +109,8 @@ pub(super) fn lower(
         locals: Arena::default(),
         break_targets: Vec::new(),
         local_scopes: vec![Vec::new()],
+        or_reuse: Vec::new(),
+        annotations: ArenaMap::default(),
         targets: Vec::new(),
         path_count: 0,
         lifetime_count: 0,
@@ -134,7 +137,7 @@ pub(super) fn lower(
             // appear only once across them.
             let mut bound = Vec::new();
             for pat in param_pats {
-                params.push(lowerer.pat(pat.as_ref(), &mut bound));
+                params.push(lowerer.top_pat(pat.as_ref(), &mut bound, TopPat::Param));
             }
             for (name, local) in bound {
                 lowerer.bind(name, local);
@@ -181,6 +184,12 @@ pub(super) struct Lowerer<'a, 'd> {
     /// Local variables in scope, innermost block last. Within a block, a later
     /// `let` shadows an earlier one, so lookups search from the end.
     pub(super) local_scopes: Vec<Vec<(Name, LocalId)>>,
+    /// While lowering a later alternative of an or-pattern: the bindings of
+    /// the first alternatives of the enclosing or-patterns, which the same
+    /// names refer to.
+    pub(super) or_reuse: Vec<(Name, LocalId, BindingAnnotation)>,
+    /// How each binding was written, to compare alternatives.
+    pub(super) annotations: ArenaMap<LocalId, BindingAnnotation>,
     /// The loops and labeled blocks enclosing the current expression.
     pub(super) targets: Vec<TargetScope>,
     pub(super) path_count: u32,

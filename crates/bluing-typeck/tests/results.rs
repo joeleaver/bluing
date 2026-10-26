@@ -2,13 +2,14 @@
 
 use std::collections::BTreeMap;
 
-use bluing_hir::body::{BodyOwner, Expr, ExprId, Stmt};
+use bluing_hir::body::{BodyOwner, Expr, ExprId, Pat, Stmt};
+use bluing_hir::resolve::FieldOwner;
 use bluing_hir::{
     Analysis, CrateData, CrateGraph, CrateKind, MemoryProvider, Name, VfsPath, analyze,
 };
 use bluing_ty::TyCx;
 use bluing_ty::ty::{Mutability, Ty};
-use bluing_typeck::{Adjustment, TypeckResults, typeck};
+use bluing_typeck::{Adjustment, AssocValue, BindingMode, TypeckResults, typeck};
 
 struct Checked {
     analysis: Analysis,
@@ -162,5 +163,117 @@ fn diverging_branches_coerce_to_the_other_branch() {
             panic!("an if")
         };
         assert!(results.adjustments[*then_branch].never_to_any);
+    });
+}
+
+/// The arms of the match that is the tail of the body's block.
+fn tail_match(body: &bluing_hir::body::Body) -> &[bluing_hir::body::MatchArm] {
+    let Expr::Block(block) = &body.exprs[body.root] else {
+        panic!("a function body is a block");
+    };
+    match &body.exprs[block.tail.expect("a tail")] {
+        Expr::Match { arms, .. } => arms,
+        other => panic!("expected a match, found {other:?}"),
+    }
+}
+
+#[test]
+fn default_binding_modes_record_derefs_and_bind_by_reference() {
+    let text = "pub fn f(r: &mut (u8, &(u8,))) -> u8 { match r { (a, (b,)) => *a + *b } }";
+    with_results(text, "f", |cx, body, results| {
+        let arm = &tail_match(body)[0];
+        // The outer tuple pattern dereferences `&mut (u8, &(u8,))`.
+        let adjustments = &results.pat_adjustments[arm.pat];
+        assert_eq!(adjustments.len(), 1);
+        assert_eq!(show(cx, adjustments[0]), "&mut (u8, &(u8,))");
+        assert_eq!(show(cx, results.pat_tys[arm.pat]), "(u8, &(u8,))");
+        let Pat::Tuple { elements, .. } = &body.pats[arm.pat] else {
+            panic!("a tuple pattern");
+        };
+        // `a` binds by mutable reference.
+        assert_eq!(
+            results.binding_modes[elements[0]],
+            BindingMode::Ref(Mutability::Mut)
+        );
+        let Pat::Bind { local: a, .. } = body.pats[elements[0]] else {
+            panic!("a binding");
+        };
+        assert_eq!(show(cx, results.local_tys[a]), "&mut u8");
+        // Below the shared reference, `b` binds by shared reference.
+        assert_eq!(results.pat_adjustments[elements[1]].len(), 1);
+        let Pat::Tuple {
+            elements: inner, ..
+        } = &body.pats[elements[1]]
+        else {
+            panic!("a tuple pattern");
+        };
+        assert_eq!(
+            results.binding_modes[inner[0]],
+            BindingMode::Ref(Mutability::Not)
+        );
+    });
+}
+
+#[test]
+fn variant_patterns_record_what_they_match() {
+    let text = "
+        pub enum E { A, B(u8) }
+        impl E { pub fn get(self) -> u8 { match self { Self::A => 0, E::B(n) => n } } }
+    ";
+    with_results(text, "get", |cx, body, results| {
+        let arms = tail_match(body);
+        let variant = |name: &str| {
+            cx.hir
+                .variants
+                .iter()
+                .find(|(_, v)| v.name.as_str() == name)
+                .map(|(id, _)| id)
+                .unwrap()
+        };
+        assert_eq!(
+            results.pat_owners[arms[0].pat],
+            FieldOwner::Variant(variant("A"))
+        );
+        assert_eq!(
+            results.pat_owners[arms[1].pat],
+            FieldOwner::Variant(variant("B"))
+        );
+        let Pat::Path(path) = body.pats[arms[0].pat] else {
+            panic!("a path pattern");
+        };
+        assert_eq!(
+            results.assoc_values[path],
+            AssocValue::Variant(variant("A"))
+        );
+    });
+}
+
+#[test]
+fn type_relative_variant_paths_are_constructors() {
+    let text = "
+        pub enum E { A, B(u8) }
+        impl E { pub fn make() -> E { let a = Self::A; let b = Self::B; b(1) } }
+    ";
+    with_results(text, "make", |cx, body, results| {
+        assert_eq!(show(cx, results.expr_tys[let_init(body, 0)]), "E");
+        let b = let_init(body, 1);
+        assert!(matches!(results.assoc_values[b], AssocValue::Variant(_)));
+        assert!(show(cx, results.expr_tys[b]).contains("B"));
+    });
+}
+
+#[test]
+fn or_pattern_alternatives_give_the_shared_local_one_type() {
+    let text = "pub fn f(x: (u8, u8)) -> u8 { match x { (a, 0) | (0, a) => a, _ => 1 } }";
+    with_results(text, "f", |cx, body, results| {
+        let arm = &tail_match(body)[0];
+        let Pat::Or(alternatives) = &body.pats[arm.pat] else {
+            panic!("an or-pattern");
+        };
+        assert_eq!(alternatives.len(), 2);
+        let Expr::Path(bluing_hir::body::PathExpr::Local(a)) = body.exprs[arm.body] else {
+            panic!("a local");
+        };
+        assert_eq!(show(cx, results.local_tys[a]), "u8");
     });
 }

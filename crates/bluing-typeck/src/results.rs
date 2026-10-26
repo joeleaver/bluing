@@ -1,5 +1,6 @@
 use bluing_hir::body::{ExprId, LocalId, PatId};
-use bluing_hir::{ConstId, FnId};
+use bluing_hir::resolve::FieldOwner;
+use bluing_hir::{ConstId, FnId, VariantId};
 use bluing_ty::ty::{Mutability, Ty};
 use la_arena::ArenaMap;
 
@@ -17,13 +18,34 @@ pub struct TypeckResults {
     pub field_indices: ArenaMap<ExprId, usize>,
     /// The implicit conversions applied to an expression's value.
     pub adjustments: ArenaMap<ExprId, Adjustment>,
+    /// The struct or variant each struct literal builds.
+    pub struct_owners: ArenaMap<ExprId, FieldOwner>,
+    /// How each binding binds its value.
+    pub binding_modes: ArenaMap<PatId, BindingMode>,
+    /// The references a pattern dereferences implicitly before matching
+    /// (default binding modes), outermost first. The pattern's own type in
+    /// [`TypeckResults::pat_tys`] is the type after them.
+    pub pat_adjustments: ArenaMap<PatId, Vec<Ty>>,
+    /// The struct or variant each struct, tuple struct or path pattern
+    /// matches.
+    pub pat_owners: ArenaMap<PatId, FieldOwner>,
 }
 
-/// An associated item named through a type: `Point::new`, `Self::ORIGIN`.
+/// How a binding binds the value it matches: by moving (or copying) it, or
+/// by reference.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BindingMode {
+    Move,
+    Ref(Mutability),
+}
+
+/// What a path names through a type: `Point::new`, `Self::ORIGIN`,
+/// `Self::Variant`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AssocValue {
     Fn(FnId),
     Const(ConstId),
+    Variant(VariantId),
 }
 
 /// Implicit conversions of an expression's value: automatic dereferences

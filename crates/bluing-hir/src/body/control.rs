@@ -5,6 +5,7 @@ use bluing_base::{Code, TextRange};
 use bluing_syntax::ra_ap_syntax::{AstNode, ast};
 
 use super::lower::{Lowered, Lowerer, label_name};
+use super::pat::TopPat;
 use super::{Block, BreakTarget, Expr, ExprId, Stmt};
 use crate::Name;
 
@@ -100,19 +101,41 @@ impl Lowerer<'_, '_> {
             self.unsupported(range, "`super let` statements");
             return None;
         }
-        if stmt.let_else().is_some() {
-            self.not_yet(range, "`let ... else` statements");
-            return None;
-        }
         let ty = stmt.ty().map(|ty| self.types().ty(&ty));
-        // The initializer cannot see the bindings the pattern introduces.
+        // The initializer and the `else` block cannot see the bindings the
+        // pattern introduces.
         let init = stmt.initializer().map(|init| self.expr(Some(init)));
+        let else_branch = stmt.let_else().map(|let_else| {
+            if let Some(ast::Expr::BinExpr(bin)) = stmt.initializer()
+                && let Some(ast::BinaryOp::LogicOp(op)) = bin.op_kind()
+            {
+                let op = match op {
+                    ast::LogicOp::And => "&&",
+                    ast::LogicOp::Or => "||",
+                };
+                let message = format!(
+                    "a `{op}` expression cannot be directly assigned in `let...else`; add parentheses"
+                );
+                self.error(bin.syntax().text_range(), Code::Syntax, message);
+            }
+            if init.is_none() {
+                let message = "`let...else` needs an initializer";
+                self.error(let_else.syntax().text_range(), Code::Syntax, message);
+            }
+            self.block_opt(let_else.block_expr())
+        });
         let mut bound = Vec::new();
-        let pat = self.pat(stmt.pat().as_ref(), &mut bound);
+        let pat = self.top_pat(stmt.pat().as_ref(), &mut bound, TopPat::Let);
         for (name, local) in bound {
             self.bind(name, local);
         }
-        Some(Stmt::Let { pat, ty, init })
+        Some(Stmt::Let {
+            pat,
+            ty,
+            init,
+            else_branch,
+            from_assignment: false,
+        })
     }
 
     /// Runs `f` with a new break target in scope. The target's expression is

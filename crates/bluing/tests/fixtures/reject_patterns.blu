@@ -1,0 +1,153 @@
+// bluing: pattern, pattern, pattern, pattern, pattern, pattern, pattern, type-mismatch, pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern, syntax, wrong-kind, wrong-kind, wrong-kind, wrong-kind, wrong-kind, private, duplicate, duplicate, type-mismatch, type-mismatch, type-mismatch, type-mismatch, type-mismatch, inference, inference
+// rustc: error
+pub enum E {
+    A,
+    T(u8),
+    R { x: u8 },
+}
+pub struct Pair(pub u8, pub u8);
+pub struct Unit;
+pub static S: u8 = 0;
+mod m {
+    pub struct Closed(u8);
+}
+pub fn empty_inclusive(x: u8) {
+    match x {
+        5..=1 => {}
+        _ => {}
+    }
+}
+pub fn empty_exclusive(x: u8) {
+    match x {
+        5..5 => {}
+        _ => {}
+    }
+}
+pub fn exclusive_to_minimum(x: u8) {
+    match x {
+        ..0 => {}
+        _ => {}
+    }
+}
+pub fn not_numeric(x: bool) {
+    match x {
+        false..=true => {}
+    }
+}
+pub fn unbound_alternative(x: E) {
+    match x {
+        E::T(a) | E::A => {}
+        _ => {}
+    }
+}
+pub fn extra_binding(x: u8) {
+    match x {
+        1 | y => {}
+    }
+}
+pub fn inconsistent_modes(x: (u8, u8)) {
+    match x {
+        (mut a, 0) | (a, _) => {}
+    }
+}
+pub fn alternative_types(x: &(u8, u8)) {
+    match x {
+        (a, _) | &(_, a) => {}
+    }
+}
+pub fn mut_under_reference(x: &(u8, u8)) {
+    let (mut a, b) = x;
+}
+pub fn ref_under_reference(x: &(u8, u8)) {
+    let (ref a, b) = x;
+}
+pub fn deref_under_reference(x: &(&u8, u8)) {
+    let (&a, b) = x;
+}
+pub fn rest_twice(x: (u8, u8, u8)) {
+    let (a, .., b, ..) = x;
+}
+pub fn rest_bound_in_tuple(x: (u8, u8)) {
+    let (a, b @ ..) = x;
+}
+pub fn rest_alone(x: u8) {
+    let .. = x;
+}
+pub fn rest_twice_in_slice(x: &[u8]) {
+    match x {
+        [.., ..] => {}
+    }
+}
+pub fn tuple_struct_arity(p: Pair) {
+    let Pair(a) = p;
+}
+pub fn array_length(a: [u8; 3]) {
+    let [x, y] = a;
+}
+pub fn array_too_short(a: [u8; 1]) {
+    let [x, y, ..] = a;
+}
+pub fn generic_length<const N: usize>(a: [u8; N]) {
+    let [..] = a;
+}
+pub fn top_level_or(x: E) {
+    let E::A | E::T(_) | E::R { .. } = x;
+}
+pub fn const_param<const N: usize>(x: usize) {
+    match x {
+        N => {}
+        _ => {}
+    }
+}
+pub fn tuple_variant_as_path(x: E) {
+    match x {
+        E::T => {}
+        _ => {}
+    }
+}
+pub fn unit_struct_as_tuple(u: Unit) {
+    let Unit() = u;
+}
+pub fn static_in_pattern(x: u8) {
+    match x {
+        crate::S => {}
+        _ => {}
+    }
+}
+pub fn binding_shadows_static(x: u8) {
+    let S = x;
+}
+pub fn private_constructor(c: m::Closed) {
+    let m::Closed(..) = c;
+}
+pub fn duplicate_binding(x: (u8, u8)) {
+    let (a, a) = x;
+}
+pub fn duplicate_field(p: E) {
+    match p {
+        E::R { x, x: y } => {}
+        _ => {}
+    }
+}
+pub fn wrong_literal(x: u8) {
+    if let true = x {}
+}
+pub fn amp_on_mut(x: &mut u8) {
+    let &a = x;
+}
+pub fn str_through_two_references(x: &&str) {
+    match x {
+        "a" => {}
+        _ => {}
+    }
+}
+pub fn tuple_length(x: (u8, u8)) {
+    let (a, b, c) = x;
+}
+pub fn not_a_slice(x: u8) {
+    let [a] = x;
+}
+pub fn unknown_tuple_length() {
+    let x;
+    let (a, ..) = x;
+}

@@ -1,0 +1,95 @@
+// bluing: non-exhaustive, non-exhaustive, non-exhaustive, non-exhaustive, non-exhaustive, non-exhaustive, non-exhaustive, non-exhaustive, non-exhaustive, non-exhaustive, non-exhaustive, non-exhaustive, non-exhaustive, non-exhaustive, non-exhaustive, non-exhaustive
+// rustc: error
+pub enum Light {
+    Red,
+    Yellow,
+    Green,
+}
+pub enum Void {}
+pub enum Wrapped {
+    Value(u8),
+    Never(Void),
+}
+mod hidden {
+    pub struct Private {
+        void: super::Void,
+    }
+}
+pub enum MaybePrivate {
+    Nothing,
+    Holding(hidden::Private),
+}
+pub fn missing_variant(l: Light) {
+    match l {
+        Light::Red => {}
+    }
+}
+pub fn missing_bool(b: bool) {
+    match b {
+        true => {}
+    }
+}
+pub fn missing_integers(x: u8) {
+    match x {
+        0..=100 => {}
+        102..=255 => {}
+    }
+}
+pub fn usize_max(u: usize) {
+    match u {
+        0..=4294967295 => {}
+    }
+}
+pub fn isize_min(i: isize) {
+    match i {
+        -2147483648..=2147483647 => {}
+    }
+}
+pub fn guard_covers_nothing(x: u8) {
+    match x {
+        n if n > 0 => {}
+        0 => {}
+    }
+}
+pub fn strings(s: &str) {
+    match s {
+        "a" => {}
+    }
+}
+pub fn slices(s: &[u8]) {
+    match s {
+        [] => {}
+        [_, _, ..] => {}
+    }
+}
+pub fn no_arms(x: u8) {
+    match x {}
+}
+pub fn empty_behind_reference(v: &Void) {
+    match v {}
+}
+pub fn empty_variant_behind_reference(w: &Wrapped) {
+    match w {
+        Wrapped::Value(_) => {}
+    }
+}
+pub fn private_field_not_empty(m: MaybePrivate) {
+    match m {
+        MaybePrivate::Nothing => {}
+    }
+}
+pub fn refutable_let(l: Light) {
+    let Light::Red = l;
+}
+pub fn refutable_param((1, b): (u8, bool)) {}
+pub fn nested(x: (Light, bool)) {
+    match x {
+        (Light::Red, _) => {}
+        (_, true) => {}
+    }
+}
+pub fn chars(c: char) {
+    match c {
+        'a'..='z' => {}
+    }
+}

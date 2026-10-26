@@ -42,22 +42,7 @@ impl Lowerer<'_, '_> {
                 });
                 return self.finish_target(target, Expr::Loop { body, target }, range);
             }
-            ast::Expr::WhileExpr(e) => {
-                if matches!(e.condition(), Some(ast::Expr::LetExpr(_))) {
-                    return self.not_yet(range, "`while let` loops");
-                }
-                let condition = self.expr(e.condition());
-                let label = label_name(e.label());
-                let (target, body) = self.with_target(label, TargetKind::While, |this| {
-                    this.block_opt(e.loop_body())
-                });
-                let lowered = Expr::While {
-                    condition,
-                    body,
-                    target,
-                };
-                return self.finish_target(target, lowered, range);
-            }
+            ast::Expr::WhileExpr(e) => return self.while_expr(e, range),
             ast::Expr::BreakExpr(e) => self.break_expr(e, range),
             ast::Expr::ContinueExpr(e) => self.continue_expr(e, range),
             ast::Expr::ReturnExpr(e) => {
@@ -144,8 +129,8 @@ impl Lowerer<'_, '_> {
             }
             ast::Expr::BinExpr(e) => self.bin_expr(e),
             ast::Expr::ForExpr(_) => return self.not_yet(range, "`for` loops"),
-            ast::Expr::MatchExpr(_) => return self.not_yet(range, "`match` expressions"),
-            ast::Expr::LetExpr(_) => return self.not_yet(range, "`let` expressions"),
+            ast::Expr::MatchExpr(e) => return self.match_expr(e),
+            ast::Expr::LetExpr(e) => self.misplaced_let(e, range),
             ast::Expr::ClosureExpr(_) => return self.not_yet(range, "closures"),
             ast::Expr::AwaitExpr(_) => return self.not_yet(range, "`.await` expressions"),
             ast::Expr::RangeExpr(_) => return self.not_yet(range, "range expressions"),
@@ -153,7 +138,10 @@ impl Lowerer<'_, '_> {
             ast::Expr::TryExpr(_) => return self.not_yet(range, "`?` expressions"),
             ast::Expr::MacroExpr(_) => return self.not_yet(range, "macro calls in expressions"),
             ast::Expr::UnderscoreExpr(_) => {
-                return self.not_yet(range, "destructuring assignments");
+                let message =
+                    "in expressions, `_` can only be used on the left-hand side of an assignment";
+                self.error(range, Code::Syntax, message);
+                Expr::Missing
             }
             ast::Expr::YieldExpr(_) | ast::Expr::YeetExpr(_) | ast::Expr::BecomeExpr(_) => {
                 return self.unsupported(range, "`yield`, `do yeet` and `become` expressions");
@@ -199,28 +187,6 @@ impl Lowerer<'_, '_> {
             return Expr::Path(PathExpr::Local(local));
         }
         Expr::Path(PathExpr::Item(lowered))
-    }
-
-    pub(super) fn if_expr(&mut self, e: &ast::IfExpr) -> Lowered {
-        let range = e.syntax().text_range();
-        if matches!(e.condition(), Some(ast::Expr::LetExpr(_))) {
-            return self.not_yet(range, "`if let` expressions");
-        }
-        let condition = self.expr(e.condition());
-        let then_branch = self.block_opt(e.then_branch());
-        let else_branch = e.else_branch().map(|branch| match branch {
-            ast::ElseBranch::Block(block) => self.block_expr(&block),
-            ast::ElseBranch::IfExpr(nested) => {
-                let range = nested.syntax().text_range();
-                let lowered = self.if_expr(&nested);
-                self.finish(lowered, range)
-            }
-        });
-        Lowered::New(Expr::If {
-            condition,
-            then_branch,
-            else_branch,
-        })
     }
 
     pub(super) fn record_expr(&mut self, e: &ast::RecordExpr, range: TextRange) -> Lowered {
@@ -270,10 +236,13 @@ impl Lowerer<'_, '_> {
         let Some(op) = e.op_kind() else {
             return Expr::Missing;
         };
+        if op == (ast::BinaryOp::Assignment { op: None }) {
+            return self.assign(e.lhs(), e.rhs());
+        }
         let lhs = self.expr(e.lhs());
         let rhs = self.expr(e.rhs());
         let op = match op {
-            ast::BinaryOp::Assignment { op: None } => return Expr::Assign { lhs, rhs },
+            ast::BinaryOp::Assignment { op: None } => unreachable!("lowered above"),
             ast::BinaryOp::Assignment { op: Some(op) } => {
                 return Expr::CompoundAssign {
                     op: arith_op(op),

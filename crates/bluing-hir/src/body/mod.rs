@@ -6,11 +6,14 @@
 //! the same machinery as signatures: a local variable can only shadow a path
 //! made of a single name, and lowering checks that case itself.
 
+mod assign;
+mod cond;
 mod control;
 mod expr;
 mod literal;
 mod lower;
 mod pat;
+mod pat_list;
 mod resolve;
 
 pub use literal::{FloatSuffix, IntSuffix, Literal, LiteralError, lower_literal};
@@ -86,10 +89,23 @@ pub enum Expr {
     Literal(Literal),
     Path(PathExpr),
     Block(Block),
+    /// The condition may contain [`Expr::Let`]s joined by `&&` (a let
+    /// chain); their bindings are in scope in later conditions and in
+    /// `then_branch`.
     If {
         condition: ExprId,
         then_branch: ExprId,
         else_branch: Option<ExprId>,
+    },
+    /// `let pat = scrutinee` as a condition of `if`, `while` or a match
+    /// guard, alone or in a `&&` chain. Lowering allows it nowhere else.
+    Let {
+        pat: PatId,
+        scrutinee: ExprId,
+    },
+    Match {
+        scrutinee: ExprId,
+        arms: Vec<MatchArm>,
     },
     Loop {
         body: ExprId,
@@ -190,6 +206,13 @@ pub enum Stmt {
         pat: PatId,
         ty: Option<TypeRef>,
         init: Option<ExprId>,
+        /// The block of `let ... else`, which must diverge. The pattern's
+        /// bindings are not in scope in it.
+        else_branch: Option<ExprId>,
+        /// Whether lowering made this `let` from a destructuring assignment
+        /// (`(a, b) = (b, a)` is `{ let (lhs, lhs) = (b, a); a = lhs; b = lhs; }`
+        /// with a fresh local for each `lhs`, as in rustc).
+        from_assignment: bool,
     },
     Expr {
         expr: ExprId,
@@ -205,20 +228,79 @@ pub struct FieldInit {
 }
 
 #[derive(Debug)]
+pub struct MatchArm {
+    pub pat: PatId,
+    /// The guard's condition, which may be a let chain whose bindings are in
+    /// scope in `body`.
+    pub guard: Option<ExprId>,
+    pub body: ExprId,
+}
+
+#[derive(Debug)]
 pub enum Pat {
     /// A pattern that could not be lowered; a diagnostic was reported.
     Missing,
     Wild,
+    /// `x`, `mut x`, `ref x`, `ref mut x`, optionally with `@ subpattern`.
     Bind {
         local: LocalId,
+        annotation: BindingAnnotation,
+        subpat: Option<PatId>,
     },
-    Tuple(Vec<PatId>),
+    /// `(a, b, ..)`
+    Tuple {
+        elements: Vec<PatId>,
+        /// Where `..` is among the elements, if present.
+        rest: Option<usize>,
+    },
+    /// `Path(a, b, ..)`: a tuple struct or tuple variant.
+    TupleStruct {
+        path: Path,
+        elements: Vec<PatId>,
+        rest: Option<usize>,
+    },
     /// `Path { field: pat, .. }`
     Struct {
         path: Path,
         fields: Vec<FieldPat>,
         has_rest: bool,
     },
+    /// A unit struct, unit variant or constant: an [`Expr::Path`] to an
+    /// item. A lone name that resolves to one of those is lowered to this.
+    Path(ExprId),
+    /// A literal, possibly negated: an [`Expr::Literal`], or an
+    /// [`Expr::Unary`] negating one.
+    Lit(ExprId),
+    /// `start..=end`, `start..end`, `start..`, `..=end` or `..end`. Each
+    /// bound is a literal or path expression, as in [`Pat::Lit`] and
+    /// [`Pat::Path`].
+    Range {
+        start: Option<ExprId>,
+        end: Option<ExprId>,
+        inclusive: bool,
+    },
+    /// `&pat` or `&mut pat`
+    Ref {
+        mutable: bool,
+        pat: PatId,
+    },
+    /// `[a, b, rest @ .., z]`
+    Slice {
+        prefix: Vec<PatId>,
+        /// The `..`: [`Pat::Wild`], or a binding for `name @ ..`.
+        rest: Option<PatId>,
+        suffix: Vec<PatId>,
+    },
+    /// `a | b`. Every alternative binds the same names, to the same locals.
+    Or(Vec<PatId>),
+}
+
+/// How a binding was written: `ref` and `mut` (in `ref mut x`, `mut`
+/// belongs to the reference).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BindingAnnotation {
+    pub by_ref: bool,
+    pub mutable: bool,
 }
 
 #[derive(Debug)]
