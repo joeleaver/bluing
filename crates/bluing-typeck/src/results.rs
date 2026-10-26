@@ -21,6 +21,9 @@ pub struct TypeckResults {
     pub field_indices: ArenaMap<ExprId, usize>,
     /// The implicit conversions applied to an expression's value.
     pub adjustments: ArenaMap<ExprId, Adjustment>,
+    /// The trait method each overloaded operator, index or dereference
+    /// calls, with its arguments (the trait's first).
+    pub overloaded: ArenaMap<ExprId, (FnId, Substs)>,
     /// The struct or variant each struct literal builds.
     pub struct_owners: ArenaMap<ExprId, FieldOwner>,
     /// How each binding binds its value.
@@ -52,11 +55,21 @@ pub enum AssocValue {
 }
 
 /// Implicit conversions of an expression's value: automatic dereferences
-/// (method receivers, field access), then an automatic borrow (method
-/// receivers), or the coercion of `!` to the expected type.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// (method receivers, field access, indexing), then an automatic borrow
+/// (method receivers), or the coercion of `!` to the expected type.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Adjustment {
-    pub derefs: u32,
+    pub derefs: Vec<DerefStep>,
     pub autoref: Option<Mutability>,
     pub never_to_any: bool,
+}
+
+/// One automatic dereference.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DerefStep {
+    /// Of a reference or raw pointer.
+    Builtin,
+    /// Through `Deref::deref`, or `DerefMut::deref_mut` for a place used
+    /// mutably.
+    Overloaded(Mutability),
 }

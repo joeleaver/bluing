@@ -5,7 +5,10 @@
 //! crates and the standard library".
 
 pub mod clone;
+pub mod cmp;
 pub mod marker;
+pub mod ops;
 pub mod option;
+pub(crate) mod panicking;
 pub mod prelude;
 pub mod result;

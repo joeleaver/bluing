@@ -22,14 +22,15 @@ decisions and the roadmap; update it when a decision changes.
 ## Where things stand
 
 The roadmap in DESIGN.md marks what is done. As of 2026-10-26: milestones 1,
-2, 3a, 3b and parts 1 and 2 of 3c are done; **next is 3c part 3, operators
-through traits** (the parts are listed under "Milestone 3: type checking"
-in DESIGN.md): `std::ops` and `std::cmp` with the standard library's impls
-for primitives, operators on other types through them, and `Deref` for
-script types. Operators on non-primitive types are reported as not
-supported yet in `crates/bluing-typeck/src/ops.rs`. The trait solver is
-`crates/bluing-typeck/src/traits/`; item checks are `wf.rs`,
-`coherence.rs` and `impl_check.rs` there.
+2, 3a, 3b and parts 1 to 3 of 3c are done; **next is 3c part 4, the
+built-in derives** (`Clone`, `Copy`, `PartialEq`, `Eq`, `PartialOrd`, `Ord`,
+`Hash`, `Default`, `Debug`): today `#[derive]` is accepted and generates
+nothing, so a derived impl's absence can cause false errors. `Hash`,
+`Default` and `Debug` need their traits in `std` first (`Debug` needs
+`fmt`, see DESIGN.md "Files, crates and the standard library"). The trait
+solver is `crates/bluing-typeck/src/traits/`; operators are `ops.rs` and
+`ops_overloaded.rs` there. `std`'s generated impls come from
+`crates/bluing-std/build/generate.rs`.
 
 ## How the compiler fits together
 

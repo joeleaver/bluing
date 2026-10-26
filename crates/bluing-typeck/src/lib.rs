@@ -8,6 +8,7 @@
 mod adt;
 mod assoc;
 mod assoc_trait;
+mod autoderef;
 mod call;
 mod coerce;
 mod coherence;
@@ -21,6 +22,7 @@ mod infer;
 mod matching;
 mod method;
 mod ops;
+mod ops_overloaded;
 mod pat;
 mod path_args;
 mod results;
@@ -29,28 +31,48 @@ mod traits;
 mod unsafety;
 mod wf;
 
-pub use results::{Adjustment, AssocValue, BindingMode, TypeckResults};
+pub use results::{Adjustment, AssocValue, BindingMode, DerefStep, TypeckResults};
 
 use std::collections::BTreeMap;
 
+use bluing_hir::CrateId;
 use bluing_hir::body::{Body, BodyOwner};
 use bluing_ty::TyCx;
 use bluing_ty::ty::TyKind;
 
 use crate::fn_ctxt::FnCtxt;
 
-/// Checks every body, reporting errors to `cx.diagnostics`.
+/// Checks the items and bodies of the crates in `crates`, reporting errors
+/// to `cx.diagnostics`. Dependencies (the standard library) were checked on
+/// their own and are trusted, as rustc trusts its precompiled ones.
 pub fn typeck(
     cx: &mut TyCx<'_>,
     bodies: &BTreeMap<BodyOwner, Body>,
+    crates: &[CrateId],
 ) -> BTreeMap<BodyOwner, TypeckResults> {
-    wf::check_items(cx);
-    coherence::check(cx);
-    impl_check::check(cx);
+    wf::check_items(cx, crates);
+    coherence::check(cx, crates);
+    impl_check::check(cx, crates);
     bodies
         .iter()
+        .filter(|(owner, _)| crates.contains(&body_crate(cx.hir, **owner)))
         .map(|(&owner, body)| (owner, check_body(cx, body, bodies)))
         .collect()
+}
+
+fn body_crate(hir: &bluing_hir::Hir, owner: BodyOwner) -> CrateId {
+    match owner {
+        BodyOwner::Fn(id) => owner_crate(hir, bluing_hir::GenericOwner::Fn(id)),
+        BodyOwner::Const(id) => {
+            let module = match hir.consts[id].container {
+                bluing_hir::hir::Container::Module(module) => module,
+                bluing_hir::hir::Container::Trait(t) => hir.traits[t].module,
+                bluing_hir::hir::Container::Impl(i) => hir.impls[i].module,
+            };
+            hir.modules[module].krate
+        }
+        BodyOwner::Static(id) => hir.modules[hir.statics[id].module].krate,
+    }
 }
 
 fn check_body(cx: &mut TyCx<'_>, body: &Body, bodies: &BTreeMap<BodyOwner, Body>) -> TypeckResults {

@@ -58,6 +58,9 @@ pub struct FnCtxt<'cx, 'a> {
     /// Negated expressions whose type was an unresolved integer variable,
     /// checked once types are final.
     pub deferred_negations: Vec<ExprId>,
+    /// How many diagnostics there were before this body, to tell whether
+    /// it has errors.
+    pub reported_before: usize,
     /// The where clauses that hold in the body.
     pub param_env: Vec<Predicate>,
     /// Trait obligations still to prove.
@@ -91,6 +94,7 @@ impl<'cx, 'a> FnCtxt<'cx, 'a> {
             Some(owner) => crate::traits::param_env(cx, owner),
             None => Vec::new(),
         };
+        let reported_before = cx.diagnostics.len();
         FnCtxt {
             cx,
             body,
@@ -105,6 +109,7 @@ impl<'cx, 'a> FnCtxt<'cx, 'a> {
             int_literals: Vec::new(),
             float_literals: Vec::new(),
             deferred_negations: Vec::new(),
+            reported_before,
             param_env,
             fulfillment: Fulfillment::default(),
         }
@@ -236,6 +241,24 @@ impl<'cx, 'a> FnCtxt<'cx, 'a> {
             return self.shallow(ty);
         }
         ty
+    }
+
+    /// Whether `ty` is a primitive type or one of the standard library's,
+    /// whose methods and associated items the library is still missing many
+    /// of until milestone 6.
+    pub fn is_std_type(&mut self, ty: Ty) -> bool {
+        match self.kind(ty) {
+            TyKind::Adt(adt, _) => {
+                let hir = self.cx.hir;
+                let module = match adt {
+                    bluing_ty::ty::AdtId::Struct(id) => hir.structs[id].module,
+                    bluing_ty::ty::AdtId::Enum(id) => hir.enums[id].module,
+                };
+                self.cx.graph[hir.modules[module].krate].kind == bluing_hir::CrateKind::Library
+            }
+            TyKind::Param(_) | TyKind::Alias(_) | TyKind::Infer(_) | TyKind::Error => false,
+            _ => true,
+        }
     }
 
     pub fn kind(&mut self, ty: Ty) -> TyKind {

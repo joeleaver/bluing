@@ -9,11 +9,12 @@ use bluing_hir::{
 };
 use bluing_ty::TyCx;
 use bluing_ty::ty::{Mutability, Ty};
-use bluing_typeck::{Adjustment, AssocValue, BindingMode, TypeckResults, typeck};
+use bluing_typeck::{Adjustment, AssocValue, BindingMode, DerefStep, TypeckResults, typeck};
 
 struct Checked {
     analysis: Analysis,
     graph: CrateGraph,
+    script: bluing_hir::CrateId,
 }
 
 fn analyze_script(text: &str) -> Checked {
@@ -29,7 +30,7 @@ fn analyze_script(text: &str) -> Checked {
         kind: CrateKind::Library,
         deps: Vec::new(),
     });
-    graph.add(CrateData {
+    let script = graph.add(CrateData {
         name: Name::new("script"),
         root: VfsPath::new("/script/main.blu"),
         kind: CrateKind::Script {
@@ -43,7 +44,11 @@ fn analyze_script(text: &str) -> Checked {
         "{:?}",
         analysis.diagnostics
     );
-    Checked { analysis, graph }
+    Checked {
+        analysis,
+        graph,
+        script,
+    }
 }
 
 /// Type checks `text` and calls `f` with the results of function `name`.
@@ -54,7 +59,8 @@ fn with_results(
 ) {
     let checked = analyze_script(text);
     let mut cx = bluing_ty::collect(&checked.analysis, &checked.graph);
-    let results: BTreeMap<BodyOwner, TypeckResults> = typeck(&mut cx, &checked.analysis.bodies);
+    let results: BTreeMap<BodyOwner, TypeckResults> =
+        typeck(&mut cx, &checked.analysis.bodies, &[checked.script]);
     assert!(cx.diagnostics.is_empty(), "{:?}", cx.diagnostics);
     let (id, _) = checked
         .analysis
@@ -119,7 +125,7 @@ fn method_calls_record_the_method_and_receiver_adjustment() {
         let adjustment = results
             .adjustments
             .get(*receiver)
-            .copied()
+            .cloned()
             .unwrap_or_default();
         assert_eq!(adjustment, Adjustment::default());
         // `p.bump()` borrows `p` mutably.
@@ -149,7 +155,10 @@ fn field_access_through_references_records_derefs() {
         let Expr::Field { base, .. } = &body.exprs[access] else {
             panic!("a field access")
         };
-        assert_eq!(results.adjustments[*base].derefs, 2);
+        assert_eq!(
+            results.adjustments[*base].derefs,
+            [DerefStep::Builtin, DerefStep::Builtin]
+        );
     });
 }
 
@@ -351,5 +360,33 @@ fn trait_method_calls_record_the_trait_method_and_its_self_type() {
             results.adjustments[*receiver].autoref,
             Some(Mutability::Not)
         );
+    });
+}
+
+#[test]
+fn overloaded_operators_record_their_trait_methods() {
+    let text = "
+        use std::ops::{Add, Deref};
+        pub struct V(pub i32);
+        impl Add for V { type Output = V; fn add(self, rhs: V) -> V { V(self.0 + rhs.0) } }
+        pub struct W { pub inner: V }
+        impl Deref for W { type Target = V; fn deref(&self) -> &V { &self.inner } }
+        pub fn f(w: W) -> i32 { let s = V(1) + V(2); let n = w.0; s.0 + n }
+    ";
+    with_results(text, "f", |cx, body, results| {
+        let sum = let_init(body, 0);
+        let (method, _) = results.overloaded[sum];
+        assert_eq!(cx.hir.functions[method].name.as_str(), "add");
+        assert_eq!(show(cx, results.expr_tys[sum]), "V");
+        // `w.0` reaches the field through `Deref`.
+        let field = let_init(body, 1);
+        let Expr::Field { base, .. } = &body.exprs[field] else {
+            panic!("a field access");
+        };
+        assert_eq!(
+            results.adjustments[*base].derefs,
+            [DerefStep::Overloaded(Mutability::Not)]
+        );
+        assert_eq!(show(cx, results.expr_tys[field]), "i32");
     });
 }

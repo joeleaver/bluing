@@ -10,7 +10,9 @@ use bluing_hir::{CrateKind, DefId, GenericOwner, ImplId, TraitId};
 use crate::TyCx;
 use crate::generics::{ParamKind, generics_of, hir_params};
 use crate::lower::RegionMode;
-use crate::ty::{AdtId, Const, FloatTy, GenericArg, IntTy, ParamIndex, Substs, Ty, TyKind, UintTy};
+use crate::ty::{
+    AdtId, Const, FloatTy, GenericArg, IntTy, ParamIndex, Region, Substs, Ty, TyKind, UintTy,
+};
 
 /// A type reduced to what selects its inherent impls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -39,6 +41,24 @@ pub struct TraitRef {
 }
 
 impl TyCx<'_> {
+    /// Whether two lists of arguments cannot be equal, judged by the outer
+    /// shape of their types alone (rustc's "fast reject").
+    pub fn args_may_unify(&self, a: Substs, b: Substs) -> bool {
+        self.interner
+            .args(a)
+            .iter()
+            .zip(self.interner.args(b))
+            .all(|(x, y)| match (x, y) {
+                (GenericArg::Ty(x), GenericArg::Ty(y)) => {
+                    match (self.simplify(*x), self.simplify(*y)) {
+                        (Some(x), Some(y)) => x == y,
+                        _ => true,
+                    }
+                }
+                _ => true,
+            })
+    }
+
     pub fn simplify(&self, ty: Ty) -> Option<SimplifiedType> {
         Some(match self.interner.kind(ty) {
             TyKind::Adt(adt, _) => SimplifiedType::Adt(*adt),
@@ -68,6 +88,12 @@ impl TyCx<'_> {
         for (id, imp) in hir.impls.iter() {
             let self_ty = self.impl_self_ty(id);
             let trait_ref = self.impl_trait_ref(id);
+            if let Some(trait_ref) = trait_ref {
+                self.trait_impls
+                    .entry(trait_ref.trait_id)
+                    .or_default()
+                    .push(id);
+            }
             self.check_constrained(id, self_ty, trait_ref);
             if imp.trait_ref.is_none() {
                 self.register_inherent(id, self_ty);
@@ -125,6 +151,7 @@ impl TyCx<'_> {
             RegionMode::Fresh,
             "implementations",
         );
+        cx.next_anon = Region::IMPL_TRAIT_ANON;
         cx.self_ty = Some(self_ty);
         let last = path.segments.last()?;
         let substs = self.generic_args(

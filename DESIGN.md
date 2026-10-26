@@ -184,6 +184,20 @@ source ─ parse ─ name resolution ─ type check (with region variables) ─ 
   from later milestones (`String`, `Vec`, `Box` need generics checking, the
   allocator and `unsafe` codegen) arrive with that machinery, and until then
   scripts and examples cannot name them.
+- Until the standard library of milestone 6, a method or associated item not
+  found on a primitive type or one of `std`'s types, and an unsatisfied
+  bound of a `std` trait on `str`, a slice or a function pointer (which
+  `std` cannot implement traits for yet), are reported as not supported
+  yet, since the real library may have them.
+- Impls that Rust's core writes with macros (operators and comparisons for
+  primitives, tuples, arrays, references) are generated as Bluing source by
+  `bluing-std`'s build script, until Bluing has `macro_rules!`.
+- Compiler intrinsics are `std` functions marked with `#[lang]` and written
+  without a body; code generation provides them. So far: `panic`, which
+  `std` keeps private (`Ord::clamp` uses it).
+- Scripts trust `std`, as rustc trusts its precompiled library: checking a
+  script checks the script's items, impls (with coherence against `std`'s)
+  and bodies. `std` itself is checked, items and bodies, by a test.
 
 ## Name resolution
 
@@ -409,8 +423,29 @@ yet" rather than accepted unchecked.
        associated types (`T::A::B`). Methods of traits not in scope on
        primitive types are still reported as not supported yet, since the
        standard library may have them.
-  3. Operators through `std::ops` and `std::cmp`, with the standard
-     library's impls for primitive types, and `Deref` for script types.
+  3. *(done)* Operators through `std::ops` and `std::cmp`, with the
+     standard library's impls for primitive types, and `Deref` for script
+     types.
+     - The standard library has `std::ops` (the arithmetic, bitwise,
+       shift, compound assignment, `Neg`, `Not`, `Deref`, `DerefMut`,
+       `Index` and `IndexMut` traits) and `std::cmp` (`PartialEq`, `Eq`,
+       `PartialOrd`, `Ord`, `Ordering`), with impls for every primitive
+       type (operators with every combination of references, as core's
+       `forward_ref` macros write them), references, tuples of up to twelve
+       elements, arrays, `Option` and `Result`.
+     - Operators on primitive types use the built-in rules; on any other
+       type they call the trait's method (`a + b` is `Add::add(a, b)`,
+       `a == b` is `PartialEq::eq(&a, &b)`, `a += b` is
+       `AddAssign::add_assign(&mut a, b)`, `*a` and `a[i]` go through
+       `Deref` and `Index`), and `DerefMut` and `IndexMut` where the place is
+       used mutably. Raw and function pointers compare with the built-in
+       operators, as in rustc.
+     - Method calls, field access and indexing dereference automatically
+       through `Deref` impls as well as references; results record each
+       step and each overloaded operator's method.
+     - Enum discriminants are checked: `isize` literals, counting up from
+       the previous one, never repeated (anything but a literal needs 3d's
+       constant evaluation).
   4. The built-in derives.
 - **3d: coercions, casts and constants.** Reborrowing, unsizing, deref and
   function-pointer coercions, `as` casts, constant evaluation (array lengths

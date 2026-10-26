@@ -1,0 +1,18 @@
+// bluing: ok
+// rustc: ok
+pub enum Ordering {
+    Less = -1,
+    Equal = 0,
+    Greater = 1,
+}
+pub enum Counting {
+    A = 10,
+    B,
+    C = 20,
+    D,
+    E = 2147483647,
+}
+pub enum Plain {
+    A,
+    B,
+}

@@ -48,15 +48,6 @@ impl FnCtxt<'_, '_> {
         );
     }
 
-    fn not_yet_on(&mut self, expr: ExprId, what: &str, ty: Ty) {
-        let range = self.expr_range(expr);
-        let message = format!(
-            "{what} on values of type `{}` are not supported yet",
-            self.display(ty)
-        );
-        self.error(range, Code::NotYetSupported, message);
-    }
-
     pub fn check_unary(
         &mut self,
         expr: ExprId,
@@ -80,9 +71,8 @@ impl FnCtxt<'_, '_> {
                         self.annotations_needed(inner);
                         self.cx.interner.error()
                     }
-                    TyKind::Adt(..) | TyKind::Param(_) => {
-                        self.not_yet_on(expr, "dereferences", ty);
-                        self.cx.interner.error()
+                    TyKind::Adt(..) | TyKind::Param(_) | TyKind::Alias(_) => {
+                        self.overloaded_deref(expr, inner, ty)
                     }
                     _ => {
                         let range = self.expr_range(expr);
@@ -119,8 +109,13 @@ impl FnCtxt<'_, '_> {
                         return self.cx.interner.error();
                     }
                     (_, Class::NonPrimitive) => {
-                        self.not_yet_on(expr, "operators", ty);
-                        return self.cx.interner.error();
+                        let (lang, method) = match op {
+                            UnaryOp::Neg => ("neg", "neg"),
+                            _ => ("not", "not"),
+                        };
+                        return self
+                            .overloaded_call(expr, lang, method, ty, None)
+                            .unwrap_or_else(|| self.cx.interner.error());
                     }
                     _ => false,
                 };
@@ -190,10 +185,12 @@ impl FnCtxt<'_, '_> {
             Expectation::Has(lhs_ty)
         };
         let rhs_ty = self.check_expr_with(rhs, rhs_hint);
-        self.builtin_arith(expr, op, lhs, lhs_ty, rhs, rhs_ty)
+        self.builtin_arith(expr, op, lhs, lhs_ty, rhs, rhs_ty, false)
     }
 
-    /// The result type of `lhs op rhs` on primitive types.
+    /// The result type of `lhs op rhs` (or `lhs op= rhs`, with `assign`):
+    /// the built-in operator on primitive types, the trait's otherwise.
+    #[allow(clippy::too_many_arguments)]
     fn builtin_arith(
         &mut self,
         expr: ExprId,
@@ -202,6 +199,7 @@ impl FnCtxt<'_, '_> {
         lhs_ty: Ty,
         rhs: ExprId,
         rhs_ty: Ty,
+        assign: bool,
     ) -> Ty {
         let (lhs_class, rhs_class) = (self.class(lhs_ty), self.class(rhs_ty));
         match (lhs_class, rhs_class) {
@@ -211,8 +209,14 @@ impl FnCtxt<'_, '_> {
                 return self.cx.interner.error();
             }
             (Class::NonPrimitive, _) | (_, Class::NonPrimitive) => {
-                self.not_yet_on(expr, "operators", lhs_ty);
-                return self.cx.interner.error();
+                let (lang, method) = op_trait(op, assign);
+                if assign {
+                    self.results.adjustments.entry(lhs).or_default().autoref =
+                        Some(bluing_ty::ty::Mutability::Mut);
+                }
+                return self
+                    .overloaded_call(expr, &lang, &method, lhs_ty, Some(rhs_ty))
+                    .unwrap_or_else(|| self.cx.interner.error());
             }
             (_, Class::Unknown) => {
                 self.annotations_needed(rhs);
@@ -252,24 +256,37 @@ impl FnCtxt<'_, '_> {
         let lhs_ty = self.check_expr(lhs);
         let rhs_ty = self.check_expr_with(rhs, Expectation::Has(lhs_ty));
         let bool_ty = self.cx.interner.bool();
-        let class = self.class(lhs_ty);
+        let (class, rhs_class) = (self.class(lhs_ty), self.class(rhs_ty));
+        // Scalars compare with the built-in operators: numbers, `bool`,
+        // `char`, raw and function pointers.
+        let scalar = |fcx: &mut Self, class: Class, ty: Ty| match class {
+            Class::Integer | Class::Float | Class::Bool => true,
+            Class::OtherPrimitive => matches!(fcx.kind(ty), TyKind::Char),
+            Class::NonPrimitive => matches!(fcx.kind(ty), TyKind::RawPtr(..) | TyKind::FnPtr(_)),
+            _ => false,
+        };
         match class {
             Class::Error => {}
             Class::Unknown => self.annotations_needed(lhs),
-            Class::Integer | Class::Float | Class::Bool => {
-                let range = self.expr_range(rhs);
-                self.demand_eq(range, lhs_ty, rhs_ty);
-            }
-            Class::OtherPrimitive if matches!(self.kind(lhs_ty), TyKind::Char) => {
+            _ if rhs_class == Class::Error => {}
+            _ if scalar(self, class, lhs_ty) && scalar(self, rhs_class, rhs_ty) => {
                 let range = self.expr_range(rhs);
                 self.demand_eq(range, lhs_ty, rhs_ty);
             }
             _ => {
-                let what = match op {
-                    CmpOp::Eq | CmpOp::Ne => "equality comparisons",
-                    _ => "ordering comparisons",
+                let (lang, method) = match op {
+                    CmpOp::Eq => ("eq", "eq"),
+                    CmpOp::Ne => ("eq", "ne"),
+                    CmpOp::Lt => ("partial_ord", "lt"),
+                    CmpOp::Le => ("partial_ord", "le"),
+                    CmpOp::Gt => ("partial_ord", "gt"),
+                    CmpOp::Ge => ("partial_ord", "ge"),
                 };
-                self.not_yet_on(expr, what, lhs_ty);
+                for operand in [lhs, rhs] {
+                    self.results.adjustments.entry(operand).or_default().autoref =
+                        Some(bluing_ty::ty::Mutability::Not);
+                }
+                self.overloaded_call(expr, lang, method, lhs_ty, Some(rhs_ty));
             }
         }
         bool_ty
@@ -291,13 +308,15 @@ impl FnCtxt<'_, '_> {
             Expectation::Has(lhs_ty)
         };
         let rhs_ty = self.check_expr_with(rhs, rhs_hint);
-        self.builtin_arith(expr, op, lhs, lhs_ty, rhs, rhs_ty);
+        self.builtin_arith(expr, op, lhs, lhs_ty, rhs, rhs_ty, true);
+        self.mark_mutable_place(lhs);
         self.cx.interner.unit()
     }
 
     pub fn check_assign(&mut self, lhs: ExprId, rhs: ExprId) -> Ty {
         self.check_place(lhs);
         let lhs_ty = self.check_expr(lhs);
+        self.mark_mutable_place(lhs);
         self.check_expr_coercible(rhs, lhs_ty);
         self.cx.interner.unit()
     }
@@ -332,49 +351,60 @@ impl FnCtxt<'_, '_> {
 
     pub fn check_index(&mut self, expr: ExprId, base: ExprId, index: ExprId) -> Ty {
         let base_ty = self.check_expr(base);
-        let base_ty = self.structurally_resolve(base_ty);
-        let usize_ty = self.cx.interner.usize();
-        let mut current = base_ty;
-        let mut derefs = 0;
-        loop {
-            match self.kind(current) {
+        let range = self.expr_range(expr);
+        let steps = self.autoderef(base_ty, range);
+        let index_ty = self.check_expr(index);
+        for (count, step) in steps.iter().enumerate() {
+            match self.kind(step.ty) {
                 TyKind::Array(element, _) | TyKind::Slice(element) => {
-                    if derefs > 0 {
-                        self.results.adjustments.entry(base).or_default().derefs = derefs;
-                    }
-                    self.check_expr_coercible(index, usize_ty);
+                    self.apply_autoderef(base, &steps, count, range);
+                    let usize_ty = self.cx.interner.usize();
+                    let index_range = self.expr_range(index);
+                    self.demand_eq(index_range, usize_ty, index_ty);
                     return element;
                 }
-                TyKind::Ref(_, pointee, _) => {
-                    current = pointee;
-                    derefs += 1;
-                }
-                TyKind::Error => {
-                    self.check_expr(index);
-                    return current;
-                }
+                TyKind::Error => return step.ty,
                 TyKind::Infer(InferTy::Ty(_)) => {
                     self.annotations_needed(base);
-                    self.check_expr(index);
                     return self.cx.interner.error();
                 }
-                TyKind::Adt(..) | TyKind::Param(_) => {
-                    self.not_yet_on(expr, "indexing operations", base_ty);
-                    self.check_expr(index);
-                    return self.cx.interner.error();
+                TyKind::Adt(..) | TyKind::Param(_) | TyKind::Alias(_) => {
+                    if let Some(output) = self.overloaded_index(expr, base, &steps, count, index_ty)
+                    {
+                        return output;
+                    }
                 }
-                _ => {
-                    let range = self.expr_range(expr);
-                    let message = format!(
-                        "cannot index into a value of type `{}`",
-                        self.display(base_ty)
-                    );
-                    self.error(range, Code::Operator, message);
-                    self.check_expr(index);
-                    return self.cx.interner.error();
-                }
+                _ => {}
             }
         }
+        let message = format!(
+            "cannot index into a value of type `{}`",
+            self.display(base_ty)
+        );
+        self.error(range, Code::Operator, message);
+        self.cx.interner.error()
+    }
+}
+
+/// The trait (by lang item) and method an arithmetic or bitwise operator
+/// calls, or its compound assignment with `assign`.
+fn op_trait(op: ArithOp, assign: bool) -> (String, String) {
+    let name = match op {
+        ArithOp::Add => "add",
+        ArithOp::Sub => "sub",
+        ArithOp::Mul => "mul",
+        ArithOp::Div => "div",
+        ArithOp::Rem => "rem",
+        ArithOp::BitAnd => "bitand",
+        ArithOp::BitOr => "bitor",
+        ArithOp::BitXor => "bitxor",
+        ArithOp::Shl => "shl",
+        ArithOp::Shr => "shr",
+    };
+    if assign {
+        (format!("{name}_assign"), format!("{name}_assign"))
+    } else {
+        (name.to_owned(), name.to_owned())
     }
 }
 

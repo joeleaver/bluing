@@ -1,13 +1,9 @@
-// bluing: not-yet-supported, not-yet-supported, not-yet-supported, not-yet-supported
+// bluing: not-yet-supported, not-yet-supported, not-yet-supported
 // rustc: ok
-// Primitive-type methods, operators on non-primitive types and
-// the coercions of milestone 3d are not type checked yet, so they are
+// Primitive-type methods and the coercions of milestone 3d are not type checked yet, so they are
 // reported rather than accepted unchecked.
 pub fn primitive_method(x: &[u8]) -> usize {
     x.len()
-}
-pub fn reference_operator(x: &i32) -> i32 {
-    x + 1
 }
 pub static UNSIZED: &[u8] = &[];
 pub fn reborrow(x: &mut u8) -> &u8 {

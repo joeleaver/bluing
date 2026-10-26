@@ -13,6 +13,9 @@ pub use bluing_hir::{MemoryProvider, MissingCrateRoot, SourceProvider, VfsPath};
 pub struct Options {
     /// Let the script use `unsafe`.
     pub allow_unsafe: bool,
+    /// Also check the standard library's own items and bodies, as its tests
+    /// do. Scripts trust it otherwise, as rustc trusts its precompiled one.
+    pub check_std: bool,
 }
 
 /// The outcome of checking a script crate.
@@ -38,7 +41,7 @@ pub fn check(
         kind: CrateKind::Library,
         deps: Vec::new(),
     });
-    graph.add(CrateData {
+    let script = graph.add(CrateData {
         name: Name::new("script"),
         root,
         kind: CrateKind::Script {
@@ -48,7 +51,12 @@ pub fn check(
     });
     let analysis = bluing_hir::analyze(&graph, &provider)?;
     let mut types = bluing_ty::collect(&analysis, &graph);
-    bluing_typeck::typeck(&mut types, &analysis.bodies);
+    let crates = if options.check_std {
+        vec![std, script]
+    } else {
+        vec![script]
+    };
+    bluing_typeck::typeck(&mut types, &analysis.bodies, &crates);
     let mut diagnostics = analysis.diagnostics.clone();
     diagnostics.extend(types.diagnostics);
     diagnostics.sort_by_key(|d| (d.file, d.range.start(), d.range.end()));

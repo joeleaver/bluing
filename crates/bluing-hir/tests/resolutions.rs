@@ -217,5 +217,44 @@ fn glob_reexports_take_the_narrower_visibility() {
 fn the_standard_library_is_clean_and_registers_lang_items() {
     let analysis = analyze_ok("");
     let names: Vec<_> = analysis.hir.lang_items.keys().map(Name::as_str).collect();
-    assert_eq!(names, ["None", "Option", "Some", "clone", "copy", "sized"]);
+    assert_eq!(
+        names,
+        [
+            "None",
+            "Option",
+            "Some",
+            "add",
+            "add_assign",
+            "bitand",
+            "bitand_assign",
+            "bitor",
+            "bitor_assign",
+            "bitxor",
+            "bitxor_assign",
+            "clone",
+            "copy",
+            "deref",
+            "deref_mut",
+            "div",
+            "div_assign",
+            "eq",
+            "index",
+            "index_mut",
+            "mul",
+            "mul_assign",
+            "neg",
+            "not",
+            "panic",
+            "partial_ord",
+            "rem",
+            "rem_assign",
+            "shl",
+            "shl_assign",
+            "shr",
+            "shr_assign",
+            "sized",
+            "sub",
+            "sub_assign",
+        ]
+    );
 }

@@ -219,8 +219,11 @@ impl Collector<'_> {
             .collect();
         let ret = it.ret_type().map(|ret| self.types(file).ty_opt(ret.ty()));
         let body = it.body();
+        // In the standard library, a lang item function without a body is an
+        // intrinsic: the compiler provides it.
+        let is_intrinsic = ctx.library && !super::attrs::lang(it).is_empty();
         match (&body, container) {
-            (None, Container::Module(_)) => {
+            (None, Container::Module(_)) if !is_intrinsic => {
                 let message = "free function without a body";
                 self.error(file, range_of(&name), Code::Syntax, message);
             }

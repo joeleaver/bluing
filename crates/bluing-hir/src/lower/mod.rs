@@ -29,7 +29,43 @@ pub(crate) use types::TypeLowerer;
 pub const EXTENSION: &str = "blu";
 
 /// The items the compiler knows by `#[lang = "..."]` name.
-const LANG_ITEMS: &[&str] = &["sized", "copy", "clone", "Option", "Some", "None"];
+const LANG_ITEMS: &[&str] = &[
+    "sized",
+    "copy",
+    "clone",
+    "Option",
+    "Some",
+    "None",
+    "panic",
+    "add",
+    "sub",
+    "mul",
+    "div",
+    "rem",
+    "bitand",
+    "bitor",
+    "bitxor",
+    "shl",
+    "shr",
+    "add_assign",
+    "sub_assign",
+    "mul_assign",
+    "div_assign",
+    "rem_assign",
+    "bitand_assign",
+    "bitor_assign",
+    "bitxor_assign",
+    "shl_assign",
+    "shr_assign",
+    "neg",
+    "not",
+    "deref",
+    "deref_mut",
+    "index",
+    "index_mut",
+    "eq",
+    "partial_ord",
+];
 
 /// Whether an item may carry a visibility qualifier.
 #[derive(Clone, Copy, PartialEq, Eq)]

@@ -79,11 +79,19 @@ pub enum Region {
     /// A lifetime parameter of the item.
     Param(ParamIndex),
     /// An elided or `'_` lifetime in a signature: a distinct, unnamed
-    /// lifetime, numbered within the signature.
+    /// lifetime, numbered within the signature. An impl's self type and
+    /// trait reference number theirs from [`Region::IMPL_SELF_ANON`] and
+    /// [`Region::IMPL_TRAIT_ANON`], so they differ from those of its
+    /// methods' signatures and from each other.
     Anon(u32),
     /// A lifetime inside a body, left for borrow checking.
     Erased,
     Error,
+}
+
+impl Region {
+    pub const IMPL_SELF_ANON: u32 = 1 << 20;
+    pub const IMPL_TRAIT_ANON: u32 = 2 << 20;
 }
 
 /// The value of a constant generic argument: so far, array lengths.

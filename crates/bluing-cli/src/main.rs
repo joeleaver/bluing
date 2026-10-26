@@ -55,7 +55,10 @@ fn check(args: &[String]) -> ExitCode {
         }
     };
 
-    let options = bluing::Options { allow_unsafe };
+    let options = bluing::Options {
+        allow_unsafe,
+        ..Default::default()
+    };
     let checked = match bluing::check(root, &Disk, &options) {
         Ok(checked) => checked,
         Err(missing) => {

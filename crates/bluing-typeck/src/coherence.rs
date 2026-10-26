@@ -21,33 +21,50 @@ use crate::traits::{
     param_env,
 };
 
-pub fn check(cx: &mut TyCx<'_>) {
+pub fn check(cx: &mut TyCx<'_>, crates: &[bluing_hir::CrateId]) {
     let hir = cx.hir;
-    let impls: Vec<ImplId> = hir.impls.iter().map(|(id, _)| id).collect();
+    let checked = |id: ImplId| crates.contains(&hir.modules[hir.impls[id].module].krate);
+    let impls: Vec<ImplId> = hir
+        .impls
+        .iter()
+        .map(|(id, _)| id)
+        .filter(|&id| checked(id))
+        .collect();
     for &id in &impls {
         if let Some(trait_ref) = cx.impl_trait_refs.get(id).copied() {
             check_orphan(cx, id, trait_ref);
             check_lang_impl(cx, id, trait_ref);
         }
     }
-    for (index, &a) in impls.iter().enumerate() {
-        for &b in &impls[index + 1..] {
-            match (
-                cx.impl_trait_refs.get(a).copied(),
-                cx.impl_trait_refs.get(b).copied(),
-            ) {
-                (Some(ref_a), Some(ref_b)) if ref_a.trait_id == ref_b.trait_id => {
-                    if let Some(self_ty) = overlap(cx, a, b) {
-                        let message = format!(
-                            "conflicting implementations of trait `{}` for type `{}`",
-                            hir.traits[ref_a.trait_id].name,
-                            cx.display(self_ty, None)
-                        );
-                        error(cx, b, Code::Coherence, message);
-                    }
+    let by_trait: Vec<Vec<ImplId>> = cx.trait_impls.values().cloned().collect();
+    for impls in by_trait {
+        for (index, &a) in impls.iter().enumerate() {
+            for &b in &impls[index + 1..] {
+                if !checked(a) && !checked(b) {
+                    continue;
                 }
-                (None, None) => check_inherent_pair(cx, a, b),
-                _ => {}
+                let (ref_a, ref_b) = (cx.impl_trait_refs[a], cx.impl_trait_refs[b]);
+                if !cx.args_may_unify(ref_a.substs, ref_b.substs) {
+                    continue;
+                }
+                if let Some(self_ty) = overlap(cx, a, b) {
+                    let message = format!(
+                        "conflicting implementations of trait `{}` for type `{}`",
+                        hir.traits[ref_a.trait_id].name,
+                        cx.display(self_ty, None)
+                    );
+                    error(cx, b, Code::Coherence, message);
+                }
+            }
+        }
+    }
+    let inherent: Vec<Vec<ImplId>> = cx.inherent_impls.values().cloned().collect();
+    for impls in inherent {
+        for (index, &a) in impls.iter().enumerate() {
+            for &b in &impls[index + 1..] {
+                if checked(a) || checked(b) {
+                    check_inherent_pair(cx, a, b);
+                }
             }
         }
     }

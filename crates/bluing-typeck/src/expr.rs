@@ -243,6 +243,9 @@ impl FnCtxt<'_, '_> {
             _ => Expectation::None,
         };
         let inner_ty = self.check_expr_with(inner, hint);
+        if mutable {
+            self.mark_mutable_place(inner);
+        }
         let range = self.expr_range(inner);
         self.reject_static_mut_ref(range, inner);
         let mutability = if mutable {

@@ -25,7 +25,7 @@ enum Source {
 struct Pick {
     method: FnId,
     source: Source,
-    derefs: u32,
+    derefs: usize,
     autoref: Option<Mutability>,
     /// The receiver's type after the adjustments.
     receiver: Ty,
@@ -44,14 +44,15 @@ impl FnCtxt<'_, '_> {
         let receiver_ty = self.check_expr(receiver);
         // What obligations imply may tell the receiver's type.
         let receiver_ty = self.structurally_resolve(receiver_ty);
-        let Some(pick) = self.probe(receiver, receiver_ty, name, name_range) else {
+        let range = self.expr_range(expr);
+        let steps = self.autoderef(receiver_ty, range);
+        let Some(pick) = self.probe(receiver, &steps, receiver_ty, name, name_range) else {
             for &arg in args {
                 self.check_expr(arg);
             }
             return self.cx.interner.error();
         };
         self.results.method_calls.insert(expr, pick.method);
-        let range = self.expr_range(expr);
         let hir = self.cx.hir;
         if let Source::Inherent(_) = pick.source {
             let visible = self.cx.resolutions.def_visibilities[&bluing_hir::DefId::Fn(pick.method)]
@@ -67,9 +68,15 @@ impl FnCtxt<'_, '_> {
             let receiver_range = self.expr_range(receiver);
             self.reject_static_mut_ref(receiver_range, receiver);
         }
-        let adjustment = self.results.adjustments.entry(receiver).or_default();
-        adjustment.derefs = pick.derefs;
-        adjustment.autoref = pick.autoref;
+        self.apply_autoderef(receiver, &steps, pick.derefs, range);
+        self.results
+            .adjustments
+            .entry(receiver)
+            .or_default()
+            .autoref = pick.autoref;
+        if pick.autoref == Some(Mutability::Mut) {
+            self.mark_mutable_place(receiver);
+        }
         let parent = match pick.source {
             Source::Inherent(impl_id) => self.instantiate(GenericOwner::Impl(impl_id), range),
             Source::Trait(trait_id) => {
@@ -90,31 +97,10 @@ impl FnCtxt<'_, '_> {
         output
     }
 
-    /// The receiver types to try: the receiver, then what it points to,
-    /// repeatedly.
-    fn autoderef_steps(&mut self, receiver: ExprId, ty: Ty) -> Option<Vec<Ty>> {
-        let mut steps = vec![self.shallow(ty)];
-        loop {
-            let current = *steps.last().expect("there is a first step");
-            match self.kind(current) {
-                TyKind::Ref(_, pointee, _) => steps.push(self.shallow(pointee)),
-                TyKind::Infer(InferTy::Ty(_)) if steps.len() == 1 => {
-                    let range = self.expr_range(receiver);
-                    self.error(
-                        range,
-                        Code::Inference,
-                        "type annotations needed: the type of the receiver is not known here",
-                    );
-                    return None;
-                }
-                _ => return Some(steps),
-            }
-        }
-    }
-
     fn probe(
         &mut self,
         receiver: ExprId,
+        steps: &[crate::autoderef::Step],
         receiver_ty: Ty,
         name: &Name,
         name_range: TextRange,
@@ -122,7 +108,18 @@ impl FnCtxt<'_, '_> {
         if matches!(self.kind(receiver_ty), TyKind::Error) {
             return None;
         }
-        let steps = self.autoderef_steps(receiver, receiver_ty)?;
+        if let [only] = steps
+            && matches!(self.kind(only.ty), TyKind::Infer(InferTy::Ty(_)))
+        {
+            let range = self.expr_range(receiver);
+            self.error(
+                range,
+                Code::Inference,
+                "type annotations needed: the type of the receiver is not known here",
+            );
+            return None;
+        }
+        let steps: Vec<Ty> = steps.iter().map(|step| step.ty).collect();
         // Inherent candidates come from the impls of every step's type; each
         // step is then matched against all of them, as in rustc.
         let mut inherent: Vec<(ImplId, FnId)> = Vec::new();
@@ -167,7 +164,7 @@ impl FnCtxt<'_, '_> {
                 let pick = |method, source| Pick {
                     method,
                     source,
-                    derefs: derefs as u32,
+                    derefs,
                     autoref,
                     receiver: wanted,
                 };
@@ -267,12 +264,8 @@ impl FnCtxt<'_, '_> {
     }
 
     fn no_method(&mut self, range: TextRange, receiver_ty: Ty, innermost: Ty, name: &Name) {
-        if self
-            .cx
-            .simplify(innermost)
-            .is_some_and(|s| !matches!(s, bluing_ty::SimplifiedType::Adt(_)))
-        {
-            let message = "methods of primitive types come with the standard library and are not supported yet";
+        if self.is_std_type(innermost) {
+            let message = "methods of primitive types and the standard library's types come with the standard library of milestone 6 and are not supported yet";
             self.error(range, Code::NotYetSupported, message);
             return;
         }

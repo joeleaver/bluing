@@ -17,9 +17,10 @@ use crate::infer::InferCtxt;
 use crate::traits::{Fulfillment, Obligation, Solver, param_env, wf_obligations};
 
 /// Checks every item outside bodies.
-pub fn check_items(cx: &mut TyCx<'_>) {
+pub fn check_items(cx: &mut TyCx<'_>, crates: &[bluing_hir::CrateId]) {
     let hir = cx.hir;
-    for (id, s) in hir.structs.iter() {
+    let checked = |module: bluing_hir::ModuleId| crates.contains(&hir.modules[module].krate);
+    for (id, s) in hir.structs.iter().filter(|(_, s)| checked(s.module)) {
         let owner = FieldOwner::Struct(id);
         let tys = cx.items.fields[&owner].clone();
         let ranges = field_ranges(&s.fields);
@@ -35,7 +36,7 @@ pub fn check_items(cx: &mut TyCx<'_>) {
         wf.defaults(GenericOwner::Struct(id));
         wf.finish();
     }
-    for (id, e) in hir.enums.iter() {
+    for (id, e) in hir.enums.iter().filter(|(_, e)| checked(e.module)) {
         let mut wf = Wf::new(cx, GenericOwner::Enum(id), e.loc.file);
         for &variant in &e.variants {
             let owner = FieldOwner::Variant(variant);
@@ -49,12 +50,16 @@ pub fn check_items(cx: &mut TyCx<'_>) {
         wf.defaults(GenericOwner::Enum(id));
         wf.finish();
     }
-    for (id, t) in hir.traits.iter() {
+    for (id, t) in hir.traits.iter().filter(|(_, t)| checked(t.module)) {
         let mut wf = Wf::new(cx, GenericOwner::Trait(id), t.loc.file);
         wf.defaults(GenericOwner::Trait(id));
         wf.finish();
     }
-    for (id, f) in hir.functions.iter() {
+    for (id, f) in hir
+        .functions
+        .iter()
+        .filter(|(id, _)| crates.contains(&crate::owner_crate(hir, GenericOwner::Fn(*id))))
+    {
         let mut wf = Wf::new(cx, GenericOwner::Fn(id), f.loc.file);
         let sig = wf.cx.items.fn_sigs[id];
         for ty in wf.cx.interner.tys(sig.inputs_and_output).to_vec() {
@@ -63,7 +68,7 @@ pub fn check_items(cx: &mut TyCx<'_>) {
         wf.where_clauses(GenericOwner::Fn(id));
         wf.finish();
     }
-    for (id, imp) in hir.impls.iter() {
+    for (id, imp) in hir.impls.iter().filter(|(_, imp)| checked(imp.module)) {
         let owner = GenericOwner::Impl(id);
         let mut wf = Wf::new(cx, owner, imp.loc.file);
         let self_ty = wf.cx.impl_self_ty(id);
@@ -88,7 +93,14 @@ pub fn check_items(cx: &mut TyCx<'_>) {
         wf.where_clauses(owner);
         wf.finish();
     }
-    for (id, c) in hir.consts.iter() {
+    for (id, c) in hir.consts.iter().filter(|(_, c)| {
+        let module = match c.container {
+            bluing_hir::hir::Container::Module(module) => module,
+            bluing_hir::hir::Container::Trait(t) => hir.traits[t].module,
+            bluing_hir::hir::Container::Impl(i) => hir.impls[i].module,
+        };
+        checked(module)
+    }) {
         let owner = match c.container {
             bluing_hir::hir::Container::Module(_) => None,
             bluing_hir::hir::Container::Trait(t) => Some(GenericOwner::Trait(t)),
@@ -108,7 +120,7 @@ pub fn check_items(cx: &mut TyCx<'_>) {
         wf.lang(ty, "sized", c.ty.range);
         wf.finish();
     }
-    for (id, s) in hir.statics.iter() {
+    for (id, s) in hir.statics.iter().filter(|(_, s)| checked(s.module)) {
         let ty = cx.items.static_tys[id];
         let mut wf = Wf::empty(cx, s.loc.file, s.module);
         wf.ty(ty, s.ty.range);

@@ -121,3 +121,15 @@ fn run_rustc(name: &str, fixture: &Fixture) -> Result<RustcOutcome, String> {
             .map(str::to_owned),
     })
 }
+
+/// Scripts trust the standard library; this checks it, items and bodies,
+/// once.
+#[test]
+fn the_standard_library_checks_cleanly() {
+    let options = bluing::Options {
+        check_std: true,
+        ..Default::default()
+    };
+    let checked = check_files_with(&[("main.blu", "")], &options);
+    assert!(checked.diagnostics.is_empty(), "{}", render(&checked));
+}

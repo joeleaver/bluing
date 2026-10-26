@@ -17,11 +17,12 @@ use bluing_ty::ty::{GenericArg, ParamIndex, Region, Substs, Ty, TyKind};
 use crate::infer::InferCtxt;
 use crate::traits::{Fulfillment, Obligation, Solver, instantiate_own_predicates, param_env};
 
-pub fn check(cx: &mut TyCx<'_>) {
-    let impls: Vec<(ImplId, TraitRef)> = cx
-        .hir
+pub fn check(cx: &mut TyCx<'_>, crates: &[bluing_hir::CrateId]) {
+    let hir = cx.hir;
+    let impls: Vec<(ImplId, TraitRef)> = hir
         .impls
         .iter()
+        .filter(|(_, imp)| crates.contains(&hir.modules[imp.module].krate))
         .filter_map(|(id, _)| cx.impl_trait_refs.get(id).map(|&trait_ref| (id, trait_ref)))
         .collect();
     for (id, trait_ref) in impls {

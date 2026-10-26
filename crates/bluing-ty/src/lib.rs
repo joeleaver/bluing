@@ -8,6 +8,7 @@ mod args;
 mod assoc_ty;
 mod coherence;
 mod collect;
+mod discriminants;
 mod display;
 mod elaborate;
 pub mod fold;
@@ -44,6 +45,8 @@ pub struct TyCx<'a> {
     pub items: ItemTypes,
     pub impl_trait_refs: ArenaMap<ImplId, TraitRef>,
     pub inherent_impls: BTreeMap<SimplifiedType, Vec<ImplId>>,
+    /// The impls of each trait.
+    pub trait_impls: BTreeMap<bluing_hir::TraitId, Vec<ImplId>>,
     alias_state: ArenaMap<TypeAliasId, collect::AliasState>,
     predicates_in_progress: std::collections::BTreeSet<bluing_hir::GenericOwner>,
     param_bounds: BTreeMap<GenericParamId, Vec<TraitRef>>,
@@ -65,6 +68,7 @@ pub fn collect<'a>(analysis: &'a Analysis, graph: &'a CrateGraph) -> TyCx<'a> {
         items: ItemTypes::default(),
         impl_trait_refs: ArenaMap::default(),
         inherent_impls: BTreeMap::new(),
+        trait_impls: BTreeMap::new(),
         alias_state: ArenaMap::default(),
         predicates_in_progress: Default::default(),
         param_bounds: BTreeMap::new(),

@@ -31,44 +31,32 @@ impl FnCtxt<'_, '_> {
         name_range: TextRange,
     ) -> Ty {
         let base_ty = self.check_expr(base);
-        let base_ty = self.structurally_resolve(base_ty);
-        let mut current = base_ty;
-        let mut derefs = 0;
-        loop {
-            match self.kind(current) {
-                TyKind::Ref(_, pointee, _) => {
-                    current = pointee;
-                    derefs += 1;
-                }
+        let steps = self.autoderef(base_ty, name_range);
+        for (count, step) in steps.iter().enumerate() {
+            match self.kind(step.ty) {
                 TyKind::Adt(AdtId::Struct(id), substs) => {
                     let owner = FieldOwner::Struct(id);
-                    match self.field_index(owner, name) {
-                        Some(index) => {
-                            self.check_field_visible(name_range, owner, index, name);
-                            self.record_derefs(base, derefs);
-                            self.results.field_indices.insert(expr, index);
-                            return self.field_ty(owner, index, substs, name_range);
-                        }
-                        None => break,
+                    if let Some(index) = self.field_index(owner, name) {
+                        self.check_field_visible(name_range, owner, index, name);
+                        self.apply_autoderef(base, &steps, count, name_range);
+                        self.results.field_indices.insert(expr, index);
+                        return self.field_ty(owner, index, substs, name_range);
                     }
                 }
                 TyKind::Tuple(list) => {
                     let tys = self.cx.interner.tys(list).to_vec();
-                    match name
+                    if let Some((index, ty)) = name
                         .as_str()
                         .parse::<usize>()
                         .ok()
                         .and_then(|index| tys.get(index).map(|&ty| (index, ty)))
                     {
-                        Some((index, ty)) => {
-                            self.record_derefs(base, derefs);
-                            self.results.field_indices.insert(expr, index);
-                            return ty;
-                        }
-                        None => break,
+                        self.apply_autoderef(base, &steps, count, name_range);
+                        self.results.field_indices.insert(expr, index);
+                        return ty;
                     }
                 }
-                TyKind::Error => return current,
+                TyKind::Error => return step.ty,
                 TyKind::Infer(InferTy::Ty(_)) => {
                     self.error(
                         name_range,
@@ -77,18 +65,12 @@ impl FnCtxt<'_, '_> {
                     );
                     return self.cx.interner.error();
                 }
-                _ => break,
+                _ => {}
             }
         }
         let message = format!("no field `{name}` on type `{}`", self.display(base_ty));
         self.error(name_range, Code::Unresolved, message);
         self.cx.interner.error()
-    }
-
-    fn record_derefs(&mut self, expr: ExprId, derefs: u32) {
-        if derefs > 0 {
-            self.results.adjustments.entry(expr).or_default().derefs = derefs;
-        }
     }
 
     pub fn fields_of(&self, owner: FieldOwner) -> &Fields {

@@ -117,6 +117,16 @@ impl FnCtxt<'_, '_> {
             let ty = self.final_ty(ty);
             self.results.local_tys.insert(local, ty);
         }
+        let operators: Vec<_> = self
+            .results
+            .overloaded
+            .iter()
+            .map(|(e, &m)| (e, m))
+            .collect();
+        for (expr, (method, substs)) in operators {
+            let substs = self.final_substs(substs);
+            self.results.overloaded.insert(expr, (method, substs));
+        }
         let calls: Vec<_> = self
             .results
             .call_substs
@@ -153,6 +163,11 @@ impl FnCtxt<'_, '_> {
     fn report_ambiguous_obligations(&mut self, reported: &BTreeSet<Var>) {
         let mut fulfillment = std::mem::take(&mut self.fulfillment);
         let pending = fulfillment.take_pending(&mut self.solver());
+        // As in rustc, a body with errors does not also report what it
+        // leaves ambiguous: that is usually a consequence.
+        if self.cx.diagnostics.len() > self.reported_before {
+            return;
+        }
         for obligation in pending {
             let mut vars = Vec::new();
             let mut has_error = false;

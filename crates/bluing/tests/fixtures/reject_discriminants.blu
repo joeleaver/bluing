@@ -1,0 +1,26 @@
+// bluing: duplicate, overflow, overflow, type-mismatch, type-mismatch, unsupported, overflow
+// rustc: error
+pub enum Repeated {
+    A = 1,
+    B,
+    C = 2,
+}
+pub enum TooLarge {
+    A = 2147483648,
+}
+pub enum TooSmall {
+    A = -2147483649,
+}
+pub enum Suffixed {
+    A = 1u8,
+}
+pub enum NotAnInteger {
+    A = true,
+}
+pub enum WithFields {
+    A(u8) = 1,
+}
+pub enum Overflowing {
+    A = 2147483647,
+    B,
+}

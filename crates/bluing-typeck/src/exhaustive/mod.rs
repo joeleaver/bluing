@@ -172,7 +172,7 @@ impl MatchCx<'_, '_, '_> {
                 .results
                 .adjustments
                 .get(base)
-                .is_some_and(|adjustment| adjustment.derefs > 0)
+                .is_some_and(|adjustment| !adjustment.derefs.is_empty())
         };
         match &body.exprs[expr] {
             Expr::Unary {

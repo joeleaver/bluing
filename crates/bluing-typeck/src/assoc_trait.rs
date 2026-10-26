@@ -5,7 +5,6 @@
 
 use bluing_base::{Code, TextRange};
 use bluing_hir::hir::{AssocItem, Path};
-use bluing_hir::resolve::Res;
 use bluing_hir::{Name, TraitId};
 use bluing_ty::TraitRef;
 use bluing_ty::lower::{LowerCtx, PathSource, Placeholder, RegionMode};
@@ -88,7 +87,6 @@ impl FnCtxt<'_, '_> {
         range: TextRange,
         self_ty: Ty,
         name: &Name,
-        base: Res,
     ) -> Option<TypeRelative> {
         let in_scope = crate::scope::traits_in_scope(self.cx, self.module);
         let mut found = Vec::new();
@@ -115,12 +113,7 @@ impl FnCtxt<'_, '_> {
                 self.trait_assoc(range, *trait_id, substs, name)
             }
             [] => {
-                if let Res::PrimTy(_) = base {
-                    let message = "associated items of primitive types come with the standard library and are not supported yet";
-                    self.error(range, Code::NotYetSupported, message);
-                } else {
-                    self.missing_assoc(range, self_ty, name);
-                }
+                self.missing_assoc(range, self_ty, name);
                 None
             }
             _ => {

@@ -69,6 +69,15 @@ impl Solver<'_, '_> {
             }
         };
         let self_ty = self.cx.trait_self_ty(trait_ref);
+        if self.std_impls_pending(trait_ref) {
+            let message = format!(
+                "the standard library does not implement `{}` for `{}` yet: its traits come to `str`, slices and function pointers with milestone 6",
+                self.display_trait(trait_ref),
+                self.cx.display(self_ty, Some(self.generics))
+            );
+            self.error(obligation, Code::NotYetSupported, message);
+            return;
+        }
         if Some(trait_ref.trait_id) == self.cx.lang_trait("sized") {
             let message = format!(
                 "the size of values of type `{}` cannot be known at compile time",
@@ -98,6 +107,30 @@ impl Solver<'_, '_> {
         };
         self.infer.rollback_to(snapshot);
         Predicate::Trait(trait_ref)
+    }
+
+    /// Whether `trait_ref` is a trait of the standard library on a type the
+    /// library cannot implement traits for yet: `str`, slices and function
+    /// pointers (behind references), which need the library of milestone 6.
+    fn std_impls_pending(&mut self, trait_ref: TraitRef) -> bool {
+        let hir = self.cx.hir;
+        let krate = hir.modules[hir.traits[trait_ref.trait_id].module].krate;
+        // `Sized`, `Copy` and `Clone` are complete for every type.
+        if self.cx.graph[krate].kind != bluing_hir::CrateKind::Library
+            || self.is_builtin_trait(trait_ref)
+        {
+            return false;
+        }
+        let mut ty = self.cx.trait_self_ty(trait_ref);
+        while let bluing_ty::ty::TyKind::Ref(_, inner, _) = *self.cx.interner.kind(ty) {
+            ty = inner;
+        }
+        matches!(
+            self.cx.interner.kind(ty),
+            bluing_ty::ty::TyKind::Str
+                | bluing_ty::ty::TyKind::Slice(_)
+                | bluing_ty::ty::TyKind::FnPtr(_)
+        )
     }
 
     pub(super) fn report_overflow(&mut self, obligation: &Obligation, predicate: Predicate) {

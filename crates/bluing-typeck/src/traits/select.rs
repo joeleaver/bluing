@@ -168,12 +168,21 @@ impl Solver<'_, '_> {
             .collect();
         // Impls of `Sized` are errors; only the built-in rules decide it.
         if Some(trait_ref.trait_id) != self.cx.lang_trait("sized") {
+            let substs = self.resolve_substs(trait_ref.substs);
+            let impls = self
+                .cx
+                .trait_impls
+                .get(&trait_ref.trait_id)
+                .cloned()
+                .unwrap_or_default();
             candidates.extend(
-                self.cx
-                    .impl_trait_refs
-                    .iter()
-                    .filter(|(_, impl_ref)| impl_ref.trait_id == trait_ref.trait_id)
-                    .map(|(id, _)| Candidate::Impl(id)),
+                impls
+                    .into_iter()
+                    .filter(|&id| {
+                        self.cx
+                            .args_may_unify(self.cx.impl_trait_refs[id].substs, substs)
+                    })
+                    .map(Candidate::Impl),
             );
         }
         if self.builtin_nested(trait_ref).is_some() {

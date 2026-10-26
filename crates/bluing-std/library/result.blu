@@ -21,3 +21,40 @@ impl<T: Clone, E: Clone> Clone for Result<T, E> {
 }
 
 impl<T: Copy, E: Copy> Copy for Result<T, E> {}
+
+use crate::cmp::{Eq, Ord, Ordering, PartialEq, PartialOrd};
+use crate::option::Option;
+
+impl<T: PartialEq, E: PartialEq> PartialEq for Result<T, E> {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Result::Ok(a), Result::Ok(b)) => a == b,
+            (Result::Err(a), Result::Err(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+impl<T: Eq, E: Eq> Eq for Result<T, E> {}
+
+impl<T: PartialOrd, E: PartialOrd> PartialOrd for Result<T, E> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        match (self, other) {
+            (Result::Ok(a), Result::Ok(b)) => a.partial_cmp(b),
+            (Result::Err(a), Result::Err(b)) => a.partial_cmp(b),
+            (Result::Ok(_), Result::Err(_)) => Option::Some(Ordering::Less),
+            (Result::Err(_), Result::Ok(_)) => Option::Some(Ordering::Greater),
+        }
+    }
+}
+
+impl<T: Ord, E: Ord> Ord for Result<T, E> {
+    fn cmp(&self, other: &Self) -> Ordering {
+        match (self, other) {
+            (Result::Ok(a), Result::Ok(b)) => a.cmp(b),
+            (Result::Err(a), Result::Err(b)) => a.cmp(b),
+            (Result::Ok(_), Result::Err(_)) => Ordering::Less,
+            (Result::Err(_), Result::Ok(_)) => Ordering::Greater,
+        }
+    }
+}

@@ -77,11 +77,25 @@ pub struct Solver<'s, 'a> {
 #[derive(Default)]
 pub struct Fulfillment {
     pending: Vec<Obligation>,
+    /// The obligations reported as failing, so the same one (from two
+    /// sources, such as an operator and its normalized output) is reported
+    /// once.
+    reported: Vec<(Predicate, FileId, TextRange)>,
 }
 
 impl Fulfillment {
     pub fn register(&mut self, obligation: Obligation) {
         self.pending.push(obligation);
+    }
+
+    /// Whether `obligation` failing at `predicate` is new, to report.
+    fn first_failure(&mut self, obligation: &Obligation, predicate: Predicate) -> bool {
+        let key = (predicate, obligation.file, obligation.range);
+        if self.reported.contains(&key) {
+            return false;
+        }
+        self.reported.push(key);
+        true
     }
 
     /// Proves every obligation it can, as long as that makes progress, and
@@ -105,11 +119,15 @@ impl Fulfillment {
                     Selection::Ambiguous => self.pending.push(obligation),
                     Selection::Unsatisfied => {
                         progress = true;
-                        solver.report_unsatisfied(&obligation, predicate);
+                        if self.first_failure(&obligation, predicate) {
+                            solver.report_unsatisfied(&obligation, predicate);
+                        }
                     }
                     Selection::Overflow => {
                         progress = true;
-                        solver.report_overflow(&obligation, predicate);
+                        if self.first_failure(&obligation, predicate) {
+                            solver.report_overflow(&obligation, predicate);
+                        }
                     }
                 }
             }

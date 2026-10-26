@@ -175,7 +175,7 @@ impl FnCtxt<'_, '_> {
         match self.inherent_item(range, self_ty, &name) {
             Inherent::Found(item, substs) => Some(TypeRelative::Item(item, substs)),
             Inherent::Reported => None,
-            Inherent::NotFound => self.scope_trait_assoc(range, self_ty, &name, res.base),
+            Inherent::NotFound => self.scope_trait_assoc(range, self_ty, &name),
         }
     }
 
@@ -281,6 +281,11 @@ impl FnCtxt<'_, '_> {
     }
 
     pub(crate) fn missing_assoc(&mut self, range: TextRange, self_ty: Ty, name: &Name) {
+        if self.is_std_type(self_ty) {
+            let message = "associated items of primitive types and the standard library's types come with the standard library of milestone 6 and are not supported yet";
+            self.error(range, Code::NotYetSupported, message);
+            return;
+        }
         let message = format!(
             "no function or associated item named `{name}` found for `{}`",
             self.display(self_ty)
