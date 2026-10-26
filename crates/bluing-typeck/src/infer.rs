@@ -226,14 +226,6 @@ impl InferCtxt {
         result
     }
 
-    /// Whether `a` and `b` could be made equal, changing nothing.
-    pub fn can_unify(&mut self, interner: &mut Interner, a: Ty, b: Ty) -> bool {
-        let snapshot = self.snapshot();
-        let result = self.unify_inner(interner, a, b);
-        self.rollback_to(snapshot);
-        result.is_ok()
-    }
-
     pub fn snapshot(&mut self) -> InferSnapshot {
         InferSnapshot {
             tys: self.tys.snapshot(),
@@ -359,7 +351,7 @@ impl InferCtxt {
         Ok(())
     }
 
-    fn unify_consts(&mut self, x: Const, y: Const) -> Result<(), Mismatch> {
+    pub fn unify_consts(&mut self, x: Const, y: Const) -> Result<(), Mismatch> {
         match (self.resolve_const(x), self.resolve_const(y)) {
             (Const::Error, _) | (_, Const::Error) => Ok(()),
             (x, y) if x == y => Ok(()),

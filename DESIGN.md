@@ -477,6 +477,38 @@ yet" rather than accepted unchecked.
   function-pointer coercions, `as` casts, constant evaluation (array lengths
   and constants beyond literals), and the deny-by-default lints that come
   from evaluating constants (`unconditional_panic`, `arithmetic_overflow`).
+  In three parts:
+  1. *(done)* Coercions, at every coercion site (`let` with a type,
+     arguments, returns, struct fields, array elements, assignments, the
+     values of blocks, branches and `break`), in rustc's order (in
+     `bluing-typeck/src/coerce/`):
+     - unsizing behind references and raw pointers: `[T; N]` to `[T]`, and
+       a struct to the same struct whose last field unsizes, where only the
+       parameters that field alone mentions change (`&S<[u8; 3]>` to
+       `&S<[u8]>`); it is not attempted while either pointee is unknown;
+     - references to raw pointers and `*mut T` to `*const T`;
+     - reborrows (`&mut T` to `&T` or `&mut T`) and deref coercions,
+       dereferencing (through references and `Deref`, or `DerefMut` for
+       `&mut`) until the pointee is the expected one;
+     - function items and constructors to function pointers, and safe
+       function pointers to `unsafe` ones.
+     - Branches, arms, `break` values and array elements without an
+       expected type find a common type as rustc's least upper bound does:
+       a later value coerces to the type so far, or else the earlier values
+       (adjusted by nothing but reborrows) coerce to the later one's type,
+       and two different function items become pointers of their common
+       signature, `unsafe` if either function is.
+     - Expectations follow rustc: `&expr` whose expected pointee ends in a
+       slice or `str` only hints at the type (`&[1, 2]` as `&[u8]`), and
+       branches are not guided by an expected type that is still unknown.
+     - Method calls try an array receiver last as a slice, borrowed.
+     - Results record each coercion's dereferences, borrow (as a reference
+       or raw pointer), pointer coercions and the type it produces.
+     - Later: unsizing to `dyn Trait` and closures to function pointers
+       (milestone 7), and `CoerceUnsized` for the standard library's smart
+       pointers (`Box`, `Rc`, milestone 6).
+  2. `as` casts.
+  3. Constant evaluation and the lints that come from it.
 
 Macro calls in bodies (`println!`, `vec!`, `assert!`, ...) expand to calls
 into `std`, so they arrive with the standard library in milestone 6. Closures,

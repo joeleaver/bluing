@@ -1,7 +1,7 @@
 //! Automatic dereferencing, as method calls, field access and indexing do
 //! it: through references, and through `Deref` impls.
 
-use bluing_base::{Code, TextRange};
+use bluing_base::TextRange;
 use bluing_hir::body::ExprId;
 use bluing_ty::TraitRef;
 use bluing_ty::predicates::Predicate;
@@ -11,7 +11,7 @@ use crate::fn_ctxt::FnCtxt;
 use crate::results::DerefStep;
 
 /// How many dereferences autoderef tries, as rustc's recursion limit.
-const LIMIT: usize = 128;
+pub const LIMIT: usize = 128;
 
 /// A type autoderef reaches, and how (none for the first).
 #[derive(Clone, Copy)]
@@ -30,29 +30,32 @@ impl FnCtxt<'_, '_> {
         }];
         loop {
             let current = steps.last().expect("there is a first step").ty;
-            let next = match self.kind(current) {
-                TyKind::Ref(_, pointee, _) => Some((pointee, DerefStep::Builtin)),
-                TyKind::Adt(..) | TyKind::Param(_) | TyKind::Alias(_) => self
-                    .overloaded_deref_target(current)
-                    .map(|target| (target, DerefStep::Overloaded(Mutability::Not))),
-                _ => None,
-            };
-            let Some((next, how)) = next else {
+            let Some((next, how)) = self.deref_step(current) else {
                 return steps;
             };
             if steps.len() > LIMIT {
-                let message = format!(
-                    "reached the recursion limit while auto-dereferencing `{}`",
-                    self.display(ty)
-                );
-                self.error(range, Code::TraitBound, message);
+                self.report_deref_limit(ty, range);
                 return steps;
             }
             steps.push(Step {
-                ty: self.structurally_resolve(next),
+                ty: next,
                 how: Some(how),
             });
         }
+    }
+
+    /// What `ty` dereferences to, and how: through a reference, or a
+    /// `Deref` impl that may apply.
+    pub fn deref_step(&mut self, ty: Ty) -> Option<(Ty, DerefStep)> {
+        let (next, how) = match self.kind(ty) {
+            TyKind::Ref(_, pointee, _) => (pointee, DerefStep::Builtin),
+            TyKind::Adt(..) | TyKind::Param(_) | TyKind::Alias(_) => (
+                self.overloaded_deref_target(ty)?,
+                DerefStep::Overloaded(Mutability::Not),
+            ),
+            _ => return None,
+        };
+        Some((self.structurally_resolve(next), how))
     }
 
     /// What `ty` dereferences to through a `Deref` impl that may apply.

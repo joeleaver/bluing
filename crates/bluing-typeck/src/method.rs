@@ -13,6 +13,7 @@ use bluing_ty::predicates::Predicate;
 use bluing_ty::ty::{InferTy, Mutability, Ty, TyKind};
 
 use crate::fn_ctxt::FnCtxt;
+use crate::results::{AutoBorrow, PointerCoercion};
 
 /// Where a candidate method comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,6 +28,8 @@ struct Pick {
     source: Source,
     derefs: usize,
     autoref: Option<Mutability>,
+    /// Whether the borrowed array is unsized to a slice.
+    unsize: bool,
     /// The receiver's type after the adjustments.
     receiver: Ty,
 }
@@ -69,11 +72,12 @@ impl FnCtxt<'_, '_> {
             self.reject_static_mut_ref(receiver_range, receiver);
         }
         self.apply_autoderef(receiver, &steps, pick.derefs, range);
-        self.results
-            .adjustments
-            .entry(receiver)
-            .or_default()
-            .autoref = pick.autoref;
+        let adjustment = self.results.adjustments.entry(receiver).or_default();
+        adjustment.borrow = pick.autoref.map(AutoBorrow::Ref);
+        if pick.unsize {
+            adjustment.pointer.push(PointerCoercion::Unsize);
+            adjustment.target = Some(pick.receiver);
+        }
         if pick.autoref == Some(Mutability::Mut) {
             self.mark_mutable_place(receiver);
         }
@@ -119,7 +123,16 @@ impl FnCtxt<'_, '_> {
             );
             return None;
         }
-        let steps: Vec<Ty> = steps.iter().map(|step| step.ty).collect();
+        let mut steps: Vec<Ty> = steps.iter().map(|step| step.ty).collect();
+        // An array is last tried as a slice, borrowed, as in rustc.
+        let last = *steps.last().expect("there is a first step");
+        let unsize_step = match self.kind(last) {
+            TyKind::Array(element, _) => {
+                steps.push(self.intern(TyKind::Slice(element)));
+                Some(steps.len() - 1)
+            }
+            _ => None,
+        };
         // Inherent candidates come from the impls of every step's type; each
         // step is then matched against all of them, as in rustc.
         let mut inherent: Vec<(ImplId, FnId)> = Vec::new();
@@ -152,9 +165,16 @@ impl FnCtxt<'_, '_> {
                     })
             })
             .collect();
-        for (derefs, &step) in steps.iter().enumerate() {
-            // By value first, then `&`, then `&mut`.
+        for (index, &step) in steps.iter().enumerate() {
+            let unsize = unsize_step == Some(index);
+            // The slice is reached from the array, which is dereferenced
+            // as far as the step before it.
+            let derefs = if unsize { index - 1 } else { index };
+            // By value first, then `&`, then `&mut`; a slice only borrowed.
             for autoref in [None, Some(Mutability::Not), Some(Mutability::Mut)] {
+                if unsize && autoref.is_none() {
+                    continue;
+                }
                 let wanted = match autoref {
                     None => step,
                     Some(mutability) => {
@@ -166,6 +186,7 @@ impl FnCtxt<'_, '_> {
                     source,
                     derefs,
                     autoref,
+                    unsize,
                     receiver: wanted,
                 };
                 for &(impl_id, method) in &inherent {

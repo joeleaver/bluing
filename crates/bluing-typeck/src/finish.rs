@@ -148,6 +148,16 @@ impl FnCtxt<'_, '_> {
             let tys = tys.into_iter().map(|ty| self.final_ty(ty)).collect();
             self.results.pat_adjustments.insert(pat, tys);
         }
+        let coerced: Vec<_> = self
+            .results
+            .adjustments
+            .iter()
+            .filter_map(|(e, adjustment)| Some((e, adjustment.target?)))
+            .collect();
+        for (expr, target) in coerced {
+            let target = self.final_ty(target);
+            self.results.adjustments[expr].target = Some(target);
+        }
 
         self.check_literals();
         for expr in std::mem::take(&mut self.deferred_negations) {

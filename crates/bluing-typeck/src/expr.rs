@@ -109,7 +109,7 @@ impl FnCtxt<'_, '_> {
                 self.int_literals.push((expr, *value, false));
                 match suffix {
                     Some(suffix) => self.intern(int_suffix_kind(*suffix)),
-                    None => match expected.ty().map(|ty| self.kind(ty)) {
+                    None => match expected.hint().map(|ty| self.kind(ty)) {
                         // An expected integer type decides the literal's type.
                         Some(kind @ (TyKind::Int(_) | TyKind::Uint(_))) => self.intern(kind),
                         _ => self.infer.new_int_var(&mut self.cx.interner),
@@ -121,7 +121,7 @@ impl FnCtxt<'_, '_> {
                 match suffix {
                     Some(FloatSuffix::F32) => self.intern(TyKind::Float(FloatTy::F32)),
                     Some(FloatSuffix::F64) => self.intern(TyKind::Float(FloatTy::F64)),
-                    None => match expected.ty().map(|ty| self.kind(ty)) {
+                    None => match expected.hint().map(|ty| self.kind(ty)) {
                         Some(kind @ TyKind::Float(_)) => self.intern(kind),
                         _ => self.infer.new_float_var(&mut self.cx.interner),
                     },
@@ -131,7 +131,7 @@ impl FnCtxt<'_, '_> {
     }
 
     fn check_tuple(&mut self, elements: &[ExprId], expected: Expectation) -> Ty {
-        let expected_elements = match expected.ty().map(|ty| self.kind(ty)) {
+        let expected_elements = match expected.only_has_type().map(|ty| self.kind(ty)) {
             Some(TyKind::Tuple(list)) => Some(self.cx.interner.tys(list).to_vec()),
             _ => None,
         };
@@ -149,22 +149,24 @@ impl FnCtxt<'_, '_> {
         self.intern(TyKind::Tuple(list))
     }
 
-    /// The element type an expected array or slice type gives.
-    fn expected_element(&mut self, expected: Expectation) -> Option<Ty> {
-        match expected.ty().map(|ty| self.kind(ty)) {
+    /// The element type of an array or slice type.
+    fn element_of(&mut self, ty: Option<Ty>) -> Option<Ty> {
+        match ty.map(|ty| self.kind(ty)) {
             Some(TyKind::Array(element, _) | TyKind::Slice(element)) => Some(element),
             _ => None,
         }
     }
 
+    /// The elements coerce to the element type the context hints at, or to
+    /// a common type of their own, as in rustc.
     fn check_array(&mut self, elements: &[ExprId], expected: Expectation) -> Ty {
-        let expected_element = self.expected_element(expected);
         let element = if elements.is_empty() {
-            expected_element.unwrap_or_else(|| self.new_var())
+            self.new_var()
         } else {
-            let mut coerce = CoerceMany::new(expected_element);
+            let target = self.element_of(expected.hint());
+            let mut coerce = CoerceMany::new(target);
             for &element in elements {
-                let hint = match coerce.target() {
+                let hint = match target {
                     Some(ty) => Expectation::Has(ty),
                     None => Expectation::None,
                 };
@@ -181,7 +183,7 @@ impl FnCtxt<'_, '_> {
         let usize_ty = self.cx.interner.usize();
         let length = self.array_length(count);
         self.results.expr_tys.insert(count, usize_ty);
-        let element = match self.expected_element(expected) {
+        let element = match self.element_of(expected.only_has_type()) {
             Some(expected) => self.check_expr_coercible(value, expected),
             None => self.check_expr(value),
         };
@@ -238,8 +240,16 @@ impl FnCtxt<'_, '_> {
     }
 
     fn check_ref(&mut self, mutable: bool, inner: ExprId, expected: Expectation) -> Ty {
-        let hint = match expected.ty().map(|ty| self.kind(ty)) {
-            Some(TyKind::Ref(_, pointee, _)) => Expectation::Has(pointee),
+        // A place is borrowed as it is; another value may be borrowed to be
+        // unsized (`&[1, 2]` as `&[u8]`), which its type only hints at.
+        let hint = match expected.only_has_type().map(|ty| self.kind(ty)) {
+            Some(TyKind::Ref(_, pointee, _) | TyKind::RawPtr(pointee, _)) => {
+                if self.is_syntactic_place(inner) {
+                    Expectation::Has(pointee)
+                } else {
+                    self.rvalue_hint(pointee)
+                }
+            }
             _ => Expectation::None,
         };
         let inner_ty = self.check_expr_with(inner, hint);
@@ -254,6 +264,18 @@ impl FnCtxt<'_, '_> {
             Mutability::Not
         };
         self.intern(TyKind::Ref(Region::Erased, inner_ty, mutability))
+    }
+}
+
+impl FnCtxt<'_, '_> {
+    /// The expectation for a value that will be borrowed as `ty`: only a
+    /// hint when `ty` ends in a slice or `str`, which no value has.
+    fn rvalue_hint(&mut self, ty: Ty) -> Expectation {
+        let tail = self.struct_tail(ty);
+        match self.kind(tail) {
+            TyKind::Slice(_) | TyKind::Str => Expectation::RvalueLikeUnsized(ty),
+            _ => Expectation::Has(ty),
+        }
     }
 }
 

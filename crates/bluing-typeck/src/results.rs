@@ -54,14 +54,40 @@ pub enum AssocValue {
     Variant(VariantId),
 }
 
-/// Implicit conversions of an expression's value: automatic dereferences
-/// (method receivers, field access, indexing), then an automatic borrow
-/// (method receivers), or the coercion of `!` to the expected type.
+/// Implicit conversions of an expression's value, in order: automatic
+/// dereferences (method receivers, field access, indexing, deref
+/// coercions), then an automatic borrow (method receivers, reborrows,
+/// references to raw pointers), then pointer coercions; or the coercion of
+/// `!` to the expected type.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Adjustment {
     pub derefs: Vec<DerefStep>,
-    pub autoref: Option<Mutability>,
+    pub borrow: Option<AutoBorrow>,
+    pub pointer: Vec<PointerCoercion>,
     pub never_to_any: bool,
+    /// The type after the adjustments, when a coercion changed the type.
+    pub target: Option<Ty>,
+}
+
+/// A borrow of a (dereferenced) value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutoBorrow {
+    Ref(Mutability),
+    RawPtr(Mutability),
+}
+
+/// A coercion of a pointer value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointerCoercion {
+    /// A function item to a function pointer.
+    ReifyFnPointer,
+    /// A safe function pointer to an `unsafe` one.
+    UnsafeFnPointer,
+    /// `*mut T` to `*const T`.
+    MutToConstPointer,
+    /// A pointer to a sized type to a pointer to an unsized one:
+    /// `&[T; N]` to `&[T]`, `&S<[T; N]>` to `&S<[T]>`.
+    Unsize,
 }
 
 /// One automatic dereference.

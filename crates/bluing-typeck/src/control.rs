@@ -45,7 +45,7 @@ impl FnCtxt<'_, '_> {
         let outer = self.diverges;
         self.breakables.push(Breakable {
             target,
-            coerce: Some(CoerceMany::new(expected.ty())),
+            coerce: Some(CoerceMany::new(expected.only_has_type())),
             may_break: false,
         });
         let ty = self.check_block_contents(block, expected);
@@ -149,7 +149,8 @@ impl FnCtxt<'_, '_> {
                 unit
             }
             Some(else_branch) => {
-                let mut coerce = CoerceMany::new(expected.ty());
+                let mut coerce = CoerceMany::new(expected.only_has_type());
+                let expected = self.adjust_for_branches(expected);
                 let then_ty = self.check_expr_with(then_branch, expected);
                 let then_diverges = std::mem::replace(&mut self.diverges, false);
                 let range = self.expr_range(then_branch);
@@ -168,7 +169,7 @@ impl FnCtxt<'_, '_> {
         let outer = self.diverges;
         self.breakables.push(Breakable {
             target,
-            coerce: Some(CoerceMany::new(expected.ty())),
+            coerce: Some(CoerceMany::new(expected.only_has_type())),
             may_break: false,
         });
         self.check_unit_body(body);

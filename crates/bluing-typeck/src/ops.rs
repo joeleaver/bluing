@@ -9,6 +9,7 @@ use bluing_hir::resolve::Res;
 use bluing_ty::ty::{InferTy, Ty, TyKind};
 
 use crate::fn_ctxt::{Expectation, FnCtxt};
+use crate::results::AutoBorrow;
 
 /// What an operand's type means for the built-in operators.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -211,8 +212,8 @@ impl FnCtxt<'_, '_> {
             (Class::NonPrimitive, _) | (_, Class::NonPrimitive) => {
                 let (lang, method) = op_trait(op, assign);
                 if assign {
-                    self.results.adjustments.entry(lhs).or_default().autoref =
-                        Some(bluing_ty::ty::Mutability::Mut);
+                    self.results.adjustments.entry(lhs).or_default().borrow =
+                        Some(AutoBorrow::Ref(bluing_ty::ty::Mutability::Mut));
                 }
                 return self
                     .overloaded_call(expr, &lang, &method, lhs_ty, Some(rhs_ty))
@@ -283,8 +284,8 @@ impl FnCtxt<'_, '_> {
                     CmpOp::Ge => ("partial_ord", "ge"),
                 };
                 for operand in [lhs, rhs] {
-                    self.results.adjustments.entry(operand).or_default().autoref =
-                        Some(bluing_ty::ty::Mutability::Not);
+                    self.results.adjustments.entry(operand).or_default().borrow =
+                        Some(AutoBorrow::Ref(bluing_ty::ty::Mutability::Not));
                 }
                 self.overloaded_call(expr, lang, method, lhs_ty, Some(rhs_ty));
             }
@@ -323,7 +324,20 @@ impl FnCtxt<'_, '_> {
 
     /// Reports an assignment target that is not a place expression.
     fn check_place(&mut self, expr: ExprId) {
-        let is_place = match &self.body.exprs[expr] {
+        if !self.is_syntactic_place(expr) {
+            let range = self.expr_range(expr);
+            self.error(
+                range,
+                Code::Place,
+                "invalid left-hand side of assignment: this is not a place",
+            );
+        }
+    }
+
+    /// Whether `expr` is written as a place: a variable, a static, a field,
+    /// an index or a dereference.
+    pub fn is_syntactic_place(&self, expr: ExprId) -> bool {
+        match &self.body.exprs[expr] {
             Expr::Path(PathExpr::Local(_)) => true,
             Expr::Path(PathExpr::Item(path)) => matches!(
                 self.body
@@ -338,14 +352,6 @@ impl FnCtxt<'_, '_> {
             }
             | Expr::Missing => true,
             _ => false,
-        };
-        if !is_place {
-            let range = self.expr_range(expr);
-            self.error(
-                range,
-                Code::Place,
-                "invalid left-hand side of assignment: this is not a place",
-            );
         }
     }
 

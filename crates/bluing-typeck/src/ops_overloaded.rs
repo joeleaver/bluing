@@ -15,6 +15,7 @@ use bluing_ty::ty::{CallableId, GenericArg, Mutability, Substs, Ty, TyKind};
 
 use crate::autoderef::Step;
 use crate::fn_ctxt::FnCtxt;
+use crate::results::AutoBorrow;
 
 impl FnCtxt<'_, '_> {
     /// Calls `method` of the lang item trait `lang` for an operator, with
@@ -56,7 +57,8 @@ impl FnCtxt<'_, '_> {
         let Some(output) = self.overloaded_call(expr, "deref", "deref", inner_ty, None) else {
             return error;
         };
-        self.results.adjustments.entry(inner).or_default().autoref = Some(Mutability::Not);
+        self.results.adjustments.entry(inner).or_default().borrow =
+            Some(AutoBorrow::Ref(Mutability::Not));
         self.pointee(output)
     }
 
@@ -82,7 +84,8 @@ impl FnCtxt<'_, '_> {
         }
         let range = self.expr_range(expr);
         self.apply_autoderef(base, steps, count, range);
-        self.results.adjustments.entry(base).or_default().autoref = Some(Mutability::Not);
+        self.results.adjustments.entry(base).or_default().borrow =
+            Some(AutoBorrow::Ref(Mutability::Not));
         let output = self.overloaded_call(expr, "index", "index", self_ty, Some(index_ty))?;
         Some(self.pointee(output))
     }
@@ -144,6 +147,7 @@ impl FnCtxt<'_, '_> {
         let substs: Substs = substs;
         self.register(Predicate::Trait(TraitRef { trait_id, substs }), range);
         self.results.overloaded.insert(expr, (fn_id, substs));
-        self.results.adjustments.entry(operand).or_default().autoref = Some(Mutability::Mut);
+        self.results.adjustments.entry(operand).or_default().borrow =
+            Some(AutoBorrow::Ref(Mutability::Mut));
     }
 }

@@ -25,7 +25,8 @@ impl FnCtxt<'_, '_> {
             self.diverges = true;
             return self.intern(TyKind::Never);
         }
-        let mut coerce = CoerceMany::new(expected.ty());
+        let mut coerce = CoerceMany::new(expected.only_has_type());
+        let expected = self.adjust_for_branches(expected);
         let mut all_diverge = true;
         for arm in arms {
             self.diverges = false;
@@ -34,11 +35,7 @@ impl FnCtxt<'_, '_> {
                 let ty = self.check_expr_with(guard, Expectation::Has(bool_ty));
                 self.coerce(guard, ty, bool_ty);
             }
-            let hint = match coerce.target() {
-                Some(ty) => Expectation::Has(ty),
-                None => expected,
-            };
-            let ty = self.check_expr_with(arm.body, hint);
+            let ty = self.check_expr_with(arm.body, expected);
             all_diverge &= self.diverges;
             let range = self.expr_range(arm.body);
             coerce.push(self, Some(arm.body), ty, range);

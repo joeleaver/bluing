@@ -1,0 +1,34 @@
+// bluing: type-mismatch, type-mismatch, type-mismatch, type-mismatch, type-mismatch, type-mismatch, type-mismatch
+// rustc: error
+// options: allow-unsafe
+pub fn shared_to_mut(x: &u8) -> &mut u8 {
+    x
+}
+pub fn const_to_mut(p: *const u8) -> *mut u8 {
+    p
+}
+pub fn wrong_element(a: &[u8; 2]) -> &[u16] {
+    a
+}
+unsafe fn risky() {}
+pub fn unsafe_to_safe() {
+    let _: fn() = risky;
+}
+fn one(_: u8) {}
+pub fn wrong_signature() {
+    let _: fn(u16) = one;
+}
+pub struct Two<T: ?Sized, U: ?Sized> {
+    pub a: Box2<U>,
+    pub b: T,
+}
+pub struct Box2<T: ?Sized>(pub *const T);
+pub fn shared_param(t: &Two<[u8; 2], [u8; 2]>) -> &Two<[u8], [u8; 3]> {
+    t
+}
+fn two() {}
+fn three() {}
+pub fn function_items(c: bool) -> u8 {
+    let f = if c { two } else { three };
+    f
+}

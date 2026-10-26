@@ -21,7 +21,12 @@ use crate::traits::{Fulfillment, Obligation, Solver};
 #[derive(Clone, Copy, Debug)]
 pub enum Expectation {
     None,
+    /// The value will be coerced to this type.
     Has(Ty),
+    /// The value will be borrowed and the reference coerced to one to this
+    /// unsized type (`&[1, 2]` where `&[u8]` is expected): only a hint, for
+    /// array elements and literals.
+    RvalueLikeUnsized(Ty),
 }
 
 /// A loop or labeled block that `break` can leave.
@@ -210,7 +215,7 @@ impl<'cx, 'a> FnCtxt<'cx, 'a> {
 
     /// Where to report a value that does not coerce: a block's value is its
     /// last expression.
-    fn coercion_range(&self, expr: ExprId) -> TextRange {
+    pub fn coercion_range(&self, expr: ExprId) -> TextRange {
         match &self.body.exprs[expr] {
             bluing_hir::body::Expr::Block(block) => match block.tail {
                 Some(tail) => self.coercion_range(tail),
@@ -298,81 +303,15 @@ impl<'cx, 'a> FnCtxt<'cx, 'a> {
         false
     }
 
-    /// Converts the value of `expr`, of type `actual`, to `expected` at a
-    /// coercion site. So far the only coercion is from `!` to any type;
-    /// otherwise the types must be equal. Where one of the coercions of
-    /// milestone 3d would apply, that is reported as not supported yet rather
-    /// than as a mismatch.
-    pub fn coerce(&mut self, expr: ExprId, actual: Ty, expected: Ty) -> bool {
-        if matches!(self.kind(actual), TyKind::Never) {
-            self.results
-                .adjustments
-                .entry(expr)
-                .or_default()
-                .never_to_any = true;
-            return true;
-        }
-        if self.unify(expected, actual) {
-            return true;
-        }
-        let range = self.coercion_range(expr);
-        if let Some(what) = self.later_coercion(actual, expected, range) {
-            let message = format!("{what} coercions are not supported yet");
-            self.error(range, Code::NotYetSupported, message);
-            return false;
-        }
-        self.demand_eq(range, expected, actual)
-    }
-
-    /// The kind of milestone 3d coercion that could convert `actual` to
-    /// `expected`, if any.
-    fn later_coercion(
-        &mut self,
-        actual: Ty,
-        expected: Ty,
-        range: TextRange,
-    ) -> Option<&'static str> {
-        use bluing_ty::ty::Mutability::{Mut, Not};
-        let can_unify =
-            |fcx: &mut Self, a: Ty, b: Ty| fcx.infer.can_unify(&mut fcx.cx.interner, a, b);
-        match (self.kind(actual), self.kind(expected)) {
-            (TyKind::Ref(_, a, from), TyKind::Ref(_, b, to)) => {
-                let allowed = from == to || to == Not;
-                if from == Mut && to == Not && can_unify(self, a, b) {
-                    return Some("`&mut` to `&`");
-                }
-                match (self.kind(a), self.kind(b)) {
-                    (TyKind::Array(x, _), TyKind::Slice(y)) if allowed && can_unify(self, x, y) => {
-                        Some("unsizing")
-                    }
-                    // The pointee may dereference to the expected one.
-                    (TyKind::Ref(..) | TyKind::Adt(..) | TyKind::Param(_), _) if allowed => {
-                        Some("deref")
-                    }
-                    _ => None,
-                }
-            }
-            (TyKind::Ref(_, a, from), TyKind::RawPtr(b, to))
-                if (from == to || to == Not) && can_unify(self, a, b) =>
-            {
-                Some("reference-to-pointer")
-            }
-            (TyKind::RawPtr(a, Mut), TyKind::RawPtr(b, Not)) if can_unify(self, a, b) => {
-                Some("pointer")
-            }
-            (TyKind::FnDef(callable, substs), TyKind::FnPtr(sig)) => {
-                let (inputs, output) = self.callable_sig(callable, substs, range);
-                let (ptr_inputs, ptr_output) = self.cx.interner.sig_parts(sig);
-                let (ptr_inputs, ptr_output) = (ptr_inputs.to_vec(), ptr_output);
-                let matches = inputs.len() == ptr_inputs.len()
-                    && inputs
-                        .iter()
-                        .zip(&ptr_inputs)
-                        .all(|(&a, &b)| can_unify(self, a, b))
-                    && can_unify(self, output, ptr_output);
-                matches.then_some("function item to function pointer")
-            }
-            _ => None,
+    /// The expectation for each branch of an `if` or `match`: an expected
+    /// type not known yet gives none.
+    pub fn adjust_for_branches(&mut self, expected: Expectation) -> Expectation {
+        match expected {
+            Expectation::Has(ty) => match self.kind(ty) {
+                TyKind::Infer(bluing_ty::ty::InferTy::Ty(_)) => Expectation::None,
+                _ => Expectation::Has(ty),
+            },
+            other => other,
         }
     }
 
@@ -392,10 +331,19 @@ impl<'cx, 'a> FnCtxt<'cx, 'a> {
 }
 
 impl Expectation {
-    pub fn ty(self) -> Option<Ty> {
+    /// The type the value will be coerced to, if the context says.
+    pub fn only_has_type(self) -> Option<Ty> {
         match self {
-            Expectation::None => None,
             Expectation::Has(ty) => Some(ty),
+            Expectation::None | Expectation::RvalueLikeUnsized(_) => None,
+        }
+    }
+
+    /// The type the context suggests, as a hint.
+    pub fn hint(self) -> Option<Ty> {
+        match self {
+            Expectation::Has(ty) | Expectation::RvalueLikeUnsized(ty) => Some(ty),
+            Expectation::None => None,
         }
     }
 }
