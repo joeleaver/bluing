@@ -3,9 +3,8 @@
 
 use bluing_base::Code;
 use bluing_hir::body::{Expr, ExprId, FloatSuffix, IntSuffix, Literal, PathExpr};
-use bluing_hir::resolve::Res;
-use bluing_ty::layout;
-use bluing_ty::ty::{Const, FloatTy, IntTy, Mutability, ParamIndex, Region, Ty, TyKind, UintTy};
+use bluing_hir::hir::ConstExprPtr;
+use bluing_ty::ty::{Const, FloatTy, IntTy, Mutability, Region, Ty, TyKind, UintTy};
 
 use crate::coerce::CoerceMany;
 use crate::fn_ctxt::{Expectation, FnCtxt};
@@ -70,7 +69,7 @@ impl FnCtxt<'_, '_> {
             }
             Expr::Tuple(elements) => self.check_tuple(elements, expected),
             Expr::Array(elements) => self.check_array(elements, expected),
-            Expr::Repeat { value, count } => self.check_repeat(*value, *count, expected),
+            Expr::Repeat { value, count } => self.check_repeat(*value, count, expected),
             Expr::Index { base, index } => self.check_index(expr, *base, *index),
             Expr::Ref {
                 mutable,
@@ -181,10 +180,19 @@ impl FnCtxt<'_, '_> {
         self.intern(TyKind::Array(element, Const::Value(elements.len() as u128)))
     }
 
-    fn check_repeat(&mut self, value: ExprId, count: ExprId, expected: Expectation) -> Ty {
+    fn check_repeat(&mut self, value: ExprId, count: &ConstExprPtr, expected: Expectation) -> Ty {
+        // The count is an anonymous constant of type `usize`, normalized as
+        // rustc's `check_expr_repeat` does.
         let usize_ty = self.cx.interner.usize();
-        let length = self.array_length(count);
-        self.results.expr_tys.insert(count, usize_ty);
+        let length = self.cx.lower_const_expr(count, usize_ty);
+        let length = self.solver().normalize_const(length);
+        // Still unevaluated, its value depends on the function's parameters
+        // (rustc's failing `ConstEvaluatable` obligation).
+        if let Const::Unevaluated(id) = length {
+            let range = self.cx.anon_consts[id].range;
+            let message = "constant expression depends on a generic parameter";
+            self.error(range, Code::ConstEval, message);
+        }
         let element = match self.element_of(expected.only_has_type()) {
             Some(expected) => self.check_expr_coercible(value, expected),
             None => self.check_expr(value),
@@ -196,49 +204,6 @@ impl FnCtxt<'_, '_> {
             self.require_lang(element, "copy", range);
         }
         self.intern(TyKind::Array(element, length))
-    }
-
-    /// The constant length of a repeat expression: an integer literal or a
-    /// `usize` const parameter, so far.
-    fn array_length(&mut self, count: ExprId) -> Const {
-        let range = self.expr_range(count);
-        let body = self.body;
-        match &body.exprs[count] {
-            Expr::Literal(Literal::Int { value, suffix }) => {
-                if !matches!(suffix, None | Some(IntSuffix::Usize)) {
-                    self.error(
-                        range,
-                        Code::TypeMismatch,
-                        "mismatched types: expected `usize`",
-                    );
-                    return Const::Error;
-                }
-                if !layout::int_fits(&TyKind::Uint(UintTy::Usize), *value) {
-                    self.error(range, Code::Overflow, "literal out of range for `usize`");
-                    return Const::Error;
-                }
-                Const::Value(*value)
-            }
-            Expr::Path(PathExpr::Item(path)) => match body.path_res(path).map(|res| res.base) {
-                Some(Res::GenericParam(id)) => Const::Param(ParamIndex(
-                    bluing_ty::generics::param_index(self.cx.hir, id).0,
-                )),
-                Some(Res::Error) | None => Const::Error,
-                Some(_) => {
-                    let message =
-                        "only literals and const parameters are supported as array lengths so far";
-                    self.error(range, Code::NotYetSupported, message);
-                    Const::Error
-                }
-            },
-            Expr::Missing => Const::Error,
-            _ => {
-                let message =
-                    "only literals and const parameters are supported as array lengths so far";
-                self.error(range, Code::NotYetSupported, message);
-                Const::Error
-            }
-        }
     }
 
     fn check_ref(&mut self, mutable: bool, inner: ExprId, expected: Expectation) -> Ty {

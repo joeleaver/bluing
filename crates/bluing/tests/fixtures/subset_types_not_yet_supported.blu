@@ -1,12 +1,8 @@
-// bluing: not-yet-supported, not-yet-supported, not-yet-supported
+// bluing: not-yet-supported, not-yet-supported
 // rustc: ok
-// Trait objects, `impl Trait` and constant items as generic arguments come
-// with milestones 7 and 4 (constant evaluation).
+// Trait objects and `impl Trait` come with milestone 7.
 pub trait Shape {
     type Unit;
 }
 pub fn object(_: &dyn Shape<Unit = u8>) {}
 pub fn opaque() -> impl Sized {}
-pub struct Buffer<const N: usize>;
-pub const SIZE: usize = 4;
-pub fn sized(_: Buffer<SIZE>) {}

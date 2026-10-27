@@ -101,6 +101,9 @@ pub enum EvalError {
     StoppedByLint,
     /// What Bluing cannot evaluate yet.
     NotYetSupported(String),
+    /// The value depends on generic parameters (rustc's `TooGeneric`): a
+    /// repeat count that uses its function's.
+    TooGeneric,
 }
 
 impl fmt::Display for EvalError {
@@ -257,6 +260,9 @@ impl fmt::Display for EvalError {
             EvalError::ErroneousConstant => write!(f, "erroneous constant encountered"),
             EvalError::StoppedByLint => write!(f, "constant evaluation is taking a long time"),
             EvalError::NotYetSupported(what) => write!(f, "{what} is not supported yet"),
+            EvalError::TooGeneric => {
+                write!(f, "constant expression depends on a generic parameter")
+            }
         }
     }
 }

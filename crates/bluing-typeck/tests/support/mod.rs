@@ -9,9 +9,35 @@ use bluing_hir::body::{BodyOwner, Expr, ExprId, Stmt};
 use bluing_hir::{
     Analysis, CrateData, CrateGraph, CrateKind, MemoryProvider, Name, VfsPath, analyze,
 };
-use bluing_ty::TyCx;
-use bluing_ty::ty::Ty;
-use bluing_typeck::{TypeckResults, typeck};
+use bluing_ty::ty::{Const, Ty};
+use bluing_ty::{ConstEval, TyCx};
+use bluing_typeck::{TypeckResults, body_crate, check_body, check_items};
+
+/// The constants of these tests' types are literals and parameters, which
+/// need no evaluation: evaluation is MIR's (`bluing-mir`).
+pub struct NoConstants;
+
+impl ConstEval for NoConstants {
+    fn eval_anon_const(&mut self, _: &mut TyCx<'_>, _: bluing_hir::AnonConstId) -> Const {
+        panic!("type checking tests evaluate no constants")
+    }
+}
+
+/// Type checks the items and bodies of `script`.
+fn typeck(
+    cx: &mut TyCx<'_>,
+    bodies: &BTreeMap<BodyOwner, bluing_hir::body::Body>,
+    script: bluing_hir::CrateId,
+) -> BTreeMap<BodyOwner, TypeckResults> {
+    check_items(cx, &mut NoConstants, &[script]);
+    let mut results = BTreeMap::new();
+    for (&owner, body) in bodies {
+        if body_crate(cx, owner) == script {
+            results.insert(owner, check_body(cx, &mut NoConstants, body, bodies));
+        }
+    }
+    results
+}
 
 struct Checked {
     analysis: Analysis,
@@ -62,7 +88,7 @@ pub fn with_results(
     let checked = analyze_script(text);
     let mut cx = bluing_ty::collect(&checked.analysis, &checked.graph);
     let results: BTreeMap<BodyOwner, TypeckResults> =
-        typeck(&mut cx, &checked.analysis.bodies, &[checked.script]);
+        typeck(&mut cx, &checked.analysis.bodies, checked.script);
     assert!(cx.diagnostics.is_empty(), "{:?}", cx.diagnostics);
     let (id, _) = checked
         .analysis
@@ -80,7 +106,7 @@ pub fn with_results(
 pub fn with_cx(text: &str, f: impl FnOnce(&mut TyCx<'_>, &Analysis, bluing_hir::ModuleId)) {
     let checked = analyze_script(text);
     let mut cx = bluing_ty::collect(&checked.analysis, &checked.graph);
-    let _ = typeck(&mut cx, &checked.analysis.bodies, &[checked.script]);
+    let _ = typeck(&mut cx, &checked.analysis.bodies, checked.script);
     assert!(cx.diagnostics.is_empty(), "{:?}", cx.diagnostics);
     let root = checked
         .analysis

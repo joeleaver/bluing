@@ -93,7 +93,10 @@ impl Solver<'_, '_> {
             TyKind::Array(element, length) => {
                 let length = match length {
                     Const::Value(length) => length as u64,
-                    Const::Param(_) | Const::Infer(_) => return Err(LayoutError::Unknown(ty)),
+                    // Normalizing evaluated it unless it depends on parameters.
+                    Const::Param(_) | Const::Unevaluated(_) | Const::Infer(_) => {
+                        return Err(LayoutError::Unknown(ty));
+                    }
                     Const::Error => return Err(LayoutError::ReferencesError),
                 };
                 let element = self.layout_at(element, depth + 1)?;
@@ -206,6 +209,7 @@ impl Solver<'_, '_> {
         let mut infer = InferCtxt::default();
         let mut solver = Solver {
             cx: self.cx,
+            consts: self.consts,
             infer: &mut infer,
             param_env: &env,
             generics: &generics,

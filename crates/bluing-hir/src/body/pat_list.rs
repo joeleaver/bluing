@@ -22,7 +22,9 @@ impl Lowerer<'_, '_> {
         p: &ast::TupleStructPat,
         bound: &mut Vec<(Name, LocalId)>,
     ) -> Pat {
-        let path = p.path().and_then(|path| self.types().path(&path));
+        let path = p
+            .path()
+            .and_then(|path| self.with_types(|types| types.path(&path)));
         let (elements, rest) = self.element_list(p.fields(), "tuple struct", bound);
         match path {
             Some(path) => Pat::TupleStruct {
@@ -76,7 +78,9 @@ impl Lowerer<'_, '_> {
         p: &ast::RecordPat,
         bound: &mut Vec<(Name, LocalId)>,
     ) -> Pat {
-        let path = p.path().and_then(|path| self.types().path(&path));
+        let path = p
+            .path()
+            .and_then(|path| self.with_types(|types| types.path(&path)));
         let list = p.record_pat_field_list();
         let mut fields = Vec::new();
         for field in list.iter().flat_map(|list| list.fields()) {

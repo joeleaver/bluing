@@ -13,7 +13,7 @@
 mod cleanup;
 mod derefer;
 
-use bluing_ty::TyCx;
+use bluing_ty::{ConstEval, TyCx};
 use bluing_typeck::BodyEnv;
 
 use super::elaborate::elaborate_drops;
@@ -21,12 +21,17 @@ use super::simplify::simplify_cfg;
 use crate::mir::Body;
 
 /// Lowers `body`, after promotion, to runtime MIR.
-pub fn runtime_mir(cx: &mut TyCx<'_>, env: &mut BodyEnv, body: &mut Body) {
+pub fn runtime_mir(
+    cx: &mut TyCx<'_>,
+    consts: &mut dyn ConstEval,
+    env: &mut BodyEnv,
+    body: &mut Body,
+) {
     cleanup::cleanup_post_borrowck(body);
     simplify_cfg(body);
     derefer::derefer(body, &mut cx.interner);
     cleanup::critical_call_edges(body);
-    elaborate_drops(cx, env, body);
+    elaborate_drops(cx, consts, env, body);
     cleanup::abort_unwinding_calls(body);
     derefer::erase_deref_temps(body);
 }

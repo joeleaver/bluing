@@ -959,37 +959,65 @@ In parts, each complete for what it covers:
       constants in patterns (which need rustc's structural equality),
       evaluated when type checking needs them. Decided on 2026-10-27:
       constants are evaluated on demand, as rustc's queries evaluate them,
-      which reorders the pipeline (type checking may build and run MIR):
-      - Anonymous constants (array lengths, const arguments, explicit
-        discriminants, repeat counts) are bodies of their own
-        (`BodyOwner::AnonConst`), resolved in the scope around them, as
-        rustc's anon consts. Literals and bare const parameters are lowered
-        to values and parameters directly, as rustc lowers them.
-      - Types hold them unevaluated (`Const::Unevaluated`); collecting
-        signatures evaluates nothing. Normalizing a type evaluates the
-        unevaluated constants in it, as rustc's normalizer does: in bodies,
-        in item checks and in layouts. On stable an anonymous constant may
-        use no generic parameter but as a bare argument ("generic
-        parameters may not be used in const operations"), so every one
-        left unevaluated can be evaluated.
-      - Type checking asks for values through a trait `bluing-typeck`
-        defines and `bluing-mir` implements (the dependency runs the other
-        way). Its implementation owns what is computed per body: type
-        checking results, built MIR, promotion, and the interpreter's
-        memory and evaluated constants. Evaluating a constant type checks
-        and builds its body (and the bodies it calls) when first needed;
-        the driver's loop over every body then finds them done. A cycle
-        is E0391. The evaluator's state is kept apart from `TyCx`, so
-        evaluation can call type checking with both borrowed.
-      - A body is built only if its own type checking found no errors
-        (rustc's tainted bodies: evaluating it fails without more
-        errors); what runs after promotion still waits for a crate without
-        errors. Other crates' bodies (`std`'s) stay not supported yet
-        when evaluation needs them.
-
+      which reorders the pipeline (type checking may build and run MIR).
       In three steps, each a commit:
-      1. **On-demand evaluation**: the above, with array lengths, const
-         arguments (expressions and constant items) and repeat counts.
+      1. *(done)* **On-demand evaluation**, with array lengths, const
+         arguments and defaults (expressions, and lone names of constants
+         and other values) and repeat counts:
+         - Anonymous constants are bodies of their own
+           (`BodyOwner::AnonConst`, `bluing-hir/src/body/anon.rs`), found
+           while resolving signatures and bodies, lowered and resolved in
+           the scope around them, and named as rustc names them
+           (`f::{constant#0}`, `S::a::{constant#0}` in a field's type).
+           One that is only a const parameter's name (maybe in braces) has
+           no body and is the parameter, as rustc's AST lowering decides.
+           Resolution follows rustc's constant ribs: a constant that is not
+           a lone name may not use generic parameters ("generic parameters
+           may not be used in const operations"), lifetimes or a trait's
+           `Self`, but a repeat count may use type parameters; none may use
+           the local variables around it (E0435), also as a lone-name
+           const argument (`f::<n>()`). A lone name that is a value
+           (constant, function, static) is a const argument, as rustc's
+           `!res.matches_ns(TypeNS)`.
+         - Types hold them unevaluated (`Const::Unevaluated`); collecting
+           signatures evaluates nothing. Lowering one gives it its type
+           (rustc's `feed_anon_const_type`), and one whose body is a
+           literal of that type (maybe negated or in braces) is its value,
+           truncated to the type (`try_lower_anon_const_lit`): type
+           checking its body reports a literal out of range. Normalizing a
+           type evaluates the unevaluated constants in it, as rustc's
+           normalizer does: in bodies, item checks and layouts. `S: Sized`
+           does not normalize the last field (rustc's
+           `adt_sized_constraint`), so a `const fn` giving an array length
+           of `S` may use `&S`.
+         - `bluing-ty` defines `ConstEval`, which normalization calls;
+           `bluing-mir`'s `Queries` implements it and owns what is computed
+           per body: type checking results, built MIR, qualifs, promotion
+           and the evaluator's state (`EvalState`; an `Evaluator` is a view
+           of the type context, the queries and an environment). It is
+           passed alongside `TyCx` to the solver, `FnCtxt`, item checks,
+           `BodyEnv`'s methods and the MIR passes. Evaluating a constant
+           type checks and builds the bodies it runs when first needed; the
+           driver's loop over every body then finds them done. Cycles are
+           E0391 ("evaluating type-level constant", "type-checking",
+           "building MIR for").
+         - A body is built only if its own type checking found no errors
+           and left no error types (`TypeckResults::tainted_by_errors`);
+           what runs after promotion still waits for a crate without
+           errors. Other crates' bodies (`std`'s) stay not supported yet
+           when evaluation needs them.
+         - A repeat count is evaluated with its function's parameters as
+           they are, in its own environment (rustc's
+           `RepeatExprCount` anon consts): if its value depends on them
+           (the interpreter's `TooGeneric`) it is "constant expression
+           depends on a generic parameter"; if not, but its MIR mentions
+           them, the `const_evaluatable_unchecked` warning. A `Self` whose
+           type has parameters in an anonymous constant that may not use
+           them is "generic `Self` types are currently not permitted in
+           anonymous constants".
+         - rustc builds no MIR for trivial constants (`_0 = const value`,
+           `trivial_const`); Bluing builds, promotes and lowers theirs too,
+           which changes nothing it reports.
       2. **Discriminants** evaluated when needed (E0081, layout, MIR, the
          interpreter), and discriminant casts (`E::A as isize`).
       3. **Constants in patterns**: valtrees and rustc's `const_to_pat`,

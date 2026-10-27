@@ -27,10 +27,11 @@ building, in `bluing-mir`) are done, and steps 1 to 6 of part 3 (lint
 levels, attributes and MIR source scopes; layout; the interpreter, in
 `bluing-mir/src/interpret/`; promotion, in `bluing-mir/src/transform/`;
 runtime MIR with drop elaboration, in `transform/runtime/` and
-`transform/elaborate/`; the known-panics lint, in `known_panics/`);
-**next is step 7 of part 3, constants in types and patterns** ("Milestone
-4" in DESIGN.md). Until then constants whose value type checking needs are
-not supported yet; DESIGN.md lists them. Lints are diagnostics with a `bluing_base::lint::Lint`, whose levels
+`transform/elaborate/`; the known-panics lint, in `known_panics/`), and
+step 7.1, on-demand evaluation of anonymous constants (array lengths,
+const arguments, repeat counts); **next is step 7.2, discriminants**, then
+7.3, constants in patterns ("Milestone 4" in DESIGN.md). Until then those
+are not supported yet; DESIGN.md lists them. Lints are diagnostics with a `bluing_base::lint::Lint`, whose levels
 `bluing_hir::lint` applies last ("Lints and attributes" in DESIGN.md);
 attribute checks are `bluing-syntax/src/attrs/`. The trait solver is `crates/bluing-typeck/src/traits/`; operators
 are `ops.rs` and `ops_overloaded.rs` there, coercions `coerce/`, casts
@@ -61,28 +62,27 @@ generate impl source in
   those after it up to the known-panics lint (`transform/runtime_mir`,
   drop elaboration among them; `tests/runtime` compares with rustc's
   `rustc-mir.py --runtime`). Promotion
-  may evaluate constants, so the evaluator owns every body's MIR and
-  promotes each when first needed (`interpret/bodies.rs`), as rustc's
-  queries do. `crates/bluing-mir/tests/promoted` compares MIR after
+  may evaluate constants, so each body is built (`Queries::mir_built`) and
+  promoted (`interpret/bodies.rs`) when first needed, as rustc's queries
+  do. `crates/bluing-mir/tests/promoted` compares MIR after
   promotion with rustc's (`rustc-mir.py --promoted`).
 
-### Starting step 7 (constants in types and patterns)
+### Constants in types (step 7)
 
-- What waits on it is reported as not supported yet today: array lengths
-  that are not literals or const parameters (`bluing-typeck/src/expr.rs`),
-  constant items as generic arguments (`bluing-ty/src/args.rs`),
+- Anonymous constants are bodies (`BodyOwner::AnonConst`,
+  `bluing-hir/src/body/anon.rs`); types hold them as `Const::Unevaluated`
+  until normalizing evaluates them through `bluing_ty::ConstEval`, which
+  `bluing_mir::Queries` (`bluing-mir/src/queries.rs`) implements: it type
+  checks and builds bodies when first needed, and owns the evaluator's
+  state. Anything that normalizes or asks for layouts takes a
+  `&mut dyn ConstEval` next to the `TyCx`.
+- What step 7.2 replaces is reported as not supported yet today:
   discriminants that are not integer literals
-  (`bluing-ty/src/discriminants.rs`), and constants in patterns
-  (`bluing-typeck/src/exhaustive/lower.rs`). Their `subset_*` fixtures
-  (`subset_types_not_yet_supported`, `subset_patterns_later`, ...) move to
-  `accept_*`/`reject_*` as each lands.
-- The ordering problem to solve first: type checking needs these values,
-  but today constants are evaluated only after every body is type checked
-  and built (`Evaluator`, which builds nothing itself: the driver hands it
-  all MIR). rustc evaluates on demand from type checking (its queries:
-  evaluating a constant builds that constant's MIR, which needs its body
-  type checked, with cycles reported as E0391). Settle how Bluing does the
-  same before writing code, and propose it if it reorders the pipeline.
+  (`bluing-ty/src/discriminants.rs`, computed while collecting; they become
+  anonymous constants evaluated when needed). Step 7.3: constants in
+  patterns (`bluing-typeck/src/exhaustive/lower.rs`). Their `subset_*`
+  fixtures (`subset_patterns_later`, ...) move to `accept_*`/`reject_*`
+  as each lands.
 
 ## How the compiler fits together
 
@@ -96,14 +96,16 @@ generate impl source in
 4. `bluing-typeck`: well-formedness of items (`wf.rs`), then inference and
    checking of bodies (`pat/` for patterns, `traits/` for the trait
    solver), then exhaustiveness and refutability on the final types
-   (`exhaustive/`).
+   (`exhaustive/`). The driver checks each body through `Queries`, since
+   evaluating a constant a type needs may check and build other bodies
+   first (step 5's code, on demand).
 5. `bluing-mir`: region scopes (`scope/`), THIR (`thir/`) and MIR
-   (`build/`, `mir/`) of each body without errors; the driver validates
-   every body's MIR and simplifies it, then the evaluator const checks
-   (`check_consts/`) and promotes (`transform/`) every body and evaluates
-   constants and statics (`interpret/`); then each body is lowered to
-   runtime MIR (`transform/runtime_mir`), where the known-panics lint runs
-   (`known_panics/`), all of it validated too.
+   (`build/`, `mir/`) of each body without errors, validated and
+   simplified (`Queries::mir_built`); for a crate without errors, the
+   evaluator const checks (`check_consts/`) and promotes (`transform/`)
+   every body and evaluates constants and statics (`interpret/`); then
+   each body is lowered to runtime MIR (`transform/runtime_mir`), where the
+   known-panics lint runs (`known_panics/`), all of it validated too.
 
 `bluing-std` embeds the standard library's Bluing sources; `bluing-base`
 holds file ids and the one list of diagnostic codes.

@@ -6,8 +6,8 @@
 use rustc_hash::FxHashMap;
 
 use bluing_hir::VariantId;
-use bluing_ty::TyCx;
 use bluing_ty::ty::{Const, Ty, TyKind};
+use bluing_ty::{ConstEval, TyCx};
 use bluing_typeck::BodyEnv;
 
 use crate::mir::{
@@ -113,7 +113,12 @@ pub struct MoveData {
 impl MoveData {
     /// The move paths of `body` for the types `needs_drop` says need
     /// dropping, as rustc's `MoveData::gather_moves`.
-    pub fn gather_moves(cx: &mut TyCx<'_>, env: &mut BodyEnv, body: &Body) -> MoveData {
+    pub fn gather_moves(
+        cx: &mut TyCx<'_>,
+        consts: &mut dyn ConstEval,
+        env: &mut BodyEnv,
+        body: &Body,
+    ) -> MoveData {
         let mut data = MoveData {
             move_paths: Vec::new(),
             loc_map: per_location(body),
@@ -123,12 +128,13 @@ impl MoveData {
             deref_chains: FxHashMap::default(),
         };
         for (index, decl) in body.local_decls.iter().enumerate() {
-            let path = (decl.info != LocalInfo::DerefTemp && env.needs_drop(cx, decl.ty))
+            let path = (decl.info != LocalInfo::DerefTemp && env.needs_drop(cx, consts, decl.ty))
                 .then(|| data.new_move_path(None, Place::local(Local(index as u32))));
             data.locals.push(path);
         }
         let mut builder = Builder {
             cx,
+            consts,
             env,
             body,
             data,
@@ -251,6 +257,7 @@ fn per_location<T: Clone>(body: &Body) -> Vec<Vec<Vec<T>>> {
 
 struct Builder<'b, 'cx> {
     cx: &'b mut TyCx<'cx>,
+    consts: &'b mut dyn ConstEval,
     env: &'b mut BodyEnv,
     body: &'b Body,
     data: MoveData,
@@ -259,7 +266,7 @@ struct Builder<'b, 'cx> {
 
 impl Builder<'_, '_> {
     fn needs_drop(&mut self, ty: Ty) -> bool {
-        self.env.needs_drop(self.cx, ty)
+        self.env.needs_drop(self.cx, self.consts, ty)
     }
 
     /// The move path of `place` (made, with its ancestors, if it has

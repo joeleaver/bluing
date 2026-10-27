@@ -50,6 +50,9 @@ impl FnCtxt<'_, '_> {
             Res::SelfTy(SelfTyOf::Impl(id)) => {
                 // `Self` as a value: the constructor of a tuple or unit struct.
                 let self_ty = self.cx.impl_self_ty(id);
+                let self_ty = self
+                    .cx
+                    .self_ty_in(self.body, self.body.file, range, self_ty);
                 match self.kind(self_ty) {
                     TyKind::Adt(AdtId::Struct(s), substs)
                         if !matches!(self.cx.hir.structs[s].fields, Fields::Record(_)) =>

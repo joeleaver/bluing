@@ -50,6 +50,7 @@ impl Printer<'_, '_> {
                 format!("{prefix}{name}")
             }
             BodyOwner::Static(id) => self.cx.hir.statics[id].name.to_string(),
+            BodyOwner::AnonConst(_) => crate::check_consts::owner_name(self.cx, owner),
         }
     }
 

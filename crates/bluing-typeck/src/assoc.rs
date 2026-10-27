@@ -115,7 +115,11 @@ impl FnCtxt<'_, '_> {
                 let ty = self.cx.alias_ty(id);
                 bluing_ty::fold::subst(&mut self.cx.interner, ty, substs)
             }
-            Res::SelfTy(SelfTyOf::Impl(id)) => self.cx.impl_self_ty(id),
+            Res::SelfTy(SelfTyOf::Impl(id)) => {
+                let ty = self.cx.impl_self_ty(id);
+                self.cx
+                    .self_ty_in(self.body, self.body.file, path.range, ty)
+            }
             Res::PrimTy(prim) => self.prim_ty(prim),
             Res::Def(DefId::Trait(id)) => {
                 // `Trait::item`, its `Self` inferred.
@@ -152,6 +156,10 @@ impl FnCtxt<'_, '_> {
             }
             _ => return None,
         };
+        // An error type was reported, and names nothing.
+        if let TyKind::Error = self.kind(self_ty) {
+            return None;
+        }
         self.register_wf(self_ty, range);
         if let TyKind::Adt(AdtId::Enum(id), substs) = self.kind(self_ty)
             && let Some(&variant) = self.cx.hir.enums[id]

@@ -37,6 +37,9 @@ pub struct Analysis {
     pub files: Files,
     pub resolutions: Resolutions,
     pub bodies: BTreeMap<BodyOwner, Body>,
+    /// The anonymous constants: array lengths, const arguments, repeat
+    /// counts. Those with a body have it in `bodies`.
+    pub anon_consts: body::AnonConsts,
     pub lint_levels: lint::LintLevels,
     /// Every diagnostic, ordered by file and position.
     pub diagnostics: Vec<Diagnostic>,
@@ -50,8 +53,15 @@ pub fn analyze(
     let collected = lower::collect(graph, provider)?;
     let (resolutions, resolve_diagnostics) =
         resolve::resolve(&collected.hir, graph, collected.crate_roots);
-    let (bodies, body_diagnostics) =
-        body::lower_bodies(&collected.hir, graph, &resolutions, &collected.files);
+    let mut resolutions = resolutions;
+    let anon_sources = std::mem::take(&mut resolutions.anon_const_sources);
+    let (bodies, anon_consts, body_diagnostics) = body::lower_bodies(
+        &collected.hir,
+        graph,
+        &resolutions,
+        &collected.files,
+        anon_sources,
+    );
     let scopes = lint::LintScopes::build(&collected.hir, &collected.files);
     let (lint_levels, lint_diagnostics) = lint::LintLevels::new(scopes);
     let mut diagnostics = collected.diagnostics;
@@ -64,6 +74,7 @@ pub fn analyze(
         files: collected.files,
         resolutions,
         bodies,
+        anon_consts,
         lint_levels,
         diagnostics,
     })

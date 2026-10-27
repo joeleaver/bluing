@@ -34,13 +34,31 @@ pub fn analyze(text: &str) -> (Analysis, CrateGraph, bluing_hir::CrateId) {
     (analysis, graph, script)
 }
 
+/// Type checks every body of `script` (evaluating the constants in types),
+/// which must have no errors.
+pub fn check(
+    cx: &mut bluing_ty::TyCx<'_>,
+    lints: bluing_hir::lint::LintLevels,
+    analysis: &Analysis,
+    script: bluing_hir::CrateId,
+) -> bluing_mir::Queries {
+    let mut queries = bluing_mir::Queries::new(lints, &[script]);
+    bluing_typeck::check_items(cx, &mut queries, &[script]);
+    for &owner in analysis.bodies.keys() {
+        let _ = queries.typeck(cx, owner);
+    }
+    assert!(cx.diagnostics.is_empty(), "{:?}", cx.diagnostics);
+    assert!(queries.diagnostics.is_empty(), "{:?}", queries.diagnostics);
+    queries
+}
+
 /// The THIR of function `name` in `text`, printed (with scope wrappers if
 /// `scopes`).
 pub fn thir_of(text: &str, name: &str, scopes: bool) -> String {
-    let (analysis, graph, script) = analyze(text);
+    let (mut analysis, graph, script) = analyze(text);
+    let lints = std::mem::take(&mut analysis.lint_levels);
     let mut cx = bluing_ty::collect(&analysis, &graph);
-    let results = bluing_typeck::typeck(&mut cx, &analysis.bodies, &[script]);
-    assert!(cx.diagnostics.is_empty(), "{:?}", cx.diagnostics);
+    let mut queries = check(&mut cx, lints, &analysis, script);
     let (id, _) = analysis
         .hir
         .functions
@@ -48,57 +66,78 @@ pub fn thir_of(text: &str, name: &str, scopes: bool) -> String {
         .find(|(_, f)| f.name.as_str() == name)
         .expect("the function exists");
     let owner = BodyOwner::Fn(id);
+    let results = queries
+        .typeck(&mut cx, owner)
+        .expect("the function is the script's");
     let body = &analysis.bodies[&owner];
     let tree = bluing_mir::scope::scope_tree(body);
     let (thir, root) = bluing_mir::thir::build_thir(
         &mut cx,
         &analysis.bodies,
         body,
-        &results[&owner],
+        &results,
         &tree,
-        &analysis.lint_levels.scopes,
+        &queries.lints.scopes,
     );
     bluing_mir::thir::print(&thir, root, &cx, scopes)
 }
 
 /// The MIR of function `name` in `text`, validated and printed.
 pub fn mir_of(text: &str, name: &str) -> String {
-    with_mir(text, name, |cx, env, mir| {
+    with_mir(text, name, |cx, queries, env, mir| {
         let printed = bluing_mir::mir::print_body(mir, cx, Some(env.generics()));
-        let problems = bluing_mir::mir::validate(mir, cx, env);
+        let problems = bluing_mir::mir::validate(mir, cx, queries, env);
         assert!(problems.is_empty(), "{problems:#?}\n{printed}");
         printed
     })
 }
 
-/// Builds the MIR of the item named `name` in `text` and calls `f` with it.
+/// The built MIR of the item named `name` in `text` (before simplifying
+/// it), with what it was built in, for `f`.
 pub fn with_mir<R>(
     text: &str,
     name: &str,
-    f: impl FnOnce(&mut bluing_ty::TyCx<'_>, &mut bluing_typeck::BodyEnv, &bluing_mir::mir::Body) -> R,
+    f: impl FnOnce(
+        &mut bluing_ty::TyCx<'_>,
+        &mut bluing_mir::Queries,
+        &mut bluing_typeck::BodyEnv,
+        &bluing_mir::mir::Body,
+    ) -> R,
 ) -> R {
-    let (analysis, graph, script) = analyze(text);
+    let (mut analysis, graph, script) = analyze(text);
+    let lints = std::mem::take(&mut analysis.lint_levels);
     let mut cx = bluing_ty::collect(&analysis, &graph);
-    let results = bluing_typeck::typeck(&mut cx, &analysis.bodies, &[script]);
-    assert!(cx.diagnostics.is_empty(), "{:?}", cx.diagnostics);
-    let owner = body_owner(&analysis, name);
+    let mut queries = check(&mut cx, lints, &analysis, script);
+    let owner = body_owner(&cx, &analysis, name);
+    let results = queries
+        .typeck(&mut cx, owner)
+        .expect("the item is the script's");
     let body = &analysis.bodies[&owner];
     let tree = bluing_mir::scope::scope_tree(body);
     let (thir, root) = bluing_mir::thir::build_thir(
         &mut cx,
         &analysis.bodies,
         body,
-        &results[&owner],
+        &results,
         &tree,
-        &analysis.lint_levels.scopes,
+        &queries.lints.scopes,
     );
     let mut env = bluing_typeck::BodyEnv::new(&mut cx, owner);
-    let mir = bluing_mir::build_mir(&mut cx, &mut env, body, &thir, root, &tree);
-    f(&mut cx, &mut env, &mir)
+    let mir = bluing_mir::build_mir(&mut cx, &mut queries, &mut env, body, &thir, root, &tree);
+    f(&mut cx, &mut queries, &mut env, &mir)
 }
 
-/// The function, constant or static named `name`.
-fn body_owner(analysis: &Analysis, name: &str) -> BodyOwner {
+/// The function, constant or static named `name`, or the anonymous
+/// constant named as rustc's MIR dumps name it (`f-{constant#0}`).
+fn body_owner(cx: &bluing_ty::TyCx<'_>, analysis: &Analysis, name: &str) -> BodyOwner {
+    if name.contains("{constant#") {
+        return (analysis.anon_consts.iter())
+            .map(|(id, _)| BodyOwner::AnonConst(id))
+            .find(|&owner| {
+                bluing_mir::check_consts::owner_name(cx, owner).replace("::", "-") == name
+            })
+            .expect("the anonymous constant exists");
+    }
     let hir = &analysis.hir;
     if let Some((id, _)) = hir.functions.iter().find(|(_, f)| f.name.as_str() == name) {
         return BodyOwner::Fn(id);
@@ -118,49 +157,24 @@ fn body_owner(analysis: &Analysis, name: &str) -> BodyOwner {
     BodyOwner::Static(id)
 }
 
-/// The MIR of every body of `text` that type checks, built, validated and
-/// simplified, as promotion and evaluation take it.
-fn built_mir(
-    cx: &mut bluing_ty::TyCx<'_>,
-    analysis: &Analysis,
-    results: &std::collections::BTreeMap<BodyOwner, bluing_typeck::TypeckResults>,
-) -> std::collections::BTreeMap<BodyOwner, bluing_mir::mir::Body> {
-    let mut mir = std::collections::BTreeMap::new();
-    for (&owner, results) in results {
-        let body = &analysis.bodies[&owner];
-        let tree = bluing_mir::scope::scope_tree(body);
-        let lints = &analysis.lint_levels.scopes;
-        let (thir, root) =
-            bluing_mir::thir::build_thir(cx, &analysis.bodies, body, results, &tree, lints);
-        let mut env = bluing_typeck::BodyEnv::new(cx, owner);
-        let mut built = bluing_mir::build_mir(cx, &mut env, body, &thir, root, &tree);
-        let problems = bluing_mir::mir::validate(&built, cx, &mut env);
-        assert!(problems.is_empty(), "{problems:#?}");
-        bluing_mir::transform::simplify_cfg(&mut built);
-        mir.insert(owner, built);
-    }
-    mir
-}
-
 /// The MIR of the item named `name` in `text` after promotion, then the
 /// bodies of the constants promoted out of it, each validated and printed.
 pub fn promoted_mir_of(text: &str, name: &str) -> String {
-    let (analysis, graph, script) = analyze(text);
+    let (mut analysis, graph, script) = analyze(text);
+    let lints = std::mem::take(&mut analysis.lint_levels);
     let mut cx = bluing_ty::collect(&analysis, &graph);
-    let results = bluing_typeck::typeck(&mut cx, &analysis.bodies, &[script]);
-    assert!(cx.diagnostics.is_empty(), "{:?}", cx.diagnostics);
-    let mir = built_mir(&mut cx, &analysis, &results);
-    let owner = body_owner(&analysis, name);
-    let mut ev = bluing_mir::interpret::Evaluator::new(&mut cx, &mir, &analysis.lint_levels);
+    let mut queries = check(&mut cx, lints, &analysis, script);
+    let owner = body_owner(&cx, &analysis, name);
+    let mut ev = bluing_mir::interpret::Evaluator::new(&mut cx, &mut queries);
     let promoted = ev.mir_promoted(owner).expect("the item has MIR");
-    assert!(ev.diagnostics.is_empty(), "{:?}", ev.diagnostics);
+    assert!(ev.q.diagnostics.is_empty(), "{:?}", ev.q.diagnostics);
     drop(ev);
     let mut env = bluing_typeck::BodyEnv::new(&mut cx, owner);
     let bodies = std::iter::once(&promoted.body).chain(&promoted.promoted);
     let printed: Vec<String> = bodies
         .map(|body| {
             let printed = bluing_mir::mir::print_body(body, &mut cx, Some(env.generics()));
-            let problems = bluing_mir::mir::validate(body, &mut cx, &mut env);
+            let problems = bluing_mir::mir::validate(body, &mut cx, &mut queries, &mut env);
             assert!(problems.is_empty(), "{problems:#?}\n{printed}");
             printed
         })
@@ -171,21 +185,20 @@ pub fn promoted_mir_of(text: &str, name: &str) -> String {
 /// The runtime MIR of the item named `name` in `text` (after promotion
 /// and the passes after borrow checking), validated and printed.
 pub fn runtime_mir_of(text: &str, name: &str) -> String {
-    let (analysis, graph, script) = analyze(text);
+    let (mut analysis, graph, script) = analyze(text);
+    let lints = std::mem::take(&mut analysis.lint_levels);
     let mut cx = bluing_ty::collect(&analysis, &graph);
-    let results = bluing_typeck::typeck(&mut cx, &analysis.bodies, &[script]);
-    assert!(cx.diagnostics.is_empty(), "{:?}", cx.diagnostics);
-    let mir = built_mir(&mut cx, &analysis, &results);
-    let owner = body_owner(&analysis, name);
-    let mut ev = bluing_mir::interpret::Evaluator::new(&mut cx, &mir, &analysis.lint_levels);
+    let mut queries = check(&mut cx, lints, &analysis, script);
+    let owner = body_owner(&cx, &analysis, name);
+    let mut ev = bluing_mir::interpret::Evaluator::new(&mut cx, &mut queries);
     let promoted = ev.mir_promoted(owner).expect("the item has MIR");
-    assert!(ev.diagnostics.is_empty(), "{:?}", ev.diagnostics);
+    assert!(ev.q.diagnostics.is_empty(), "{:?}", ev.q.diagnostics);
     drop(ev);
     let mut env = bluing_typeck::BodyEnv::new(&mut cx, owner);
     let mut body = (*promoted.body).clone();
-    bluing_mir::transform::runtime_mir(&mut cx, &mut env, &mut body);
+    bluing_mir::transform::runtime_mir(&mut cx, &mut queries, &mut env, &mut body);
     let printed = bluing_mir::mir::print_body(&body, &mut cx, Some(env.generics()));
-    let problems = bluing_mir::mir::validate(&body, &mut cx, &mut env);
+    let problems = bluing_mir::mir::validate(&body, &mut cx, &mut queries, &mut env);
     assert!(problems.is_empty(), "{problems:#?}\n{printed}");
     printed
 }
@@ -196,25 +209,24 @@ pub fn runtime_mir_of(text: &str, name: &str) -> String {
 /// to, and the memory of the static's own after it.
 pub fn statics_of(text: &str) -> String {
     use bluing_mir::interpret::{Evaluator, GlobalAlloc};
-    let (analysis, graph, script) = analyze(text);
+    let (mut analysis, graph, script) = analyze(text);
+    let lints = std::mem::take(&mut analysis.lint_levels);
     let mut cx = bluing_ty::collect(&analysis, &graph);
-    let results = bluing_typeck::typeck(&mut cx, &analysis.bodies, &[script]);
-    assert!(cx.diagnostics.is_empty(), "{:?}", cx.diagnostics);
-    let mir = built_mir(&mut cx, &analysis, &results);
-    let mut ev = Evaluator::new(&mut cx, &mir, &analysis.lint_levels);
+    let mut queries = check(&mut cx, lints, &analysis, script);
+    let mut ev = Evaluator::new(&mut cx, &mut queries);
     ev.evaluate_crates(&[script]);
-    assert!(ev.diagnostics.is_empty(), "{:?}", ev.diagnostics);
+    assert!(ev.q.diagnostics.is_empty(), "{:?}", ev.q.diagnostics);
     let mut statics: Vec<_> = analysis.hir.statics.iter().collect();
     statics.sort_by_key(|(_, s)| s.loc.range.start());
     let mut out = String::new();
     for (id, s) in statics {
         out.push_str(&format!("== {}\n", s.name));
-        let root = ev.globals.static_alloc(id);
+        let root = ev.q.eval.globals.static_alloc(id);
         let mut own = Vec::new();
-        out.push_str(&render(&ev.globals, root, &mut own, &analysis));
+        out.push_str(&render(&ev.q.eval.globals, root, &mut own, &analysis));
         let mut index = 0;
         while index < own.len() {
-            let line = render(&ev.globals, own[index], &mut own, &analysis);
+            let line = render(&ev.q.eval.globals, own[index], &mut own, &analysis);
             out.push_str(&format!("alloc{index} {line}"));
             index += 1;
         }

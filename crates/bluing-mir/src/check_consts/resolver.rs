@@ -19,7 +19,7 @@ use crate::mir::{
 
 /// The qualifs of what the body returns: of `_0` at the first `return`,
 /// or of any value of the return type if the body never returns.
-pub fn qualifs_in_return_place(ccx: &mut ConstCx<'_, '_, '_>) -> ConstQualifs {
+pub fn qualifs_in_return_place(ccx: &mut ConstCx<'_, '_>) -> ConstQualifs {
     let return_block = ccx
         .body
         .basic_blocks
@@ -40,7 +40,7 @@ pub fn qualifs_in_return_place(ccx: &mut ConstCx<'_, '_, '_>) -> ConstQualifs {
 }
 
 /// Whether `_0` has qualif `Q` before `block`'s terminator.
-fn in_return_place<Q: Qualif>(ccx: &mut ConstCx<'_, '_, '_>, block: BasicBlock) -> bool {
+fn in_return_place<Q: Qualif>(ccx: &mut ConstCx<'_, '_>, block: BasicBlock) -> bool {
     let ret_ty = ccx.body.return_ty();
     if !Q::in_any_value_of_ty(ccx, ret_ty) {
         return false;
@@ -90,7 +90,7 @@ fn join(set: &mut [bool], other: &[bool]) -> bool {
 /// every block starts with nothing but the start block, they are visited
 /// in reverse postorder, and then again while what flows into them
 /// changes.
-fn analyze<Q: Qualif>(ccx: &mut ConstCx<'_, '_, '_>) -> Vec<State> {
+fn analyze<Q: Qualif>(ccx: &mut ConstCx<'_, '_>) -> Vec<State> {
     let body = ccx.body;
     let count = body.local_decls.len();
     let bottom = State {
@@ -142,14 +142,14 @@ fn analyze<Q: Qualif>(ccx: &mut ConstCx<'_, '_, '_>) -> Vec<State> {
 }
 
 /// What a statement or terminator does to the state.
-struct Transfer<'t, 'c, 'a, 'cx, Q> {
-    ccx: &'t mut ConstCx<'c, 'a, 'cx>,
+struct Transfer<'t, 'c, 'cx, Q> {
+    ccx: &'t mut ConstCx<'c, 'cx>,
     state: &'t mut State,
     _qualif: PhantomData<Q>,
 }
 
-impl<'t, 'c, 'a, 'cx, Q: Qualif> Transfer<'t, 'c, 'a, 'cx, Q> {
-    fn new(ccx: &'t mut ConstCx<'c, 'a, 'cx>, state: &'t mut State) -> Self {
+impl<'t, 'c, 'cx, Q: Qualif> Transfer<'t, 'c, 'cx, Q> {
+    fn new(ccx: &'t mut ConstCx<'c, 'cx>, state: &'t mut State) -> Self {
         Transfer {
             ccx,
             state,
@@ -188,7 +188,7 @@ impl<'t, 'c, 'a, 'cx, Q: Qualif> Transfer<'t, 'c, 'a, 'cx, Q> {
     }
 }
 
-impl<Q: Qualif> Visitor for Transfer<'_, '_, '_, '_, Q> {
+impl<Q: Qualif> Visitor for Transfer<'_, '_, '_, Q> {
     fn visit_operand(&mut self, operand: &Operand, location: Location) {
         self.super_operand(operand, location);
         if Q::IS_CLEARED_ON_MOVE
@@ -203,8 +203,7 @@ impl<Q: Qualif> Visitor for Transfer<'_, '_, '_, '_, Q> {
     fn visit_assign(&mut self, place: &Place, rvalue: &Rvalue, location: Location) {
         let qualif = {
             let state = &*self.state;
-            let mut in_local =
-                |_: &mut ConstCx<'_, '_, '_>, local: Local| state.qualif[local.index()];
+            let mut in_local = |_: &mut ConstCx<'_, '_>, local: Local| state.qualif[local.index()];
             qualifs::in_rvalue::<Q>(self.ccx, &mut in_local, rvalue)
         };
         if !place.is_indirect() {
@@ -225,7 +224,7 @@ impl<Q: Qualif> Visitor for Transfer<'_, '_, '_, '_, Q> {
                     BorrowKind::Shared | BorrowKind::Fake(_) => {
                         let ccx = &mut *self.ccx;
                         let ty = place.ty(&ccx.body.local_decls, &mut ccx.cx.interner).ty;
-                        !ccx.env.is_freeze(ccx.cx, ty)
+                        !ccx.env.is_freeze(ccx.cx, ccx.q, ty)
                     }
                 };
                 if may_write {

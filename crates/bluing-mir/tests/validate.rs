@@ -9,8 +9,8 @@ use bluing_mir::mir::{
 #[test]
 fn mismatched_assignments_and_calls_are_found() {
     let text = "pub fn g(x: u8) -> u8 { x } pub fn f(x: u8) -> u8 { let y = x; g(y) }";
-    support::with_mir(text, "f", |cx, env, mir| {
-        assert!(validate(mir, cx, env).is_empty());
+    support::with_mir(text, "f", |cx, queries, env, mir| {
+        assert!(validate(mir, cx, queries, env).is_empty());
         let mut broken = mir.clone();
         // `y = x` with a `bool` instead.
         let bool_ty = cx.interner.bool();
@@ -37,7 +37,7 @@ fn mismatched_assignments_and_calls_are_found() {
                 args.clear();
             }
         }
-        let problems = validate(&broken, cx, env);
+        let problems = validate(&broken, cx, queries, env);
         assert_eq!(problems.len(), 2, "{problems:#?}");
         assert!(problems[0].contains("assignment of type `bool` where `u8` is expected"));
         assert!(problems[1].contains("a call with 0 arguments of a function taking 1"));

@@ -12,6 +12,7 @@
 //! terminators and operators do (`step`, `terminator`, `operator`,
 //! `cast`, `discriminant`), and the final value (`intern`, `validity`).
 
+mod anon;
 mod bodies;
 mod cast;
 mod counter;
@@ -29,7 +30,6 @@ mod util;
 mod validity;
 mod value;
 
-use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use rustc_hash::FxHashMap;
@@ -37,13 +37,12 @@ use rustc_hash::FxHashMap;
 use bluing_base::{Code, Diagnostic, FileId, TextRange};
 use bluing_hir::body::BodyOwner;
 use bluing_hir::hir::Container;
-use bluing_hir::lint::LintLevels;
-use bluing_hir::{ConstId, CrateId, StaticId};
+use bluing_hir::{AnonConstId, ConstId, CrateId, StaticId};
 use bluing_ty::TyCx;
 use bluing_ty::ty::{Substs, Ty};
 use bluing_typeck::BodyEnv;
 
-use crate::check_consts::QualifCx;
+use crate::Queries;
 use crate::mir::{Body, ConstantValue, Promoted};
 pub use bodies::MirUnavailable;
 pub use error::{EvalError, EvalResult};
@@ -70,23 +69,15 @@ enum State<T> {
     Done(Option<T>),
 }
 
-/// What evaluations share: the program's MIR (each body promoted when
-/// first needed), global memory, the constants and statics evaluated so
-/// far, and the problems found.
-pub struct Evaluator<'e, 'cx> {
-    pub cx: &'e mut TyCx<'cx>,
-    /// Every body's MIR, built and simplified, before promotion.
-    built: &'e BTreeMap<BodyOwner, Body>,
+/// What evaluations share and keep: each body's MIR after promotion,
+/// global memory, and the constants and statics evaluated so far.
+#[derive(Default)]
+pub struct EvalState {
     /// Each body after promotion (rustc's `mir_promoted`).
     mir: FxHashMap<BodyOwner, bodies::Promotion>,
-    /// Const checking of constant contexts, which promotion asks about.
-    pub(crate) qualifs: QualifCx<'e>,
-    lints: &'e LintLevels,
-    /// The environment of code without where clauses, where everything
-    /// evaluated is.
-    env: BodyEnv,
     pub globals: Globals,
     consts: FxHashMap<(ConstId, Substs), State<ConstValue>>,
+    anon_consts: FxHashMap<AnonConstId, State<ConstValue>>,
     statics: FxHashMap<StaticId, State<AllocId>>,
     promoteds: FxHashMap<(BodyOwner, Promoted, Substs), State<ConstValue>>,
     /// The blocks of each body where the step counter counts.
@@ -95,17 +86,20 @@ pub struct Evaluator<'e, 'cx> {
     /// interpreter asks for the same ones at every step.
     monomorphized: FxHashMap<(Ty, Substs), Ty>,
     layouts: FxHashMap<Ty, Rc<bluing_ty::layout::Layout>>,
-    pub diagnostics: Vec<Diagnostic>,
+}
+
+/// Constant evaluation at work: the types, what is computed per body and
+/// kept between evaluations (`q`, with the evaluator's state), and the
+/// environment of code without where clauses, where everything evaluated
+/// is.
+pub struct Evaluator<'e, 'cx> {
+    pub cx: &'e mut TyCx<'cx>,
+    pub q: &'e mut Queries,
+    env: BodyEnv,
 }
 
 impl<'e, 'cx> Evaluator<'e, 'cx> {
-    /// An evaluator of the program whose bodies' MIR is `built` (simplified
-    /// once built, as rustc's `mir_built`).
-    pub fn new(
-        cx: &'e mut TyCx<'cx>,
-        built: &'e BTreeMap<BodyOwner, Body>,
-        lints: &'e LintLevels,
-    ) -> Self {
+    pub fn new(cx: &'e mut TyCx<'cx>, q: &'e mut Queries) -> Self {
         // Evaluated code has no parameters or where clauses; the module
         // only matters to coherence, which evaluation does not ask about.
         let (root, _) = cx
@@ -115,22 +109,14 @@ impl<'e, 'cx> Evaluator<'e, 'cx> {
             .next()
             .expect("a crate has a root module");
         let env = BodyEnv::for_module(cx, root);
-        Evaluator {
-            cx,
-            built,
-            mir: FxHashMap::default(),
-            qualifs: QualifCx::new(built),
-            lints,
-            env,
-            globals: Globals::default(),
-            consts: FxHashMap::default(),
-            statics: FxHashMap::default(),
-            promoteds: FxHashMap::default(),
-            counters: FxHashMap::default(),
-            monomorphized: FxHashMap::default(),
-            layouts: FxHashMap::default(),
-            diagnostics: Vec::new(),
-        }
+        Evaluator { cx, q, env }
+    }
+
+    /// An evaluator in `env`: a repeat count's, which is evaluated with
+    /// its function's parameters and where clauses (rustc's
+    /// `TypingEnv::post_analysis` of the constant).
+    pub(crate) fn with_env(cx: &'e mut TyCx<'cx>, q: &'e mut Queries, env: BodyEnv) -> Self {
+        Evaluator { cx, q, env }
     }
 
     /// Evaluates what rustc evaluates in `crates`: free constants,
@@ -142,19 +128,19 @@ impl<'e, 'cx> Evaluator<'e, 'cx> {
         for (id, c) in hir.consts.iter() {
             if let Container::Module(module) = c.container
                 && in_crates(module)
-                && self.built.contains_key(&BodyOwner::Const(id))
+                && self.q.mir_built(self.cx, BodyOwner::Const(id)).is_ok()
             {
                 let substs = self.cx.interner.substs(Vec::new());
                 let _ = self.eval_const(id, substs);
             }
         }
         for (id, s) in hir.statics.iter() {
-            if in_crates(s.module) && self.built.contains_key(&BodyOwner::Static(id)) {
+            if in_crates(s.module) && self.q.mir_built(self.cx, BodyOwner::Static(id)).is_ok() {
                 let _ = self.eval_static(id);
             }
         }
-        let built = self.built;
-        for &owner in built.keys() {
+        let bodies = self.cx.bodies;
+        for &owner in bodies.keys() {
             let Ok(mir) = self.mir_promoted(owner) else {
                 continue;
             };
@@ -183,7 +169,7 @@ impl<'e, 'cx> Evaluator<'e, 'cx> {
     /// The value of constant `id` for `substs`, evaluated once; a trait's
     /// constant is the impl's that proves the trait for `substs`.
     pub fn eval_const(&mut self, id: ConstId, substs: Substs) -> EvalResult<ConstValue> {
-        let Some((id, substs)) = self.env.resolve_assoc_const(self.cx, id, substs) else {
+        let Some((id, substs)) = self.env.resolve_assoc_const(self.cx, self.q, id, substs) else {
             let what = "an associated constant no impl gives".to_owned();
             let failure = Failure {
                 error: EvalError::NotYetSupported(what),
@@ -192,7 +178,7 @@ impl<'e, 'cx> Evaluator<'e, 'cx> {
             self.finish::<()>(BodyOwner::Const(id), Err(failure));
             return Err(EvalError::ErroneousConstant);
         };
-        match self.consts.get(&(id, substs)) {
+        match self.q.eval.consts.get(&(id, substs)) {
             Some(State::Done(value)) => return value.ok_or(EvalError::ErroneousConstant),
             Some(State::InProgress) => {
                 let name = self.cx.hir.consts[id]
@@ -203,16 +189,16 @@ impl<'e, 'cx> Evaluator<'e, 'cx> {
             }
             None => {}
         }
-        self.consts.insert((id, substs), State::InProgress);
+        self.q.eval.consts.insert((id, substs), State::InProgress);
         let result = frame::Interp::evaluate_const(self, id, substs);
         let value = self.finish(BodyOwner::Const(id), result);
-        self.consts.insert((id, substs), State::Done(value));
+        self.q.eval.consts.insert((id, substs), State::Done(value));
         value.ok_or(EvalError::ErroneousConstant)
     }
 
     /// The memory of static `id`, evaluated once.
     pub fn eval_static(&mut self, id: StaticId) -> EvalResult<AllocId> {
-        match self.statics.get(&id) {
+        match self.q.eval.statics.get(&id) {
             Some(State::Done(alloc)) => return alloc.ok_or(EvalError::ErroneousConstant),
             Some(State::InProgress) => {
                 let name = self.cx.hir.statics[id].name.to_string();
@@ -220,10 +206,10 @@ impl<'e, 'cx> Evaluator<'e, 'cx> {
             }
             None => {}
         }
-        self.statics.insert(id, State::InProgress);
+        self.q.eval.statics.insert(id, State::InProgress);
         let result = frame::Interp::evaluate_static(self, id);
         let alloc = self.finish(BodyOwner::Static(id), result);
-        self.statics.insert(id, State::Done(alloc));
+        self.q.eval.statics.insert(id, State::Done(alloc));
         alloc.ok_or(EvalError::ErroneousConstant)
     }
 
@@ -236,7 +222,7 @@ impl<'e, 'cx> Evaluator<'e, 'cx> {
         substs: Substs,
     ) -> EvalResult<ConstValue> {
         let key = (owner, index, substs);
-        match self.promoteds.get(&key) {
+        match self.q.eval.promoteds.get(&key) {
             Some(State::Done(value)) => return value.ok_or(EvalError::ErroneousConstant),
             Some(State::InProgress) => {
                 let name = crate::check_consts::owner_name(self.cx, owner);
@@ -244,22 +230,24 @@ impl<'e, 'cx> Evaluator<'e, 'cx> {
             }
             None => {}
         }
-        self.promoteds.insert(key, State::InProgress);
+        self.q.eval.promoteds.insert(key, State::InProgress);
         let result = frame::Interp::evaluate_promoted(self, owner, index, substs);
         let value = self.finish(owner, result);
-        self.promoteds.insert(key, State::Done(value));
+        self.q.eval.promoteds.insert(key, State::Done(value));
         value.ok_or(EvalError::ErroneousConstant)
     }
 
     /// Whether const checking found errors in `owner`'s body.
     pub(crate) fn is_tainted(&self, owner: BodyOwner) -> bool {
-        self.qualifs.tainted.contains(&owner)
+        self.q.qualifs.tainted.contains(&owner)
     }
 
     /// Whether some constant promoted out of `owner`'s body was evaluated
     /// (so rustc made the promoted bodies' runtime MIR).
     pub(crate) fn promoted_evaluated(&self, owner: BodyOwner) -> bool {
-        self.promoteds
+        self.q
+            .eval
+            .promoteds
             .keys()
             .any(|&(promoted_owner, ..)| promoted_owner == owner)
     }
@@ -272,7 +260,7 @@ impl<'e, 'cx> Evaluator<'e, 'cx> {
             ConstantValue::Scalar(bits) => Some(bits),
             ConstantValue::Unevaluated { id, substs } if !has_params(self.cx, substs) => {
                 let value = self.eval_const(id, substs).ok()?;
-                self.globals.read_scalar_bits(value.alloc)
+                self.q.eval.globals.read_scalar_bits(value.alloc)
             }
             _ => None,
         }
@@ -281,7 +269,7 @@ impl<'e, 'cx> Evaluator<'e, 'cx> {
     /// The size of a scalar of type `ty`.
     pub(crate) fn scalar_size(&mut self, ty: Ty) -> u64 {
         self.env
-            .layout_of(self.cx, ty)
+            .layout_of(self.cx, self.q, ty)
             .expect("a scalar's layout is known")
             .size
     }
@@ -296,7 +284,7 @@ impl<'e, 'cx> Evaluator<'e, 'cx> {
                     EvalError::ErroneousConstant | EvalError::StoppedByLint => {}
                     EvalError::Cycle(_) => {
                         let (file, range) = at.unwrap_or_else(|| self.owner_loc(owner));
-                        self.diagnostics.push(Diagnostic::new(
+                        self.q.diagnostics.push(Diagnostic::new(
                             file,
                             range,
                             Code::Cycle,
@@ -309,7 +297,7 @@ impl<'e, 'cx> Evaluator<'e, 'cx> {
                             EvalError::NotYetSupported(_) => Code::NotYetSupported,
                             _ => Code::ConstEval,
                         };
-                        self.diagnostics.push(Diagnostic::new(
+                        self.q.diagnostics.push(Diagnostic::new(
                             file,
                             range,
                             code,
@@ -327,7 +315,9 @@ impl<'e, 'cx> Evaluator<'e, 'cx> {
     }
 
     fn counters(&mut self, owner: BodyOwner, body: &Body) -> Rc<Vec<bool>> {
-        self.counters
+        self.q
+            .eval
+            .counters
             .entry((owner, body.promoted))
             .or_insert_with(|| Rc::new(counter::counter_blocks(body)))
             .clone()
@@ -357,21 +347,28 @@ pub struct Failure {
 
 /// Whether `substs` mention generic parameters.
 fn has_params(cx: &TyCx<'_>, substs: Substs) -> bool {
-    use bluing_ty::ty::{Const, GenericArg, TyKind};
+    use bluing_ty::ty::{Const, GenericArg};
     cx.interner.args(substs).iter().any(|arg| match *arg {
-        GenericArg::Ty(ty) => {
-            let mut found = false;
-            bluing_typeck::visit_ty(&cx.interner, ty, &mut |kind| {
-                if matches!(
-                    kind,
-                    TyKind::Param(_) | TyKind::Alias(_) | TyKind::Array(_, Const::Param(_))
-                ) {
-                    found = true;
-                }
-            });
-            found
-        }
-        GenericArg::Const(Const::Param(_)) => true,
+        GenericArg::Ty(ty) => ty_has_params(cx, ty),
+        GenericArg::Const(Const::Param(_) | Const::Unevaluated(_)) => true,
         _ => false,
     })
+}
+
+/// Whether `ty` depends on generic parameters (a constant in it not
+/// evaluated depends on them).
+pub(crate) fn ty_has_params(cx: &TyCx<'_>, ty: Ty) -> bool {
+    use bluing_ty::ty::{Const, TyKind};
+    let mut found = false;
+    bluing_typeck::visit_ty(&cx.interner, ty, &mut |kind| {
+        if matches!(
+            kind,
+            TyKind::Param(_)
+                | TyKind::Alias(_)
+                | TyKind::Array(_, Const::Param(_) | Const::Unevaluated(_))
+        ) {
+            found = true;
+        }
+    });
+    found
 }

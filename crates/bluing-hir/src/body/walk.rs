@@ -64,10 +64,7 @@ impl Body {
                 base.iter().for_each(|&e| f(e));
             }
             Expr::Tuple(elements) | Expr::Array(elements) => elements.iter().for_each(|&e| f(e)),
-            Expr::Repeat { value, count } => {
-                f(*value);
-                f(*count);
-            }
+            Expr::Repeat { value, .. } => f(*value),
             Expr::Index { base, index } => {
                 f(*base);
                 f(*index);

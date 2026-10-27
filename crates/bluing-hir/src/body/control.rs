@@ -101,7 +101,7 @@ impl Lowerer<'_, '_> {
             self.unsupported(range, "`super let` statements");
             return None;
         }
-        let ty = stmt.ty().map(|ty| self.types().ty(&ty));
+        let ty = stmt.ty().map(|ty| self.with_types(|types| types.ty(&ty)));
         // The initializer and the `else` block cannot see the bindings the
         // pattern introduces.
         let init = stmt.initializer().map(|init| self.expr(Some(init)));

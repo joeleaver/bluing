@@ -151,7 +151,7 @@ impl TyCx<'_> {
                 let len = match len {
                     Some(len) => {
                         let usize_ty = self.usize_ty();
-                        self.lower_const_expr(cx, len, usize_ty)
+                        self.lower_const_expr(len, usize_ty)
                     }
                     None => crate::ty::Const::Error,
                 };
@@ -339,21 +339,23 @@ impl TyCx<'_> {
             }
             Res::SelfTy(self_ty) => {
                 no_args(self, "`Self`");
-                match self_ty {
+                let ty = match self_ty {
                     SelfTyOf::Struct(id) => {
                         let substs = self.identity_substs(GenericOwner::Struct(id));
-                        TyKind::Adt(AdtId::Struct(id), substs)
+                        self.interner.intern(TyKind::Adt(AdtId::Struct(id), substs))
                     }
                     SelfTyOf::Enum(id) => {
                         let substs = self.identity_substs(GenericOwner::Enum(id));
-                        TyKind::Adt(AdtId::Enum(id), substs)
+                        self.interner.intern(TyKind::Adt(AdtId::Enum(id), substs))
                     }
-                    SelfTyOf::Impl(id) => {
-                        return cx.self_ty.unwrap_or_else(|| self.impl_self_ty(id));
-                    }
+                    SelfTyOf::Impl(id) => cx.self_ty.unwrap_or_else(|| self.impl_self_ty(id)),
                     // A trait's `Self` is its implicit first parameter.
-                    SelfTyOf::Trait(_) => TyKind::Param(ParamIndex(0)),
-                }
+                    SelfTyOf::Trait(_) => self.interner.intern(TyKind::Param(ParamIndex(0))),
+                };
+                return match cx.paths {
+                    PathSource::Body(body) => self.self_ty_in(body, cx.file, path.range, ty),
+                    _ => ty,
+                };
             }
             Res::GenericParam(id) => {
                 no_args(self, "a type parameter");

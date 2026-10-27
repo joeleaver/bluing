@@ -7,8 +7,8 @@
 mod rvalue;
 
 use bluing_hir::resolve::FieldOwner;
-use bluing_ty::TyCx;
 use bluing_ty::ty::{AdtId, Const, FnSig, Ty, TyKind};
+use bluing_ty::{ConstEval, TyCx};
 use bluing_typeck::BodyEnv;
 
 use super::{
@@ -17,10 +17,16 @@ use super::{
 };
 
 /// The problems found in `body`, for code in `env`'s body.
-pub fn validate(body: &Body, cx: &mut TyCx<'_>, env: &mut BodyEnv) -> Vec<String> {
+pub fn validate(
+    body: &Body,
+    cx: &mut TyCx<'_>,
+    consts: &mut dyn ConstEval,
+    env: &mut BodyEnv,
+) -> Vec<String> {
     let mut validator = Validator {
         body,
         cx,
+        consts,
         env,
         problems: Vec::new(),
         location: String::new(),
@@ -32,6 +38,7 @@ pub fn validate(body: &Body, cx: &mut TyCx<'_>, env: &mut BodyEnv) -> Vec<String
 struct Validator<'v, 'cx> {
     body: &'v Body,
     cx: &'v mut TyCx<'cx>,
+    consts: &'v mut dyn ConstEval,
     env: &'v mut BodyEnv,
     problems: Vec<String>,
     /// Where the check is, for messages.
@@ -247,7 +254,10 @@ impl Validator<'_, '_> {
             return;
         };
         let (inputs, output) = match self.cx.interner.kind(func_ty).clone() {
-            TyKind::FnDef(callable, substs) => self.env.callable_sig(self.cx, callable, substs),
+            TyKind::FnDef(callable, substs) => {
+                self.env
+                    .callable_sig(self.cx, self.consts, callable, substs)
+            }
             TyKind::FnPtr(sig) => sig_tys(self.cx, sig),
             other => {
                 self.fail(format!("a call of {other:?}"));
@@ -290,8 +300,8 @@ impl Validator<'_, '_> {
         if expected == actual {
             return;
         }
-        let expected_normalized = self.env.normalize(self.cx, expected);
-        let actual_normalized = self.env.normalize(self.cx, actual);
+        let expected_normalized = self.env.normalize(self.cx, self.consts, expected);
+        let actual_normalized = self.env.normalize(self.cx, self.consts, actual);
         if expected_normalized != actual_normalized {
             let generics = self.env.generics();
             let message = format!(
@@ -370,13 +380,17 @@ impl Validator<'_, '_> {
             (TyKind::Tuple(list), None) => self.cx.interner.tys(list).get(index).copied(),
             (TyKind::Adt(AdtId::Struct(id), substs), None) => {
                 let owner = FieldOwner::Struct(id);
-                (index < bluing_typeck::field_count(self.cx.hir, owner))
-                    .then(|| self.env.field_ty(self.cx, owner, index, substs))
+                (index < bluing_typeck::field_count(self.cx.hir, owner)).then(|| {
+                    self.env
+                        .field_ty(self.cx, self.consts, owner, index, substs)
+                })
             }
             (TyKind::Adt(AdtId::Enum(_), substs), Some(variant)) => {
                 let owner = FieldOwner::Variant(variant);
-                (index < bluing_typeck::field_count(self.cx.hir, owner))
-                    .then(|| self.env.field_ty(self.cx, owner, index, substs))
+                (index < bluing_typeck::field_count(self.cx.hir, owner)).then(|| {
+                    self.env
+                        .field_ty(self.cx, self.consts, owner, index, substs)
+                })
             }
             _ => None,
         };

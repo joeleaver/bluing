@@ -4,7 +4,7 @@ use bluing_hir::hir::AssocItem;
 use bluing_ty::TraitRef;
 use bluing_ty::fold::{TyFolder, super_fold_ty};
 use bluing_ty::predicates::{Predicate, Projection};
-use bluing_ty::ty::{AliasTy, InferTy, Interner, Ty, TyKind};
+use bluing_ty::ty::{AliasTy, Const, InferTy, Interner, Ty, TyKind};
 
 use super::select::{Candidate, Pick};
 use super::{RECURSION_LIMIT, Selection, Solver};
@@ -114,6 +114,15 @@ impl Solver<'_, '_> {
         (ty, folder.nested)
     }
 
+    /// `value` evaluated if it is an anonymous constant, as rustc's
+    /// normalizer evaluates them.
+    pub fn normalize_const(&mut self, value: Const) -> Const {
+        match value {
+            Const::Unevaluated(id) => self.consts.eval_anon_const(self.cx, id),
+            _ => value,
+        }
+    }
+
     /// `trait_ref` with the associated types in its arguments normalized.
     pub(super) fn normalize_trait_ref(
         &mut self,
@@ -183,6 +192,10 @@ struct Normalizer<'n, 's, 'a> {
 impl TyFolder for Normalizer<'_, '_, '_> {
     fn interner(&mut self) -> &mut Interner {
         &mut self.solver.cx.interner
+    }
+
+    fn fold_const(&mut self, value: Const) -> Const {
+        self.solver.normalize_const(value)
     }
 
     fn fold_ty(&mut self, ty: Ty) -> Ty {

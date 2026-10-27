@@ -78,7 +78,18 @@ impl<'i, 'e, 'cx> Interp<'i, 'e, 'cx> {
         id: ConstId,
         substs: Substs,
     ) -> Result<ConstValue, Failure> {
-        let owner = BodyOwner::Const(id);
+        let ty = ev.cx.items.const_tys[id];
+        Interp::evaluate_const_body(ev, BodyOwner::Const(id), ty, substs)
+    }
+
+    /// Evaluates the body of constant `owner`, of type `ty` (before
+    /// substituting `substs`).
+    pub fn evaluate_const_body(
+        ev: &'i mut Evaluator<'e, 'cx>,
+        owner: BodyOwner,
+        ty: Ty,
+        substs: Substs,
+    ) -> Result<ConstValue, Failure> {
         let mir = ev
             .evaluable_mir(owner, |_| {
                 "evaluating a constant of another crate".to_owned()
@@ -86,7 +97,6 @@ impl<'i, 'e, 'cx> Interp<'i, 'e, 'cx> {
             .map_err(|error| Failure { error, at: None })?;
         let mut interp = Interp::new(ev);
         let result = (|| {
-            let ty = interp.ev.cx.items.const_tys[id];
             let ty = interp.monomorphize_with(ty, substs);
             let ret = interp.allocate(ty)?;
             interp.push_frame(
@@ -112,7 +122,7 @@ impl<'i, 'e, 'cx> Interp<'i, 'e, 'cx> {
         let mir = ev
             .evaluable_mir(owner, |_| "evaluating a static of another crate".to_owned())
             .map_err(|error| Failure { error, at: None })?;
-        let alloc = ev.globals.static_alloc(id);
+        let alloc = ev.q.eval.globals.static_alloc(id);
         let is_mut = ev.cx.hir.statics[id].is_mut;
         let mut interp = Interp::new(ev);
         interp.static_root = Some(alloc);
@@ -255,6 +265,7 @@ impl<'i, 'e, 'cx> Interp<'i, 'e, 'cx> {
             let (file, range) = self.frame_location(self.frame());
             let level = self
                 .ev
+                .q
                 .lints
                 .level_at(Lint::LongRunningConstEval, node.0, node.1);
             let mut lint = Diagnostic::lint(
@@ -264,7 +275,7 @@ impl<'i, 'e, 'cx> Interp<'i, 'e, 'cx> {
                 "constant evaluation is taking a long time",
             );
             lint.lint_node = Some(node);
-            self.ev.diagnostics.push(lint);
+            self.ev.q.diagnostics.push(lint);
             if level >= Level::Deny {
                 return Err(EvalError::StoppedByLint);
             }
@@ -277,7 +288,7 @@ impl<'i, 'e, 'cx> Interp<'i, 'e, 'cx> {
                 "constant evaluation is taking a long time",
             );
             warning.severity = Severity::Warning;
-            self.ev.diagnostics.push(warning);
+            self.ev.q.diagnostics.push(warning);
         }
         Ok(())
     }
@@ -297,39 +308,48 @@ impl<'i, 'e, 'cx> Interp<'i, 'e, 'cx> {
     }
 
     pub fn monomorphize_with(&mut self, ty: Ty, substs: Substs) -> Ty {
-        if let Some(&done) = self.ev.monomorphized.get(&(ty, substs)) {
+        if let Some(&done) = self.ev.q.eval.monomorphized.get(&(ty, substs)) {
             return done;
         }
         let substituted = bluing_ty::fold::subst(&mut self.ev.cx.interner, ty, substs);
-        let done = self.ev.env.normalize(self.ev.cx, substituted);
-        self.ev.monomorphized.insert((ty, substs), done);
+        let done = self.ev.env.normalize(self.ev.cx, self.ev.q, substituted);
+        // A type with parameters is normalized in the evaluation's
+        // environment, which another evaluation's may not be.
+        if !super::ty_has_params(self.ev.cx, done) {
+            self.ev.q.eval.monomorphized.insert((ty, substs), done);
+        }
         done
     }
 
     pub fn layout_of(&mut self, ty: Ty) -> EvalResult<Rc<Layout>> {
-        if let Some(layout) = self.ev.layouts.get(&ty) {
+        if let Some(layout) = self.ev.q.eval.layouts.get(&ty) {
             return Ok(layout.clone());
         }
-        let layout = self
-            .ev
-            .env
-            .layout_of(self.ev.cx, ty)
-            .map_err(|error| match error {
-                bluing_ty::layout::LayoutError::SizeOverflow(ty) => {
-                    EvalError::SizeOverflow(self.ev.cx.display(ty, None))
-                }
-                _ => EvalError::NotYetSupported(format!(
-                    "evaluating a value of type `{}`",
-                    self.ev.cx.display(ty, None)
-                )),
-            })?;
-        self.ev.layouts.insert(ty, layout.clone());
+        let generic = super::ty_has_params(self.ev.cx, ty);
+        let layout =
+            self.ev
+                .env
+                .layout_of(self.ev.cx, self.ev.q, ty)
+                .map_err(|error| match error {
+                    bluing_ty::layout::LayoutError::SizeOverflow(ty) => {
+                        EvalError::SizeOverflow(self.ev.cx.display(ty, None))
+                    }
+                    // rustc's `LayoutError::TooGeneric`.
+                    bluing_ty::layout::LayoutError::Unknown(_) if generic => EvalError::TooGeneric,
+                    _ => EvalError::NotYetSupported(format!(
+                        "evaluating a value of type `{}`",
+                        self.ev.cx.display(ty, None)
+                    )),
+                })?;
+        if !generic {
+            self.ev.q.eval.layouts.insert(ty, layout.clone());
+        }
         Ok(layout)
     }
 
     /// New local memory for a value of `ty`.
     pub fn allocate(&mut self, ty: Ty) -> EvalResult<Place> {
-        let id = self.ev.globals.fresh_id();
+        let id = self.ev.q.eval.globals.fresh_id();
         self.allocate_as(ty, id)
     }
 

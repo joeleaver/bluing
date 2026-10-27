@@ -5,10 +5,10 @@ use bluing_base::lint::Lint;
 use bluing_base::{Code, Diagnostic, TextRange};
 use bluing_hir::body::{Body, BreakTarget, ExprId, LocalId};
 use bluing_hir::{GenericOwner, ModuleId};
-use bluing_ty::TyCx;
 use bluing_ty::generics::{Generics, generics_of};
 use bluing_ty::predicates::Predicate;
 use bluing_ty::ty::{Substs, Ty, TyKind};
+use bluing_ty::{ConstEval, TyCx};
 
 use crate::coerce::CoerceMany;
 use crate::infer::InferCtxt;
@@ -44,6 +44,8 @@ pub struct Breakable {
 
 pub struct FnCtxt<'cx, 'a> {
     pub cx: &'cx mut TyCx<'a>,
+    /// Evaluates the anonymous constants in the body's types.
+    pub consts: &'cx mut dyn ConstEval,
     pub body: &'cx Body,
     /// The module the body is in, for visibility.
     pub module: ModuleId,
@@ -87,9 +89,9 @@ pub struct FnCtxt<'cx, 'a> {
 }
 
 impl<'cx, 'a> FnCtxt<'cx, 'a> {
-    pub fn new(cx: &'cx mut TyCx<'a>, body: &'cx Body) -> Self {
+    pub fn new(cx: &'cx mut TyCx<'a>, consts: &'cx mut dyn ConstEval, body: &'cx Body) -> Self {
         let hir = cx.hir;
-        let (module, generic_owner) = crate::facts::body_context(hir, body.owner);
+        let (module, generic_owner) = crate::facts::body_context(cx, body.owner);
         let generics = match generic_owner {
             Some(owner) => generics_of(hir, owner),
             None => Generics::default(),
@@ -101,6 +103,7 @@ impl<'cx, 'a> FnCtxt<'cx, 'a> {
         let reported_before = cx.diagnostics.len();
         FnCtxt {
             cx,
+            consts,
             body,
             module,
             generics,
@@ -123,11 +126,29 @@ impl<'cx, 'a> FnCtxt<'cx, 'a> {
         }
     }
 
+    /// Whether checking the body reported errors (or errors of the bodies
+    /// evaluating its constants checked, which make its types errors), or
+    /// left types that are errors.
+    pub fn has_errors(&self) -> bool {
+        let reported = self.cx.diagnostics[self.reported_before..]
+            .iter()
+            .any(bluing_base::Diagnostic::is_error);
+        let results = &self.results;
+        let tys = (results.expr_tys.values())
+            .chain(results.pat_tys.values())
+            .chain(results.local_tys.values());
+        reported
+            || tys
+                .copied()
+                .any(|ty| crate::traits::references_error(self.cx, ty))
+    }
+
     /// The trait solver, working on this body's inference variables.
     pub fn solver(&mut self) -> Solver<'_, 'a> {
         let crate_id = self.cx.hir.modules[self.module].krate;
         Solver {
             cx: self.cx,
+            consts: self.consts,
             infer: &mut self.infer,
             param_env: &self.param_env,
             generics: &self.generics,

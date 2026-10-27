@@ -143,7 +143,7 @@ impl ConstPropagator<'_, '_, '_, '_> {
                 Immediate::Scalar(Scalar::Ptr(self.interp.global_bytes(bytes.clone())))
             }
             &ConstantValue::StaticRef(id) => {
-                let alloc = self.interp.ev.globals.static_alloc(id);
+                let alloc = self.interp.ev.q.eval.globals.static_alloc(id);
                 Immediate::Scalar(Scalar::Ptr(Pointer::new(Provenance::new(alloc), 0)))
             }
             &ConstantValue::Unevaluated { id, substs } => {

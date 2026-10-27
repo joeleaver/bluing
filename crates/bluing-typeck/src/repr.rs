@@ -9,17 +9,17 @@ use bluing_base::{Code, Diagnostic, TextRange};
 use bluing_hir::hir::{Fields, RawVisibility, Repr};
 use bluing_hir::resolve::FieldOwner;
 use bluing_hir::{CrateId, GenericOwner, ModuleId};
-use bluing_ty::TyCx;
 use bluing_ty::ty::{AdtId, Ty, TyKind};
+use bluing_ty::{ConstEval, TyCx};
 
 use crate::facts::{BodyEnv, adt_field_owners, field_count};
 
-pub fn check(cx: &mut TyCx<'_>, crates: &[CrateId]) {
+pub fn check(cx: &mut TyCx<'_>, consts: &mut dyn ConstEval, crates: &[CrateId]) {
     let hir = cx.hir;
     for (id, s) in hir.structs.iter() {
         if crates.contains(&hir.modules[s.module].krate) && s.repr.transparent {
             let owner = GenericOwner::Struct(id);
-            check_transparent(cx, AdtId::Struct(id), owner, s.module, s.loc);
+            check_transparent(cx, consts, AdtId::Struct(id), owner, s.module, s.loc);
         }
     }
     for (id, e) in hir.enums.iter() {
@@ -45,13 +45,14 @@ pub fn check(cx: &mut TyCx<'_>, crates: &[CrateId]) {
             push(cx, e.loc.file, e.loc.range, message);
         } else if transparent {
             let owner = GenericOwner::Enum(id);
-            check_transparent(cx, AdtId::Enum(id), owner, e.module, e.loc);
+            check_transparent(cx, consts, AdtId::Enum(id), owner, e.module, e.loc);
         }
     }
 }
 
 fn check_transparent(
     cx: &mut TyCx<'_>,
+    consts: &mut dyn ConstEval,
     adt: AdtId,
     owner: GenericOwner,
     module: ModuleId,
@@ -62,10 +63,12 @@ fn check_transparent(
     let field_owner = adt_field_owners(cx.hir, adt)[0];
     let mut non_trivial = 0;
     for index in 0..field_count(cx.hir, field_owner) {
-        let ty = env.field_ty(cx, field_owner, index, identity);
-        let zst = env.layout_of(cx, ty).is_ok_and(|layout| layout.is_1zst());
+        let ty = env.field_ty(cx, consts, field_owner, index, identity);
+        let zst = env
+            .layout_of(cx, consts, ty)
+            .is_ok_and(|layout| layout.is_1zst());
         let krate = cx.hir.modules[module].krate;
-        if !zst || unsuited(cx, &mut env, ty, krate) {
+        if !zst || unsuited(cx, consts, &mut env, ty, krate) {
             non_trivial += 1;
         }
     }
@@ -83,14 +86,21 @@ fn check_transparent(
 
 /// Whether `ty` holds a `repr(C)` type, or a type of another crate with
 /// private fields.
-fn unsuited(cx: &mut TyCx<'_>, env: &mut BodyEnv, ty: Ty, krate: CrateId) -> bool {
-    let ty = env.normalize(cx, ty);
+fn unsuited(
+    cx: &mut TyCx<'_>,
+    consts: &mut dyn ConstEval,
+    env: &mut BodyEnv,
+    ty: Ty,
+    krate: CrateId,
+) -> bool {
+    let ty = env.normalize(cx, consts, ty);
     match cx.interner.kind(ty).clone() {
         TyKind::Tuple(list) => {
             let tys = cx.interner.tys(list).to_vec();
-            tys.into_iter().any(|ty| unsuited(cx, env, ty, krate))
+            tys.into_iter()
+                .any(|ty| unsuited(cx, consts, env, ty, krate))
         }
-        TyKind::Array(element, _) => unsuited(cx, env, element, krate),
+        TyKind::Array(element, _) => unsuited(cx, consts, env, element, krate),
         TyKind::Adt(adt, substs) => {
             let hir = cx.hir;
             let (repr, module) = match adt {
@@ -109,8 +119,8 @@ fn unsuited(cx: &mut TyCx<'_>, env: &mut BodyEnv, ty: Ty, krate: CrateId) -> boo
             }
             owners.into_iter().any(|owner| {
                 (0..field_count(cx.hir, owner)).any(|index| {
-                    let field = env.field_ty(cx, owner, index, substs);
-                    unsuited(cx, env, field, krate)
+                    let field = env.field_ty(cx, consts, owner, index, substs);
+                    unsuited(cx, consts, env, field, krate)
                 })
             })
         }

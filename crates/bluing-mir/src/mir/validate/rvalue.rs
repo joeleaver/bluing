@@ -229,7 +229,9 @@ impl Validator<'_, '_> {
                     self.fail(format!("{} fields for {count}", tys.len()));
                 } else {
                     for (index, ty) in tys.into_iter().enumerate() {
-                        let field = self.env.field_ty(self.cx, owner, index, *substs);
+                        let field = self
+                            .env
+                            .field_ty(self.cx, self.consts, owner, index, *substs);
                         self.expect_same(field, ty, "field");
                     }
                 }

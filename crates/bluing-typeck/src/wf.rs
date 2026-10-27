@@ -9,24 +9,24 @@ use bluing_base::{Code, Diagnostic, FileId, TextRange};
 use bluing_hir::hir::Fields;
 use bluing_hir::resolve::FieldOwner;
 use bluing_hir::{GenericOwner, StaticId};
-use bluing_ty::TyCx;
 use bluing_ty::fold::{EraseRegions, TyFolder};
 use bluing_ty::generics::generics_of;
 use bluing_ty::predicates::Predicate;
 use bluing_ty::ty::{AdtId, GenericArg, Ty, TyKind};
+use bluing_ty::{ConstEval, TyCx};
 
 use crate::infer::InferCtxt;
 use crate::traits::{Fulfillment, Obligation, Solver, param_env, wf_obligations};
 
 /// Checks every item outside bodies.
-pub fn check_items(cx: &mut TyCx<'_>, crates: &[bluing_hir::CrateId]) {
+pub fn check_items(cx: &mut TyCx<'_>, consts: &mut dyn ConstEval, crates: &[bluing_hir::CrateId]) {
     let hir = cx.hir;
     let checked = |module: bluing_hir::ModuleId| crates.contains(&hir.modules[module].krate);
     for (id, s) in hir.structs.iter().filter(|(_, s)| checked(s.module)) {
         let owner = FieldOwner::Struct(id);
         let tys = cx.items.fields[&owner].clone();
         let ranges = field_ranges(&s.fields);
-        let mut wf = Wf::new(cx, GenericOwner::Struct(id), s.loc.file);
+        let mut wf = Wf::new(cx, consts, GenericOwner::Struct(id), s.loc.file);
         let count = tys.len();
         for (index, (ty, range)) in tys.into_iter().zip(ranges).enumerate() {
             wf.ty(ty, range);
@@ -39,7 +39,7 @@ pub fn check_items(cx: &mut TyCx<'_>, crates: &[bluing_hir::CrateId]) {
         wf.finish();
     }
     for (id, e) in hir.enums.iter().filter(|(_, e)| checked(e.module)) {
-        let mut wf = Wf::new(cx, GenericOwner::Enum(id), e.loc.file);
+        let mut wf = Wf::new(cx, consts, GenericOwner::Enum(id), e.loc.file);
         for &variant in &e.variants {
             let owner = FieldOwner::Variant(variant);
             let tys = wf.cx.items.fields[&owner].clone();
@@ -53,7 +53,7 @@ pub fn check_items(cx: &mut TyCx<'_>, crates: &[bluing_hir::CrateId]) {
         wf.finish();
     }
     for (id, t) in hir.traits.iter().filter(|(_, t)| checked(t.module)) {
-        let mut wf = Wf::new(cx, GenericOwner::Trait(id), t.loc.file);
+        let mut wf = Wf::new(cx, consts, GenericOwner::Trait(id), t.loc.file);
         wf.defaults(GenericOwner::Trait(id));
         wf.finish();
     }
@@ -62,7 +62,7 @@ pub fn check_items(cx: &mut TyCx<'_>, crates: &[bluing_hir::CrateId]) {
         .iter()
         .filter(|(id, _)| crates.contains(&crate::owner_crate(hir, GenericOwner::Fn(*id))))
     {
-        let mut wf = Wf::new(cx, GenericOwner::Fn(id), f.loc.file);
+        let mut wf = Wf::new(cx, consts, GenericOwner::Fn(id), f.loc.file);
         let sig = wf.cx.items.fn_sigs[id];
         for ty in wf.cx.interner.tys(sig.inputs_and_output).to_vec() {
             wf.ty(ty, f.loc.range);
@@ -73,7 +73,7 @@ pub fn check_items(cx: &mut TyCx<'_>, crates: &[bluing_hir::CrateId]) {
     }
     for (id, imp) in hir.impls.iter().filter(|(_, imp)| checked(imp.module)) {
         let owner = GenericOwner::Impl(id);
-        let mut wf = Wf::new(cx, owner, imp.loc.file);
+        let mut wf = Wf::new(cx, consts, owner, imp.loc.file);
         let self_ty = wf.cx.impl_self_ty(id);
         wf.ty(self_ty, imp.self_ty.range);
         if let Some(&trait_ref) = wf.cx.impl_trait_refs.get(id) {
@@ -112,12 +112,12 @@ pub fn check_items(cx: &mut TyCx<'_>, crates: &[bluing_hir::CrateId]) {
         };
         let ty = cx.items.const_tys[id];
         let mut wf = match owner {
-            Some(owner) => Wf::new(cx, owner, c.loc.file),
+            Some(owner) => Wf::new(cx, consts, owner, c.loc.file),
             None => {
                 let bluing_hir::hir::Container::Module(module) = c.container else {
                     unreachable!("constants without a generic owner are in modules")
                 };
-                Wf::empty(cx, c.loc.file, module)
+                Wf::empty(cx, consts, c.loc.file, module)
             }
         };
         wf.ty(ty, c.ty.range);
@@ -126,7 +126,7 @@ pub fn check_items(cx: &mut TyCx<'_>, crates: &[bluing_hir::CrateId]) {
     }
     for (id, s) in hir.statics.iter().filter(|(_, s)| checked(s.module)) {
         let ty = cx.items.static_tys[id];
-        let mut wf = Wf::empty(cx, s.loc.file, s.module);
+        let mut wf = Wf::empty(cx, consts, s.loc.file, s.module);
         wf.ty(ty, s.ty.range);
         wf.lang(ty, "sized", s.ty.range);
         wf.finish();
@@ -136,7 +136,10 @@ pub fn check_items(cx: &mut TyCx<'_>, crates: &[bluing_hir::CrateId]) {
         // Nothing could initialize it, nor be read from it (rustc's
         // `uninhabited_static`).
         let mut env = crate::facts::BodyEnv::for_module(cx, s.module);
-        if env.layout_of(cx, ty).is_ok_and(|layout| layout.uninhabited) {
+        if env
+            .layout_of(cx, consts, ty)
+            .is_ok_and(|layout| layout.uninhabited)
+        {
             cx.diagnostics.push(Diagnostic::lint(
                 s.loc.file,
                 s.loc.range,
@@ -159,6 +162,7 @@ fn field_ranges(fields: &Fields) -> Vec<TextRange> {
 /// The obligations of one item, proved in its param env.
 struct Wf<'c, 'a> {
     cx: &'c mut TyCx<'a>,
+    consts: &'c mut dyn ConstEval,
     file: FileId,
     infer: InferCtxt,
     param_env: Vec<Predicate>,
@@ -168,12 +172,18 @@ struct Wf<'c, 'a> {
 }
 
 impl<'c, 'a> Wf<'c, 'a> {
-    fn new(cx: &'c mut TyCx<'a>, owner: GenericOwner, file: FileId) -> Self {
+    fn new(
+        cx: &'c mut TyCx<'a>,
+        consts: &'c mut dyn ConstEval,
+        owner: GenericOwner,
+        file: FileId,
+    ) -> Self {
         let param_env = param_env(cx, owner);
         let generics = generics_of(cx.hir, owner);
         let crate_id = crate::owner_crate(cx.hir, owner);
         Wf {
             cx,
+            consts,
             crate_id,
             file,
             infer: InferCtxt::default(),
@@ -183,10 +193,16 @@ impl<'c, 'a> Wf<'c, 'a> {
         }
     }
 
-    fn empty(cx: &'c mut TyCx<'a>, file: FileId, module: bluing_hir::ModuleId) -> Self {
+    fn empty(
+        cx: &'c mut TyCx<'a>,
+        consts: &'c mut dyn ConstEval,
+        file: FileId,
+        module: bluing_hir::ModuleId,
+    ) -> Self {
         let crate_id = cx.hir.modules[module].krate;
         Wf {
             cx,
+            consts,
             crate_id,
             file,
             infer: InferCtxt::default(),
@@ -211,6 +227,7 @@ impl<'c, 'a> Wf<'c, 'a> {
         let ty = EraseRegions(&mut self.cx.interner).fold_ty(ty);
         let mut solver = Solver {
             cx: self.cx,
+            consts: self.consts,
             infer: &mut self.infer,
             param_env: &self.param_env,
             generics: &self.generics,
@@ -312,6 +329,7 @@ impl<'c, 'a> Wf<'c, 'a> {
     fn finish(mut self) {
         let mut solver = Solver {
             cx: self.cx,
+            consts: self.consts,
             infer: &mut self.infer,
             param_env: &self.param_env,
             generics: &self.generics,

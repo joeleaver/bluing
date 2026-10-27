@@ -49,14 +49,7 @@ impl Printer<'_, '_> {
         let head = match body.owner {
             // rustc names a promoted constant after its owner's path.
             owner if let Some(promoted) = body.promoted => {
-                let name = match owner {
-                    BodyOwner::Fn(id) => hir.functions[id].name.to_string(),
-                    BodyOwner::Const(id) => hir.consts[id]
-                        .name
-                        .as_ref()
-                        .map_or("_".to_owned(), |name| name.to_string()),
-                    BodyOwner::Static(id) => hir.statics[id].name.to_string(),
-                };
+                let name = crate::check_consts::owner_name(self.cx, owner);
                 format!("const {name}::promoted[{}]: {ret} = {{", promoted.0)
             }
             BodyOwner::Fn(id) => {
@@ -80,6 +73,11 @@ impl Printer<'_, '_> {
                 let s = &hir.statics[id];
                 let mutability = if s.is_mut { "mut " } else { "" };
                 format!("static {mutability}{}: {ret} = {{", s.name)
+            }
+            // rustc prints an anonymous constant without `const`.
+            BodyOwner::AnonConst(_) => {
+                let name = crate::check_consts::owner_name(self.cx, body.owner);
+                format!("{name}: {ret} = {{")
             }
         };
         self.line(0, &head);

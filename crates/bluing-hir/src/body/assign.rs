@@ -262,7 +262,10 @@ impl Lowerer<'_, '_> {
         range: TextRange,
         places: &mut Vec<(LocalId, ExprId)>,
     ) -> Pat {
-        let Some(path) = e.path().and_then(|path| self.types().path(&path)) else {
+        let Some(path) = e
+            .path()
+            .and_then(|path| self.with_types(|types| types.path(&path)))
+        else {
             return Pat::Missing;
         };
         let list = e.record_expr_field_list();

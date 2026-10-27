@@ -17,7 +17,7 @@ pub trait Qualif {
     fn in_qualifs(qualifs: &ConstQualifs) -> bool;
 
     /// Whether any value of `ty` may have the qualif.
-    fn in_any_value_of_ty(ccx: &mut ConstCx<'_, '_, '_>, ty: Ty) -> bool;
+    fn in_any_value_of_ty(ccx: &mut ConstCx<'_, '_>, ty: Ty) -> bool;
 
     /// Whether a struct's or enum's value has the qualif only through its
     /// fields, so its fields' values decide.
@@ -34,8 +34,8 @@ impl Qualif for HasMutInterior {
         qualifs.has_mut_interior
     }
 
-    fn in_any_value_of_ty(ccx: &mut ConstCx<'_, '_, '_>, ty: Ty) -> bool {
-        !ccx.env.is_freeze(ccx.cx, ty)
+    fn in_any_value_of_ty(ccx: &mut ConstCx<'_, '_>, ty: Ty) -> bool {
+        !ccx.env.is_freeze(ccx.cx, ccx.q, ty)
     }
 
     /// Only `UnsafeCell` (which `std` does not have yet) has interior
@@ -55,8 +55,8 @@ impl Qualif for NeedsDrop {
         qualifs.needs_drop
     }
 
-    fn in_any_value_of_ty(ccx: &mut ConstCx<'_, '_, '_>, ty: Ty) -> bool {
-        ccx.env.needs_drop(ccx.cx, ty)
+    fn in_any_value_of_ty(ccx: &mut ConstCx<'_, '_>, ty: Ty) -> bool {
+        ccx.env.needs_drop(ccx.cx, ccx.q, ty)
     }
 
     /// Only a type with a destructor (`Drop` does not exist yet) needs
@@ -68,11 +68,11 @@ impl Qualif for NeedsDrop {
 
 /// How the qualifs of locals are found: by what was assigned to them, or
 /// the state of a dataflow analysis.
-pub type InLocal<'f> = dyn FnMut(&mut ConstCx<'_, '_, '_>, Local) -> bool + 'f;
+pub type InLocal<'f> = dyn FnMut(&mut ConstCx<'_, '_>, Local) -> bool + 'f;
 
 /// Whether `rvalue`'s value has qualif `Q`.
 pub fn in_rvalue<Q: Qualif>(
-    ccx: &mut ConstCx<'_, '_, '_>,
+    ccx: &mut ConstCx<'_, '_>,
     in_local: &mut InLocal<'_>,
     rvalue: &Rvalue,
 ) -> bool {
@@ -116,7 +116,7 @@ pub fn in_rvalue<Q: Qualif>(
 /// if the local does and the part's type may, and what a pointer points
 /// to has it if its type may.
 pub fn in_place<Q: Qualif>(
-    ccx: &mut ConstCx<'_, '_, '_>,
+    ccx: &mut ConstCx<'_, '_>,
     in_local: &mut InLocal<'_>,
     place: &Place,
 ) -> bool {
@@ -145,7 +145,7 @@ pub fn in_place<Q: Qualif>(
 /// what its body's analysis found (that of a trait's constant is not
 /// looked into), if its type may.
 pub fn in_operand<Q: Qualif>(
-    ccx: &mut ConstCx<'_, '_, '_>,
+    ccx: &mut ConstCx<'_, '_>,
     in_local: &mut InLocal<'_>,
     operand: &Operand,
 ) -> bool {
@@ -158,7 +158,7 @@ pub fn in_operand<Q: Qualif>(
     if let ConstantValue::Unevaluated { id, .. } = constant.value
         && !matches!(ccx.cx.hir.consts[id].container, Container::Trait(_))
     {
-        let qualifs = ccx.qcx.const_qualifs(ccx.cx, id);
+        let qualifs = ccx.q.const_qualifs(ccx.cx, id);
         if !Q::in_qualifs(&qualifs) {
             return false;
         }

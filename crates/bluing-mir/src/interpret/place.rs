@@ -232,7 +232,10 @@ impl Interp<'_, '_, '_> {
                 TyKind::Adt(bluing_ty::ty::AdtId::Struct(id), substs) => {
                     let owner = bluing_hir::resolve::FieldOwner::Struct(id);
                     let last = bluing_typeck::field_count(self.ev.cx.hir, owner) - 1;
-                    ty = self.ev.env.field_ty(self.ev.cx, owner, last, substs);
+                    ty = self
+                        .ev
+                        .env
+                        .field_ty(self.ev.cx, self.ev.q, owner, last, substs);
                 }
                 _ => return ty,
             }
@@ -305,7 +308,7 @@ impl Interp<'_, '_, '_> {
         if self.memory.allocs.contains_key(&alloc) {
             return Ok(());
         }
-        if let Some(GlobalAlloc::Static(id)) = self.ev.globals.allocs.get(&alloc) {
+        if let Some(GlobalAlloc::Static(id)) = self.ev.q.eval.globals.allocs.get(&alloc) {
             let id = *id;
             self.ev.eval_static(id)?;
         }
@@ -317,7 +320,7 @@ impl Interp<'_, '_, '_> {
         if let Some(allocation) = self.memory.allocs.get(&alloc) {
             return Ok(allocation);
         }
-        match self.ev.globals.allocs.get(&alloc) {
+        match self.ev.q.eval.globals.allocs.get(&alloc) {
             Some(GlobalAlloc::Memory(allocation)) => {
                 if allocation.mutable && !self.can_access_mut_global {
                     return Err(EvalError::ConstAccessesMutGlobal);
@@ -340,7 +343,7 @@ impl Interp<'_, '_, '_> {
                 allocation.mutable,
             )));
         }
-        Ok(match self.ev.globals.allocs.get(&alloc) {
+        Ok(match self.ev.q.eval.globals.allocs.get(&alloc) {
             Some(GlobalAlloc::Memory(allocation)) => {
                 Some((allocation.size(), allocation.align, allocation.mutable))
             }
@@ -360,7 +363,7 @@ impl Interp<'_, '_, '_> {
         let provenance = ptr.provenance.expect("checked before");
         let alloc = provenance.alloc;
         if !self.memory.allocs.contains_key(&alloc) {
-            return Err(match self.ev.globals.allocs.get(&alloc) {
+            return Err(match self.ev.q.eval.globals.allocs.get(&alloc) {
                 Some(GlobalAlloc::Memory(allocation)) if allocation.mutable => {
                     EvalError::ModifiedGlobal
                 }

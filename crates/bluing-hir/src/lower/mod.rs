@@ -198,6 +198,7 @@ impl Collector<'_> {
             path_count: &mut self.hir.path_count,
             lifetime_count: &mut self.hir.lifetime_count,
             diagnostics: &mut self.diagnostics,
+            anon_consts: None,
         }
     }
 

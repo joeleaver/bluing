@@ -72,7 +72,7 @@ impl Interp<'_, '_, '_> {
                 let TyKind::FnDef(callable, substs) = *self.ev.cx.interner.kind(src.ty()) else {
                     unreachable!("reifying what is not a function item")
                 };
-                let alloc = self.ev.globals.function_alloc(callable, substs);
+                let alloc = self.ev.q.eval.globals.function_alloc(callable, substs);
                 let ptr = Pointer::new(Provenance::new(alloc), 0);
                 self.write_scalar(Scalar::Ptr(ptr), dest)
             }
@@ -216,8 +216,14 @@ impl Interp<'_, '_, '_> {
                     else {
                         return (source, target);
                     };
-                    source = self.ev.env.field_ty(self.ev.cx, owner, last, a_substs);
-                    target = self.ev.env.field_ty(self.ev.cx, owner, last, b_substs);
+                    source = self
+                        .ev
+                        .env
+                        .field_ty(self.ev.cx, self.ev.q, owner, last, a_substs);
+                    target = self
+                        .ev
+                        .env
+                        .field_ty(self.ev.cx, self.ev.q, owner, last, b_substs);
                 }
                 _ => return (source, target),
             }

@@ -1,0 +1,147 @@
+//! What is computed of each body when it is first needed, as rustc's
+//! queries compute it: its type checking results, its built MIR, its
+//! qualifs, and constant evaluation, which needs the others. Type checking
+//! asks for constants' values to normalize the types they are in, so
+//! evaluating one may type check and build the bodies it runs.
+
+use std::rc::Rc;
+
+use rustc_hash::FxHashMap;
+
+use bluing_base::{Code, Diagnostic};
+use bluing_hir::body::BodyOwner;
+use bluing_hir::lint::LintLevels;
+use bluing_hir::{AnonConstId, CrateId};
+use bluing_ty::ty::Const;
+use bluing_ty::{ConstEval, TyCx};
+use bluing_typeck::{BodyEnv, TypeckResults};
+
+use crate::check_consts::{QualifState, owner_loc, owner_name};
+use crate::interpret::{EvalState, Evaluator};
+use crate::mir::Body;
+
+/// How far computing something got.
+enum Progress<T> {
+    InProgress,
+    Done(T),
+}
+
+/// Why a body has no MIR.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoMir {
+    /// The body is another crate's.
+    OtherCrate,
+    /// Type checking it found errors, or needed the body itself (a cycle):
+    /// both reported.
+    Erroneous,
+}
+
+/// Everything computed per body, and what constant evaluation keeps.
+pub struct Queries {
+    pub lints: LintLevels,
+    /// The crates whose bodies are checked; other crates' (the standard
+    /// library's) are trusted, as rustc trusts its precompiled one.
+    crates: Vec<CrateId>,
+    typeck: FxHashMap<BodyOwner, Progress<Option<Rc<TypeckResults>>>>,
+    built: FxHashMap<BodyOwner, Progress<Result<Rc<Body>, NoMir>>>,
+    pub(crate) qualifs: QualifState,
+    pub eval: EvalState,
+    /// What constant evaluation and const checking reported.
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+impl Queries {
+    pub fn new(lints: LintLevels, crates: &[CrateId]) -> Self {
+        Queries {
+            lints,
+            crates: crates.to_vec(),
+            typeck: FxHashMap::default(),
+            built: FxHashMap::default(),
+            qualifs: QualifState::default(),
+            eval: EvalState::default(),
+            diagnostics: Vec::new(),
+        }
+    }
+
+    /// `owner`'s type checking results, checked once; `None` for another
+    /// crate's body, or one whose type checking needs itself (a cycle,
+    /// reported).
+    pub fn typeck(&mut self, cx: &mut TyCx<'_>, owner: BodyOwner) -> Option<Rc<TypeckResults>> {
+        match self.typeck.get(&owner) {
+            Some(Progress::Done(results)) => return results.clone(),
+            Some(Progress::InProgress) => {
+                self.cycle(cx, owner, "type-checking");
+                return None;
+            }
+            None => {}
+        }
+        if !self.crates.contains(&bluing_typeck::body_crate(cx, owner)) {
+            return None;
+        }
+        let bodies = cx.bodies;
+        self.typeck.insert(owner, Progress::InProgress);
+        let results = bluing_typeck::check_body(cx, self, &bodies[&owner], bodies);
+        let results = Some(Rc::new(results));
+        self.typeck.insert(owner, Progress::Done(results.clone()));
+        results
+    }
+
+    /// `owner`'s MIR, built once from a body that type checked without
+    /// errors, validated and simplified (rustc's `mir_built`).
+    pub fn mir_built(&mut self, cx: &mut TyCx<'_>, owner: BodyOwner) -> Result<Rc<Body>, NoMir> {
+        match self.built.get(&owner) {
+            Some(Progress::Done(built)) => return built.clone(),
+            Some(Progress::InProgress) => {
+                self.cycle(cx, owner, "building MIR for");
+                return Err(NoMir::Erroneous);
+            }
+            None => {}
+        }
+        let built = self.build(cx, owner);
+        self.built.insert(owner, Progress::Done(built.clone()));
+        built
+    }
+
+    fn build(&mut self, cx: &mut TyCx<'_>, owner: BodyOwner) -> Result<Rc<Body>, NoMir> {
+        if !self.crates.contains(&bluing_typeck::body_crate(cx, owner)) {
+            return Err(NoMir::OtherCrate);
+        }
+        let results = self.typeck(cx, owner).ok_or(NoMir::Erroneous)?;
+        if results.tainted_by_errors {
+            return Err(NoMir::Erroneous);
+        }
+        self.built.insert(owner, Progress::InProgress);
+        let bodies = cx.bodies;
+        let body = &bodies[&owner];
+        let scopes = crate::scope::scope_tree(body);
+        let (thir, root) =
+            crate::thir::build_thir(cx, bodies, body, &results, &scopes, &self.lints.scopes);
+        let mut env = BodyEnv::new(cx, owner);
+        let mut mir = crate::build_mir(cx, self, &mut env, body, &thir, root, &scopes);
+        crate::mir::assert_valid(cx, self, &mut env, owner, &mir);
+        crate::transform::simplify_cfg(&mut mir);
+        Ok(Rc::new(mir))
+    }
+
+    /// Reports that `owner`'s `what` needs itself (E0391).
+    fn cycle(&mut self, cx: &TyCx<'_>, owner: BodyOwner, what: &str) {
+        let (file, range) = owner_loc(cx, owner);
+        let name = owner_name(cx, owner);
+        let cycle = Diagnostic::new(
+            file,
+            range,
+            Code::Cycle,
+            format!("cycle detected when {what} `{name}`"),
+        );
+        if !self.diagnostics.contains(&cycle) {
+            self.diagnostics.push(cycle);
+        }
+    }
+}
+
+impl ConstEval for Queries {
+    fn eval_anon_const(&mut self, cx: &mut TyCx<'_>, id: AnonConstId) -> Const {
+        let env = BodyEnv::new(cx, BodyOwner::AnonConst(id));
+        Evaluator::with_env(cx, self, env).eval_anon_const(id)
+    }
+}

@@ -61,6 +61,8 @@ enum Selection {
 /// The context obligations are proved in.
 pub struct Solver<'s, 'a> {
     pub cx: &'s mut TyCx<'a>,
+    /// Evaluates the anonymous constants normalizing meets.
+    pub consts: &'s mut dyn bluing_ty::ConstEval,
     pub infer: &'s mut InferCtxt,
     /// The where clauses in scope, with what they imply. Their types are
     /// the item's own generic parameters.
@@ -323,12 +325,23 @@ pub fn param_env_with_regions(cx: &mut TyCx<'_>, owner: GenericOwner) -> Vec<Pre
     cx.elaborate(predicates)
 }
 
-/// Whether `ty` is (or contains) the error type, which every obligation on
-/// it is taken to satisfy.
+/// Whether `ty` is (or contains) the error type or an erroneous constant,
+/// which every obligation on it is taken to satisfy.
 pub fn references_error(cx: &TyCx<'_>, ty: Ty) -> bool {
+    use bluing_ty::ty::{AliasTy, Const, GenericArg};
     let mut found = false;
     crate::infer::visit(&cx.interner, ty, &mut |kind| {
-        found |= matches!(kind, TyKind::Error);
+        found |= match kind {
+            TyKind::Error | TyKind::Array(_, Const::Error) => true,
+            TyKind::Adt(_, substs)
+            | TyKind::FnDef(_, substs)
+            | TyKind::Alias(AliasTy { substs, .. }) => cx
+                .interner
+                .args(*substs)
+                .iter()
+                .any(|arg| matches!(arg, GenericArg::Const(Const::Error))),
+            _ => false,
+        };
     });
     found
 }

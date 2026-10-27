@@ -8,16 +8,16 @@ use bluing_base::{Code, Diagnostic, FileId, TextRange};
 use bluing_hir::hir::AssocItem;
 use bluing_hir::{ConstId, FnId, GenericOwner, ImplId, Name};
 use bluing_ty::TraitRef;
-use bluing_ty::TyCx;
 use bluing_ty::fold::{EraseRegions, TyFolder, subst};
 use bluing_ty::generics::{Generics, ParamKind, generics_of};
 use bluing_ty::predicates::Predicate;
 use bluing_ty::ty::{GenericArg, ParamIndex, Region, Substs, Ty, TyKind};
+use bluing_ty::{ConstEval, TyCx};
 
 use crate::infer::InferCtxt;
 use crate::traits::{Fulfillment, Obligation, Solver, instantiate_own_predicates, param_env};
 
-pub fn check(cx: &mut TyCx<'_>, crates: &[bluing_hir::CrateId]) {
+pub fn check(cx: &mut TyCx<'_>, consts: &mut dyn ConstEval, crates: &[bluing_hir::CrateId]) {
     let hir = cx.hir;
     let impls: Vec<(ImplId, TraitRef)> = hir
         .impls
@@ -26,7 +26,7 @@ pub fn check(cx: &mut TyCx<'_>, crates: &[bluing_hir::CrateId]) {
         .filter_map(|(id, _)| cx.impl_trait_refs.get(id).map(|&trait_ref| (id, trait_ref)))
         .collect();
     for (id, trait_ref) in impls {
-        check_impl(cx, id, trait_ref);
+        check_impl(cx, consts, id, trait_ref);
     }
 }
 
@@ -59,7 +59,7 @@ fn kind_name(item: AssocItem) -> &'static str {
     }
 }
 
-fn check_impl(cx: &mut TyCx<'_>, id: ImplId, trait_ref: TraitRef) {
+fn check_impl(cx: &mut TyCx<'_>, consts: &mut dyn ConstEval, id: ImplId, trait_ref: TraitRef) {
     let hir = cx.hir;
     let imp = &hir.impls[id];
     let tr = &hir.traits[trait_ref.trait_id];
@@ -100,11 +100,11 @@ fn check_impl(cx: &mut TyCx<'_>, id: ImplId, trait_ref: TraitRef) {
             }
             (Some(AssocItem::Fn(trait_fn)), AssocItem::Fn(impl_fn)) => {
                 implemented.push(AssocItem::Fn(trait_fn));
-                compare_fn(cx, id, trait_ref, trait_fn, impl_fn);
+                compare_fn(cx, consts, id, trait_ref, trait_fn, impl_fn);
             }
             (Some(AssocItem::Const(trait_const)), AssocItem::Const(impl_const)) => {
                 implemented.push(AssocItem::Const(trait_const));
-                compare_const(cx, id, trait_ref, trait_const, impl_const);
+                compare_const(cx, consts, id, trait_ref, trait_const, impl_const);
             }
             (Some(trait_item @ AssocItem::TypeAlias(_)), AssocItem::TypeAlias(_)) => {
                 implemented.push(trait_item);
@@ -229,7 +229,14 @@ fn trait_to_impl_substs(
     Some(cx.interner.substs(args))
 }
 
-fn compare_fn(cx: &mut TyCx<'_>, id: ImplId, trait_ref: TraitRef, trait_fn: FnId, impl_fn: FnId) {
+fn compare_fn(
+    cx: &mut TyCx<'_>,
+    consts: &mut dyn ConstEval,
+    id: ImplId,
+    trait_ref: TraitRef,
+    trait_fn: FnId,
+    impl_fn: FnId,
+) {
     let hir = cx.hir;
     let (t, f) = (&hir.functions[trait_fn], &hir.functions[impl_fn]);
     let (file, range, name) = (f.loc.file, f.loc.range, f.name.clone());
@@ -287,6 +294,7 @@ fn compare_fn(cx: &mut TyCx<'_>, id: ImplId, trait_ref: TraitRef, trait_fn: FnId
     for (&expected, &found) in expected.iter().zip(&found) {
         let mut solver = Solver {
             cx,
+            consts,
             infer: &mut infer,
             param_env: &env,
             generics: &generics,
@@ -348,6 +356,7 @@ fn compare_fn(cx: &mut TyCx<'_>, id: ImplId, trait_ref: TraitRef, trait_fn: FnId
     }
     let mut solver = Solver {
         cx,
+        consts,
         infer: &mut infer,
         param_env: &env,
         generics: &generics,
@@ -420,6 +429,7 @@ fn is_bijection(pairs: &[(Region, Region)]) -> bool {
 
 fn compare_const(
     cx: &mut TyCx<'_>,
+    consts: &mut dyn ConstEval,
     id: ImplId,
     trait_ref: TraitRef,
     trait_const: ConstId,
@@ -437,6 +447,7 @@ fn compare_const(
     let crate_id = cx.hir.modules[cx.hir.impls[id].module].krate;
     let mut solver = Solver {
         cx,
+        consts,
         infer: &mut infer,
         param_env: &env,
         generics: &generics,

@@ -34,7 +34,7 @@ pub fn lint_body(ev: &mut Evaluator<'_, '_>, owner: BodyOwner, body: &Body) -> V
     let linted = match owner {
         BodyOwner::Fn(_) => true,
         BodyOwner::Const(id) => !matches!(ev.cx.hir.consts[id].container, Container::Module(_)),
-        BodyOwner::Static(_) => false,
+        BodyOwner::Static(_) | BodyOwner::AnonConst(_) => false,
     };
     if !linted || ev.is_tainted(owner) {
         return Vec::new();
@@ -76,7 +76,7 @@ pub fn lint_promoted(
 ) -> Vec<Diagnostic> {
     let made = match owner {
         BodyOwner::Fn(id) => ev.cx.hir.functions[id].is_const || ev.promoted_evaluated(owner),
-        BodyOwner::Const(_) | BodyOwner::Static(_) => true,
+        BodyOwner::Const(_) | BodyOwner::Static(_) | BodyOwner::AnonConst(_) => true,
     };
     let mut diagnostics = Vec::new();
     for body in promoted {

@@ -19,6 +19,9 @@ pub(crate) struct TypeLowerer<'a> {
     pub path_count: &'a mut u32,
     pub lifetime_count: &'a mut u32,
     pub diagnostics: &'a mut Vec<Diagnostic>,
+    /// In a body: where the anonymous constants lowered are written, and
+    /// the lone names of generic arguments, which may be some.
+    pub anon_consts: Option<&'a mut Vec<TextRange>>,
 }
 
 impl TypeLowerer<'_> {
@@ -31,12 +34,16 @@ impl TypeLowerer<'_> {
         node.syntax().text_range()
     }
 
-    pub fn const_expr(&self, arg: Option<ast::ConstArg>) -> Option<ConstExprPtr> {
+    pub fn const_expr(&mut self, arg: Option<ast::ConstArg>) -> Option<ConstExprPtr> {
         self.expr(arg.and_then(|arg| arg.expr()))
     }
 
-    pub fn expr(&self, expr: Option<ast::Expr>) -> Option<ConstExprPtr> {
-        expr.map(|expr| InFile {
+    pub fn expr(&mut self, expr: Option<ast::Expr>) -> Option<ConstExprPtr> {
+        let expr = expr?;
+        if let Some(anon_consts) = &mut self.anon_consts {
+            anon_consts.push(Self::range(&expr));
+        }
+        Some(InFile {
             file: self.file,
             value: AstPtr::new(&expr),
         })
@@ -234,7 +241,18 @@ impl TypeLowerer<'_> {
         let mut bindings = Vec::new();
         for arg in list.generic_args() {
             match arg {
-                ast::GenericArg::TypeArg(arg) => args.push(GenericArg::Type(self.ty_opt(arg.ty()))),
+                ast::GenericArg::TypeArg(arg) => {
+                    let ty = self.ty_opt(arg.ty());
+                    // A lone name may be a constant argument: an anonymous
+                    // constant, which may not name the locals around it.
+                    if let TypeRefKind::Path(path) = &ty.kind
+                        && crate::resolve::is_lone_name(path)
+                        && let Some(anon_consts) = &mut self.anon_consts
+                    {
+                        anon_consts.push(path.range);
+                    }
+                    args.push(GenericArg::Type(ty));
+                }
                 ast::GenericArg::LifetimeArg(arg) => {
                     if let Some(lt) = arg.lifetime() {
                         args.push(GenericArg::Lifetime(self.lifetime(&lt)));

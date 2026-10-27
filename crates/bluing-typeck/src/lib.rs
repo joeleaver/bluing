@@ -1,9 +1,13 @@
 //! Type inference and checking of bodies.
 //!
-//! [`typeck`] checks every function body and constant initializer against
-//! the signatures `bluing-ty` collected, and records the type of every
-//! expression, pattern and local. What milestone 3a covers is listed in
-//! DESIGN.md; anything beyond it is reported as not supported yet.
+//! [`check_items`] checks items, and [`check_body`] checks a function body,
+//! constant initializer or anonymous constant against the signatures
+//! `bluing-ty` collected, recording the type of every expression, pattern
+//! and local. Normalizing types evaluates the anonymous constants in them,
+//! through a [`bluing_ty::ConstEval`] (constant evaluation, which
+//! `bluing-mir` implements, and which may check other bodies to do it).
+//! What is covered is listed in DESIGN.md; anything beyond it is reported as
+//! not supported yet.
 
 mod adt;
 mod assoc;
@@ -49,48 +53,38 @@ use std::collections::BTreeMap;
 
 use bluing_hir::CrateId;
 use bluing_hir::body::{Body, BodyOwner};
-use bluing_ty::TyCx;
 use bluing_ty::ty::TyKind;
+use bluing_ty::{ConstEval, TyCx};
 
 use crate::coerce::CoerceMany;
 use crate::fn_ctxt::FnCtxt;
 
-/// Checks the items and bodies of the crates in `crates`, reporting errors
+/// Checks the items of the crates in `crates`: their well-formedness,
+/// representations, coherence, and impls against their traits. Errors go
 /// to `cx.diagnostics`. Dependencies (the standard library) were checked on
 /// their own and are trusted, as rustc trusts its precompiled ones.
-pub fn typeck(
+pub fn check_items(cx: &mut TyCx<'_>, consts: &mut dyn ConstEval, crates: &[CrateId]) {
+    wf::check_items(cx, consts, crates);
+    repr::check(cx, consts, crates);
+    coherence::check(cx, consts, crates);
+    impl_check::check(cx, consts, crates);
+}
+
+/// The crate `owner`'s body is in.
+pub fn body_crate(cx: &TyCx<'_>, owner: BodyOwner) -> CrateId {
+    let (module, _) = facts::body_context(cx, owner);
+    cx.hir.modules[module].krate
+}
+
+/// Type checks `body`, reporting errors to `cx.diagnostics`. Evaluating the
+/// constants in its types may type check other bodies, through `consts`.
+pub fn check_body(
     cx: &mut TyCx<'_>,
+    consts: &mut dyn ConstEval,
+    body: &Body,
     bodies: &BTreeMap<BodyOwner, Body>,
-    crates: &[CrateId],
-) -> BTreeMap<BodyOwner, TypeckResults> {
-    wf::check_items(cx, crates);
-    repr::check(cx, crates);
-    coherence::check(cx, crates);
-    impl_check::check(cx, crates);
-    bodies
-        .iter()
-        .filter(|(owner, _)| crates.contains(&body_crate(cx.hir, **owner)))
-        .map(|(&owner, body)| (owner, check_body(cx, body, bodies)))
-        .collect()
-}
-
-fn body_crate(hir: &bluing_hir::Hir, owner: BodyOwner) -> CrateId {
-    match owner {
-        BodyOwner::Fn(id) => owner_crate(hir, bluing_hir::GenericOwner::Fn(id)),
-        BodyOwner::Const(id) => {
-            let module = match hir.consts[id].container {
-                bluing_hir::hir::Container::Module(module) => module,
-                bluing_hir::hir::Container::Trait(t) => hir.traits[t].module,
-                bluing_hir::hir::Container::Impl(i) => hir.impls[i].module,
-            };
-            hir.modules[module].krate
-        }
-        BodyOwner::Static(id) => hir.modules[hir.statics[id].module].krate,
-    }
-}
-
-fn check_body(cx: &mut TyCx<'_>, body: &Body, bodies: &BTreeMap<BodyOwner, Body>) -> TypeckResults {
-    let mut fcx = FnCtxt::new(cx, body);
+) -> TypeckResults {
+    let mut fcx = FnCtxt::new(cx, consts, body);
     match body.owner {
         BodyOwner::Fn(id) => {
             let sig = fcx.cx.items.fn_sigs[id];
@@ -134,11 +128,20 @@ fn check_body(cx: &mut TyCx<'_>, body: &Body, bodies: &BTreeMap<BodyOwner, Body>
             let ty = fcx.cx.items.static_tys[id];
             fcx.check_expr_coercible(body.root, ty);
         }
+        // Of the type lowering it decided, or none if that failed.
+        BodyOwner::AnonConst(id) => {
+            let ty = match fcx.cx.anon_const_tys.get(&id) {
+                Some(&ty) => ty,
+                None => fcx.cx.interner.error(),
+            };
+            fcx.check_expr_coercible(body.root, ty);
+        }
     }
     fcx.finish();
     fcx.check_matches(bodies);
     fcx.check_const_context();
     fcx.check_late_lints();
+    fcx.results.tainted_by_errors = fcx.has_errors();
     fcx.results
 }
 

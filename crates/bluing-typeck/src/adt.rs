@@ -167,7 +167,9 @@ impl FnCtxt<'_, '_> {
                     }
                     Res::SelfTy(SelfTyOf::Impl(id)) => {
                         self.check_segment_args(path, &[]);
-                        self.cx.impl_self_ty(id)
+                        let ty = self.cx.impl_self_ty(id);
+                        self.cx
+                            .self_ty_in(self.body, self.body.file, path.range, ty)
                     }
                     _ => unreachable!("matched above"),
                 };

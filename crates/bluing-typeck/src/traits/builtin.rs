@@ -43,18 +43,12 @@ impl Solver<'_, '_> {
                     Some(&last) => vec![on(self, last)],
                     None => Vec::new(),
                 }),
-                TyKind::Adt(AdtId::Struct(id), substs) => {
-                    let owner = FieldOwner::Struct(id);
-                    let last = self.cx.items.fields[&owner].last().copied();
-                    Some(match last {
-                        Some(last) => {
-                            let last = bluing_ty::fold::subst(&mut self.cx.interner, last, substs);
-                            let last = EraseRegions(&mut self.cx.interner).fold_ty(last);
-                            vec![on(self, last)]
-                        }
-                        None => Vec::new(),
-                    })
-                }
+                // What its last field needs, without normalizing it (rustc's
+                // `adt_sized_constraint`).
+                TyKind::Adt(AdtId::Struct(_), _) => Some(match self.sized_constraint(self_ty) {
+                    Some(ty) => vec![on(self, ty)],
+                    None => Vec::new(),
+                }),
                 _ => Some(Vec::new()),
             };
         }
@@ -71,6 +65,29 @@ impl Solver<'_, '_> {
             }
             TyKind::Array(element, _) => Some(vec![on(self, element)]),
             TyKind::FnDef(..) | TyKind::FnPtr(_) | TyKind::Never => Some(Vec::new()),
+            _ => None,
+        }
+    }
+
+    /// The type that must be `Sized` for `ty` to be, if any (rustc's
+    /// `sized_constraint_for_ty`): a struct's comes from its last field,
+    /// whose type is not normalized, so an array length in it is not
+    /// evaluated (an array is always sized).
+    fn sized_constraint(&mut self, ty: Ty) -> Option<Ty> {
+        match self.cx.interner.kind(ty).clone() {
+            TyKind::Str | TyKind::Slice(_) => Some(ty),
+            TyKind::Tuple(list) => {
+                let last = self.cx.interner.tys(list).last().copied()?;
+                self.sized_constraint(last)
+            }
+            TyKind::Adt(AdtId::Struct(id), substs) => {
+                let owner = FieldOwner::Struct(id);
+                let last = self.cx.items.fields[&owner].last().copied()?;
+                let last = bluing_ty::fold::subst(&mut self.cx.interner, last, substs);
+                let last = EraseRegions(&mut self.cx.interner).fold_ty(last);
+                self.sized_constraint(last)
+            }
+            TyKind::Param(_) | TyKind::Alias(_) | TyKind::Error => Some(ty),
             _ => None,
         }
     }

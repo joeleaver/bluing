@@ -101,7 +101,7 @@ impl Interp<'_, '_, '_> {
                 imm(Immediate::Scalar(Scalar::from_uint(value, layout.size)))
             }
             &ConstantValue::StaticRef(id) => {
-                let alloc = self.ev.globals.static_alloc(id);
+                let alloc = self.ev.q.eval.globals.static_alloc(id);
                 let ptr = Pointer::new(Provenance::new(alloc), 0);
                 imm(Immediate::Scalar(Scalar::Ptr(ptr)))
             }
@@ -134,7 +134,12 @@ impl Interp<'_, '_, '_> {
 
     /// Bytes in new immutable global memory.
     pub(crate) fn global_bytes(&mut self, bytes: Vec<u8>) -> Pointer {
-        let alloc = self.ev.globals.insert(Allocation::from_bytes(bytes, 1));
+        let alloc = self
+            .ev
+            .q
+            .eval
+            .globals
+            .insert(Allocation::from_bytes(bytes, 1));
         Pointer::new(Provenance::new(alloc), 0)
     }
 
@@ -164,11 +169,11 @@ impl Interp<'_, '_, '_> {
                 let substs = self.frame().substs;
                 match self.ev.cx.interner.args(substs)[index.0 as usize] {
                     bluing_ty::ty::GenericArg::Const(Const::Value(value)) => Ok(value),
-                    _ => Err(EvalError::NotYetSupported(
-                        "a const argument that is not a value".to_owned(),
-                    )),
+                    _ => Err(EvalError::TooGeneric),
                 }
             }
+            // Type checking evaluated it unless it depends on parameters.
+            Const::Unevaluated(_) => Err(EvalError::TooGeneric),
             Const::Infer(_) | Const::Error => unreachable!("evaluated code has no errors"),
         }
     }

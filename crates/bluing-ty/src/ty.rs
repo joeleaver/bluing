@@ -99,10 +99,13 @@ impl Region {
     pub const IMPL_TRAIT_ANON: u32 = 2 << 20;
 }
 
-/// The value of a constant generic argument: so far, array lengths.
+/// The value of a constant generic argument or array length.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Const {
+    /// The bits of an integer, `bool` or `char`.
     Value(u128),
+    /// An anonymous constant not evaluated yet: normalizing evaluates it.
+    Unevaluated(bluing_hir::AnonConstId),
     Param(ParamIndex),
     Infer(u32),
     Error,

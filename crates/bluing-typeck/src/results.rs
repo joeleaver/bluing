@@ -7,6 +7,9 @@ use la_arena::ArenaMap;
 /// What type checking learned about one body. Every type is fully resolved.
 #[derive(Debug, Default)]
 pub struct TypeckResults {
+    /// Whether checking the body found errors, or types that are errors
+    /// (rustc's `tainted_by_errors`): its MIR is not built.
+    pub tainted_by_errors: bool,
     pub expr_tys: ArenaMap<ExprId, Ty>,
     pub pat_tys: ArenaMap<PatId, Ty>,
     pub local_tys: ArenaMap<LocalId, Ty>,

@@ -223,7 +223,11 @@ impl TyCx<'_> {
             GenericArg::Ty(ty) => self.constraints_from_ty(ty, variance, solutions, found),
             GenericArg::Region(region) => self.constraints_from_region(region, variance, found),
             GenericArg::Const(
-                Const::Param(_) | Const::Value(_) | Const::Infer(_) | Const::Error,
+                Const::Param(_)
+                | Const::Value(_)
+                | Const::Unevaluated(_)
+                | Const::Infer(_)
+                | Const::Error,
             ) => {}
         }
     }

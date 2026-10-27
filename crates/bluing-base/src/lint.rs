@@ -58,6 +58,9 @@ pub enum Lint {
     /// A binding in a pattern named like a unit variant of the matched
     /// enum (`match e { A => ... }` without `E::`).
     BindingsWithVariantName,
+    /// A repeat count that uses its function's generic parameters, though
+    /// its value does not depend on them (`[0; { let _: Option<&T>; 1 }]`).
+    ConstEvaluatableUnchecked,
     /// A dereference of a null pointer (`*(0 as *const u8)`).
     DerefNullptr,
     /// An attribute in a form rustc once accepted (`#[inline = ".."]`).
@@ -92,10 +95,11 @@ pub enum Lint {
 }
 
 impl Lint {
-    pub const ALL: [Lint; 16] = [
+    pub const ALL: [Lint; 17] = [
         Lint::AmbiguousAssociatedItems,
         Lint::ArithmeticOverflow,
         Lint::BindingsWithVariantName,
+        Lint::ConstEvaluatableUnchecked,
         Lint::DerefNullptr,
         Lint::IllFormedAttributeInput,
         Lint::InvalidReferenceCasting,
@@ -116,6 +120,7 @@ impl Lint {
             Lint::AmbiguousAssociatedItems => "ambiguous_associated_items",
             Lint::ArithmeticOverflow => "arithmetic_overflow",
             Lint::BindingsWithVariantName => "bindings_with_variant_name",
+            Lint::ConstEvaluatableUnchecked => "const_evaluatable_unchecked",
             Lint::DerefNullptr => "deref_nullptr",
             Lint::IllFormedAttributeInput => "ill_formed_attribute_input",
             Lint::InvalidReferenceCasting => "invalid_reference_casting",
@@ -135,7 +140,7 @@ impl Lint {
     /// The level where no attribute sets one.
     pub fn default_level(self) -> Level {
         match self {
-            Lint::UnfulfilledLintExpectations => Level::Warn,
+            Lint::ConstEvaluatableUnchecked | Lint::UnfulfilledLintExpectations => Level::Warn,
             _ => Level::Deny,
         }
     }
@@ -144,6 +149,7 @@ impl Lint {
     pub fn groups(self) -> &'static [&'static str] {
         match self {
             Lint::AmbiguousAssociatedItems
+            | Lint::ConstEvaluatableUnchecked
             | Lint::IllFormedAttributeInput
             | Lint::InvalidTypeParamDefault
             | Lint::PatternsInFnsWithoutBody

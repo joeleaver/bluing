@@ -115,7 +115,7 @@ impl Interp<'_, '_, '_> {
                 let is_fn = ptr.offset == 0
                     && ptr.provenance.is_some_and(|provenance| {
                         matches!(
-                            self.ev.globals.allocs.get(&provenance.alloc),
+                            self.ev.q.eval.globals.allocs.get(&provenance.alloc),
                             Some(GlobalAlloc::Function { .. })
                         )
                     });
@@ -245,7 +245,11 @@ impl Interp<'_, '_, '_> {
 
     fn owner_field_tys(&mut self, owner: FieldOwner, substs: Substs) -> Vec<Ty> {
         (0..bluing_typeck::field_count(self.ev.cx.hir, owner))
-            .map(|index| self.ev.env.field_ty(self.ev.cx, owner, index, substs))
+            .map(|index| {
+                self.ev
+                    .env
+                    .field_ty(self.ev.cx, self.ev.q, owner, index, substs)
+            })
             .collect()
     }
 
@@ -451,7 +455,7 @@ impl Interp<'_, '_, '_> {
             // Interning stopped at a dangling pointer, which is reported.
             return Ok(());
         }
-        let skip = match self.ev.globals.static_of(alloc) {
+        let skip = match self.ev.q.eval.globals.static_of(alloc) {
             // Statics are checked on their own.
             Some(_) if matches!(v.mode, Mode::Static { .. } | Mode::Promoted) => true,
             Some(id) => self.ev.cx.hir.statics[id].is_mut,

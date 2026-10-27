@@ -16,8 +16,8 @@ mod scope;
 use std::collections::HashMap;
 
 use bluing_hir::body::{Body as HirBody, BodyOwner, LocalId};
-use bluing_ty::TyCx;
 use bluing_ty::ty::{Mutability, Ty};
+use bluing_ty::{ConstEval, TyCx};
 use bluing_typeck::{BindingMode, BodyEnv};
 
 use crate::mir::{
@@ -33,6 +33,7 @@ use scope::{DropKind, Scopes};
 /// expression), with the region scopes it was built with.
 pub fn build_mir(
     cx: &mut TyCx<'_>,
+    consts: &mut dyn ConstEval,
     env: &mut BodyEnv,
     body: &HirBody,
     thir: &Thir,
@@ -40,10 +41,12 @@ pub fn build_mir(
     scopes: &ScopeTree,
 ) -> Body {
     let return_ty = thir.exprs[root].ty;
-    let mut builder = Builder::new(cx, env, body, thir, scopes, return_ty);
+    let mut builder = Builder::new(cx, consts, env, body, thir, scopes, return_ty);
     match body.owner {
         BodyOwner::Fn(_) => builder.construct_fn(root),
-        BodyOwner::Const(_) | BodyOwner::Static(_) => builder.construct_const(root),
+        BodyOwner::Const(_) | BodyOwner::Static(_) | BodyOwner::AnonConst(_) => {
+            builder.construct_const(root)
+        }
     }
     builder.remove_uninhabited_returns();
     builder.finish()
@@ -136,6 +139,7 @@ struct GuardFrame {
 
 struct Builder<'a, 'cx> {
     cx: &'a mut TyCx<'cx>,
+    consts: &'a mut dyn ConstEval,
     env: &'a mut BodyEnv,
     hir: &'a HirBody,
     thir: &'a Thir,
@@ -162,6 +166,7 @@ struct Builder<'a, 'cx> {
 impl<'a, 'cx> Builder<'a, 'cx> {
     fn new(
         cx: &'a mut TyCx<'cx>,
+        consts: &'a mut dyn ConstEval,
         env: &'a mut BodyEnv,
         hir: &'a HirBody,
         thir: &'a Thir,
@@ -170,6 +175,7 @@ impl<'a, 'cx> Builder<'a, 'cx> {
     ) -> Self {
         let mut builder = Builder {
             cx,
+            consts,
             env,
             hir,
             thir,
@@ -345,7 +351,7 @@ impl<'a, 'cx> Builder<'a, 'cx> {
                 continue;
             };
             let ty = destination.ty(&self.local_decls, &mut self.cx.interner).ty;
-            if self.env.is_uninhabited(self.cx, ty)
+            if self.env.is_uninhabited(self.cx, self.consts, ty)
                 && let Some(terminator) = &mut self.cfg.basic_blocks[index].terminator
                 && let TerminatorKind::Call { target, .. } = &mut terminator.kind
             {
@@ -415,11 +421,11 @@ impl<'a, 'cx> Builder<'a, 'cx> {
     }
 
     fn is_copy(&mut self, ty: Ty) -> bool {
-        self.env.is_copy(self.cx, ty)
+        self.env.is_copy(self.cx, self.consts, ty)
     }
 
     fn needs_drop(&mut self, ty: Ty) -> bool {
-        self.env.needs_drop(self.cx, ty)
+        self.env.needs_drop(self.cx, self.consts, ty)
     }
 
     fn place_ty(&mut self, place: &Place) -> Ty {

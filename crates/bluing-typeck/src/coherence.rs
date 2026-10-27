@@ -8,11 +8,11 @@ use bluing_hir::hir::{AssocItem, Fields};
 use bluing_hir::resolve::FieldOwner;
 use bluing_hir::{GenericOwner, ImplId, Name};
 use bluing_ty::TraitRef;
-use bluing_ty::TyCx;
 use bluing_ty::fold::{EraseRegions, TyFolder, fold_substs, subst, subst_substs};
 use bluing_ty::generics::{Generics, generics_of};
 use bluing_ty::predicates::Predicate;
 use bluing_ty::ty::{AdtId, Mutability, Ty, TyKind};
+use bluing_ty::{ConstEval, TyCx};
 
 use crate::infer::InferCtxt;
 use crate::traits::orphan::{InCrate, OrphanError};
@@ -21,7 +21,7 @@ use crate::traits::{
     param_env,
 };
 
-pub fn check(cx: &mut TyCx<'_>, crates: &[bluing_hir::CrateId]) {
+pub fn check(cx: &mut TyCx<'_>, consts: &mut dyn ConstEval, crates: &[bluing_hir::CrateId]) {
     let hir = cx.hir;
     let checked = |id: ImplId| crates.contains(&hir.modules[hir.impls[id].module].krate);
     let impls: Vec<ImplId> = hir
@@ -32,8 +32,8 @@ pub fn check(cx: &mut TyCx<'_>, crates: &[bluing_hir::CrateId]) {
         .collect();
     for &id in &impls {
         if let Some(trait_ref) = cx.impl_trait_refs.get(id).copied() {
-            check_orphan(cx, id, trait_ref);
-            check_lang_impl(cx, id, trait_ref);
+            check_orphan(cx, consts, id, trait_ref);
+            check_lang_impl(cx, consts, id, trait_ref);
         }
     }
     let by_trait: Vec<Vec<ImplId>> = cx.trait_impls.values().cloned().collect();
@@ -47,7 +47,7 @@ pub fn check(cx: &mut TyCx<'_>, crates: &[bluing_hir::CrateId]) {
                 if !cx.args_may_unify(ref_a.substs, ref_b.substs) {
                     continue;
                 }
-                if let Some(self_ty) = overlap(cx, a, b) {
+                if let Some(self_ty) = overlap(cx, consts, a, b) {
                     let message = format!(
                         "conflicting implementations of trait `{}` for type `{}`",
                         hir.traits[ref_a.trait_id].name,
@@ -63,7 +63,7 @@ pub fn check(cx: &mut TyCx<'_>, crates: &[bluing_hir::CrateId]) {
         for (index, &a) in impls.iter().enumerate() {
             for &b in &impls[index + 1..] {
                 if checked(a) || checked(b) {
-                    check_inherent_pair(cx, a, b);
+                    check_inherent_pair(cx, consts, a, b);
                 }
             }
         }
@@ -78,6 +78,7 @@ fn error(cx: &mut TyCx<'_>, id: ImplId, code: Code, message: String) {
 
 fn solver<'s, 'a>(
     cx: &'s mut TyCx<'a>,
+    consts: &'s mut dyn ConstEval,
     infer: &'s mut InferCtxt,
     param_env: &'s [Predicate],
     generics: &'s Generics,
@@ -87,6 +88,7 @@ fn solver<'s, 'a>(
     let crate_id = cx.hir.modules[cx.hir.impls[id].module].krate;
     Solver {
         cx,
+        consts,
         infer,
         param_env,
         generics,
@@ -98,7 +100,7 @@ fn solver<'s, 'a>(
 /// The orphan rules: a crate implements a trait of another crate only for
 /// a trait reference with a local type, and no uncovered type parameter
 /// before it.
-fn check_orphan(cx: &mut TyCx<'_>, id: ImplId, trait_ref: TraitRef) {
+fn check_orphan(cx: &mut TyCx<'_>, consts: &mut dyn ConstEval, id: ImplId, trait_ref: TraitRef) {
     let hir = cx.hir;
     let krate = hir.modules[hir.impls[id].module].krate;
     if hir.modules[hir.traits[trait_ref.trait_id].module].krate == krate {
@@ -106,7 +108,7 @@ fn check_orphan(cx: &mut TyCx<'_>, id: ImplId, trait_ref: TraitRef) {
     }
     let mut infer = InferCtxt::default();
     let generics = generics_of(hir, GenericOwner::Impl(id));
-    let result = solver(cx, &mut infer, &[], &generics, id, false)
+    let result = solver(cx, consts, &mut infer, &[], &generics, id, false)
         .orphan_check(trait_ref, InCrate::Local(krate));
     match result {
         Ok(()) => {}
@@ -127,7 +129,7 @@ fn check_orphan(cx: &mut TyCx<'_>, id: ImplId, trait_ref: TraitRef) {
 /// `Sized` has only the compiler's impls; `Copy` needs every field to be
 /// `Copy`, and is only for structs, enums and the primitive and pointer
 /// types that are always copied.
-fn check_lang_impl(cx: &mut TyCx<'_>, id: ImplId, trait_ref: TraitRef) {
+fn check_lang_impl(cx: &mut TyCx<'_>, consts: &mut dyn ConstEval, id: ImplId, trait_ref: TraitRef) {
     if Some(trait_ref.trait_id) == cx.lang_trait("sized") {
         let message = "explicit impls for the `Sized` trait are not permitted";
         error(cx, id, Code::Coherence, message.to_owned());
@@ -183,7 +185,7 @@ fn check_lang_impl(cx: &mut TyCx<'_>, id: ImplId, trait_ref: TraitRef) {
             let Some(predicate) = lang_predicate(cx, field, "copy") else {
                 return;
             };
-            let mut solver = solver(cx, &mut infer, &env, &generics, id, false);
+            let mut solver = solver(cx, consts, &mut infer, &env, &generics, id, false);
             let (field, _) = solver.normalize(field, 0);
             let predicate = match predicate {
                 Predicate::Trait(trait_ref) => {
@@ -230,7 +232,7 @@ fn holds(solver: &mut Solver<'_, '_>, predicate: Predicate) -> bool {
 
 /// Whether impls `a` and `b` could apply to the same types: the type they
 /// overlap on, if so.
-fn overlap(cx: &mut TyCx<'_>, a: ImplId, b: ImplId) -> Option<Ty> {
+fn overlap(cx: &mut TyCx<'_>, consts: &mut dyn ConstEval, a: ImplId, b: ImplId) -> Option<Ty> {
     let mut infer = InferCtxt::default();
     let substs_a = fresh_substs(cx, &mut infer, GenericOwner::Impl(a));
     let substs_b = fresh_substs(cx, &mut infer, GenericOwner::Impl(b));
@@ -258,7 +260,7 @@ fn overlap(cx: &mut TyCx<'_>, a: ImplId, b: ImplId) -> Option<Ty> {
             .map(|(predicate, _)| predicate),
     );
     let generics = Generics::default();
-    let mut solver = solver(cx, &mut infer, &[], &generics, b, true);
+    let mut solver = solver(cx, consts, &mut infer, &[], &generics, b, true);
     for predicate in predicates {
         if !solver.may_hold(predicate) {
             return None;
@@ -297,7 +299,7 @@ fn impl_header(cx: &mut TyCx<'_>, id: ImplId, substs: bluing_ty::ty::Substs) -> 
 
 /// Two inherent impls that could apply to the same type may not define the
 /// same function or constant.
-fn check_inherent_pair(cx: &mut TyCx<'_>, a: ImplId, b: ImplId) {
+fn check_inherent_pair(cx: &mut TyCx<'_>, consts: &mut dyn ConstEval, a: ImplId, b: ImplId) {
     let hir = cx.hir;
     let names_a: Vec<Name> = hir.impls[a]
         .items
@@ -312,7 +314,7 @@ fn check_inherent_pair(cx: &mut TyCx<'_>, a: ImplId, b: ImplId) {
             names_a.contains(&name).then(|| (name, item_loc(cx, item)))
         })
         .collect();
-    if duplicates.is_empty() || overlap(cx, a, b).is_none() {
+    if duplicates.is_empty() || overlap(cx, consts, a, b).is_none() {
         return;
     }
     for (name, loc) in duplicates {

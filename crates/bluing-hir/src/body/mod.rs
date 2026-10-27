@@ -6,6 +6,7 @@
 //! the same machinery as signatures: a local variable can only shadow a path
 //! made of a single name, and lowering checks that case itself.
 
+mod anon;
 mod assign;
 mod cond;
 mod control;
@@ -17,6 +18,8 @@ mod pat_list;
 mod resolve;
 mod walk;
 
+pub(crate) use anon::OuterLocals;
+pub use anon::{AnonConst, AnonConstKind, AnonConsts};
 pub use literal::{FloatSuffix, IntSuffix, Literal, LiteralError, lower_literal};
 
 use std::collections::BTreeMap;
@@ -24,9 +27,9 @@ use std::collections::BTreeMap;
 use bluing_base::{Diagnostic, FileId, TextRange};
 use la_arena::{Arena, ArenaMap, Idx};
 
-use crate::hir::{GenericArgs, Path, TypeRef};
+use crate::hir::{ConstExprPtr, GenericArgs, Path, TypeRef};
 use crate::resolve::{LifetimeRes, PathRes};
-use crate::{ConstId, CrateGraph, FnId, Hir, Name, Resolutions, StaticId};
+use crate::{AnonConstId, ConstId, CrateGraph, FnId, Hir, Name, Resolutions, StaticId};
 
 /// The item a body belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -34,6 +37,7 @@ pub enum BodyOwner {
     Fn(FnId),
     Const(ConstId),
     Static(StaticId),
+    AnonConst(AnonConstId),
 }
 
 pub type ExprId = Idx<Expr>;
@@ -60,7 +64,8 @@ pub struct Body {
     pub self_local: Option<LocalId>,
     /// The loop or block expression of each break target.
     pub break_targets: Vec<ExprId>,
-    /// The function's block, or the constant's initializer.
+    /// The function's block, or the constant's initializer (for a constant
+    /// argument written as a type, its path).
     pub root: ExprId,
     /// Resolutions of the paths and lifetimes written inside the body. Their
     /// ids count separately from the ids of paths in signatures.
@@ -148,11 +153,10 @@ pub enum Expr {
     },
     Tuple(Vec<ExprId>),
     Array(Vec<ExprId>),
-    /// `[value; count]`, where `count` is an integer literal or a constant
-    /// generic parameter.
+    /// `[value; count]`, where `count` is an anonymous constant.
     Repeat {
         value: ExprId,
-        count: ExprId,
+        count: ConstExprPtr,
     },
     Index {
         base: ExprId,
@@ -370,27 +374,61 @@ pub enum CmpOp {
     Ge,
 }
 
-/// Lowers and resolves every body in the compilation.
+/// Lowers and resolves every body in the compilation, and the anonymous
+/// constants in signatures (`anon_consts`, found resolving them) and in
+/// bodies.
 pub(crate) fn lower_bodies(
     hir: &Hir,
     graph: &CrateGraph,
     resolutions: &Resolutions,
     files: &crate::Files,
-) -> (BTreeMap<BodyOwner, Body>, Vec<Diagnostic>) {
+    anon_consts: Vec<crate::resolve::AnonConstSource>,
+) -> (BTreeMap<BodyOwner, Body>, AnonConsts, Vec<Diagnostic>) {
     let mut bodies = BTreeMap::new();
     let mut diagnostics = Vec::new();
     let env = crate::resolve::NameEnv::finished(hir, graph, resolutions);
+    let mut pending = anon_consts;
+    let mut outer_locals = anon::OuterLocals::new();
     for (owner, file, node) in lower::body_sources(hir, files) {
+        let scope = lower::owner_scope(hir, owner, file);
         let mut body = lower::lower(
             &env,
             owner,
             file,
+            scope.clone(),
             &node,
             files.get(file).origin.is_some(),
+            Vec::new(),
+            &mut outer_locals,
             &mut diagnostics,
         );
-        resolve::resolve_paths(hir, graph, resolutions, &mut body, &mut diagnostics);
+        let found = resolve::resolve_paths(
+            hir,
+            graph,
+            resolutions,
+            &scope,
+            &mut body,
+            &outer_locals,
+            &mut diagnostics,
+        );
+        pending.extend(found);
         bodies.insert(owner, body);
     }
-    (bodies, diagnostics)
+    let mut anon = AnonConsts::default();
+    let cx = anon::AnonCx {
+        hir,
+        graph,
+        resolutions,
+        files,
+        env: &env,
+    };
+    anon::lower_anon_consts(
+        &cx,
+        pending,
+        &outer_locals,
+        &mut anon,
+        &mut bodies,
+        &mut diagnostics,
+    );
+    (bodies, anon, diagnostics)
 }

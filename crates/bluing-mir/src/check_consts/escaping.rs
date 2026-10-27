@@ -16,6 +16,7 @@ pub fn check_escaping_mut_borrows(cx: &TyCx<'_>, body: &Body) -> Vec<Diagnostic>
     let hir = cx.hir;
     let file = match body.owner {
         BodyOwner::Const(id) => hir.consts[id].loc.file,
+        BodyOwner::AnonConst(id) => cx.anon_consts[id].file,
         BodyOwner::Static(id) if !hir.statics[id].is_mut => hir.statics[id].loc.file,
         // A mutable static may hold mutable references (`&mut [1, 2]`),
         // and a `const fn`'s locals do not outlive it.

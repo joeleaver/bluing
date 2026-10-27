@@ -52,7 +52,7 @@ fn layouts(text: &str) -> String {
         let mut env = BodyEnv::for_module(cx, root);
         for (_, id, name) in aliases {
             let ty = cx.alias_ty(id);
-            let layout = match env.layout_of(cx, ty) {
+            let layout = match env.layout_of(cx, &mut support::NoConstants, ty) {
                 Ok(layout) => bluing_ty::layout::print_layout(&layout),
                 Err(error) => format!("{error:?}"),
             };

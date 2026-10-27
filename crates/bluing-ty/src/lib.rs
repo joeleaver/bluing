@@ -4,6 +4,7 @@
 //! needs types to check: lifetime elision, generic arguments, where `_` and
 //! `!` may appear, unused parameters, and impl headers.
 
+mod anon_const;
 mod args;
 mod assoc_ty;
 mod coherence;
@@ -20,6 +21,7 @@ pub mod predicates;
 pub mod ty;
 pub mod variance;
 
+pub use anon_const::ConstEval;
 pub use coherence::{SimplifiedType, TraitRef};
 pub use collect::ItemTypes;
 pub use display::TyDisplay;
@@ -28,8 +30,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 use bluing_base::Diagnostic;
+use bluing_hir::body::{AnonConsts, Body, BodyOwner};
 use bluing_hir::{
-    Analysis, CrateGraph, Files, GenericParamId, Hir, ImplId, Resolutions, TypeAliasId,
+    Analysis, AnonConstId, CrateGraph, Files, GenericParamId, Hir, ImplId, Resolutions, TypeAliasId,
 };
 use la_arena::ArenaMap;
 
@@ -40,6 +43,12 @@ use crate::ty::{Interner, Ty};
 /// index of inherent impls.
 pub struct TyCx<'a> {
     pub hir: &'a Hir,
+    pub bodies: &'a BTreeMap<BodyOwner, Body>,
+    pub anon_consts: &'a AnonConsts,
+    /// The type of each anonymous constant whose type was decided, by
+    /// lowering the type or expression it is in (rustc's
+    /// `feed_anon_const_type`).
+    pub anon_const_tys: HashMap<AnonConstId, Ty>,
     pub graph: &'a CrateGraph,
     pub files: &'a Files,
     pub resolutions: &'a Resolutions,
@@ -67,6 +76,9 @@ pub struct TyCx<'a> {
 pub fn collect<'a>(analysis: &'a Analysis, graph: &'a CrateGraph) -> TyCx<'a> {
     let mut cx = TyCx {
         hir: &analysis.hir,
+        bodies: &analysis.bodies,
+        anon_consts: &analysis.anon_consts,
+        anon_const_tys: HashMap::new(),
         graph,
         files: &analysis.files,
         resolutions: &analysis.resolutions,
@@ -96,6 +108,8 @@ impl TyCx<'_> {
         TyDisplay {
             interner: &self.interner,
             hir: self.hir,
+            files: self.files,
+            anon_consts: self.anon_consts,
             generics,
             ty,
         }

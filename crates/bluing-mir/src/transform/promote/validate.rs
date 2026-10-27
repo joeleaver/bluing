@@ -54,11 +54,7 @@ pub fn validate_candidates(
 }
 
 /// Whether `local`, a temporary, has qualif `Q` by what was assigned to it.
-fn qualif_local<Q: Qualif>(
-    ccx: &mut ConstCx<'_, '_, '_>,
-    temps: &[TempState],
-    local: Local,
-) -> bool {
+fn qualif_local<Q: Qualif>(ccx: &mut ConstCx<'_, '_>, temps: &[TempState], local: Local) -> bool {
     let TempState::Defined { location, .. } = temps[local.index()] else {
         return false;
     };
@@ -66,7 +62,7 @@ fn qualif_local<Q: Qualif>(
         StmtOrTerm::Statement(statement) => {
             let rvalue = assigned_rvalue(statement);
             let mut in_local =
-                |ccx: &mut ConstCx<'_, '_, '_>, local| qualif_local::<Q>(ccx, temps, local);
+                |ccx: &mut ConstCx<'_, '_>, local| qualif_local::<Q>(ccx, temps, local);
             qualifs::in_rvalue::<Q>(ccx, &mut in_local, rvalue)
         }
         // A call's result, of which only the type is known.
@@ -99,7 +95,7 @@ impl Validator<'_, '_, '_> {
     fn qualif_local<Q: Qualif>(&mut self, local: Local) -> bool {
         let mut ccx = ConstCx {
             cx: &mut *self.ev.cx,
-            qcx: &mut self.ev.qualifs,
+            q: &mut *self.ev.q,
             env: &mut *self.env,
             body: self.body,
             const_kind: self.const_kind,

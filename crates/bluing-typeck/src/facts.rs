@@ -3,15 +3,15 @@
 //! `Copy`, whether dropping a value of it may run code, whether it has
 //! values, and the types of fields and callables.
 
-use bluing_hir::body::BodyOwner;
+use bluing_hir::body::{AnonConstKind, BodyOwner};
 use bluing_hir::hir::{Container, Fields};
-use bluing_hir::resolve::FieldOwner;
+use bluing_hir::resolve::{FieldOwner, ScopeOrigin, SigScope};
 use bluing_hir::{CrateId, GenericOwner, Hir, ModuleId};
-use bluing_ty::TyCx;
 use bluing_ty::fold::{erase_regions, subst};
 use bluing_ty::generics::{Generics, ParamKind, generics_of};
 use bluing_ty::predicates::Predicate;
 use bluing_ty::ty::{AdtId, CallableId, Const, GenericArg, ParamIndex, Region, Substs, Ty, TyKind};
+use bluing_ty::{ConstEval, TyCx};
 
 use crate::infer::InferCtxt;
 use crate::traits::{Solver, lang_predicate, param_env};
@@ -239,7 +239,10 @@ pub fn field_count(hir: &Hir, owner: FieldOwner) -> usize {
 }
 
 /// The module a body's code is in, and the item whose generics it sees.
-pub fn body_context(hir: &Hir, owner: BodyOwner) -> (ModuleId, Option<GenericOwner>) {
+/// An anonymous constant sees none, as rustc's under `min_const_generics`,
+/// but a repeat count sees those of the code around it.
+pub fn body_context(cx: &TyCx<'_>, owner: BodyOwner) -> (ModuleId, Option<GenericOwner>) {
+    let hir = cx.hir;
     match owner {
         BodyOwner::Fn(id) => (
             container_module(hir, hir.functions[id].container),
@@ -247,14 +250,59 @@ pub fn body_context(hir: &Hir, owner: BodyOwner) -> (ModuleId, Option<GenericOwn
         ),
         BodyOwner::Const(id) => {
             let container = hir.consts[id].container;
-            let generic_owner = match container {
-                Container::Module(_) => None,
-                Container::Trait(t) => Some(GenericOwner::Trait(t)),
-                Container::Impl(i) => Some(GenericOwner::Impl(i)),
-            };
-            (container_module(hir, container), generic_owner)
+            (
+                container_module(hir, container),
+                container_generics(container),
+            )
         }
         BodyOwner::Static(id) => (hir.statics[id].module, None),
+        BodyOwner::AnonConst(id) => {
+            let c = &cx.anon_consts[id];
+            let (module, generics) = match c.parent {
+                ScopeOrigin::Signature(owner) => signature_context(hir, owner),
+                ScopeOrigin::Body(parent) => body_context(cx, parent),
+                ScopeOrigin::Module => unreachable!("anonymous constants are in items"),
+            };
+            let generics = generics.filter(|_| c.kind == AnonConstKind::RepeatCount);
+            (module, generics)
+        }
+    }
+}
+
+/// The module of the item whose signature `owner` is, and its generics.
+fn signature_context(hir: &Hir, owner: SigScope) -> (ModuleId, Option<GenericOwner>) {
+    match owner {
+        SigScope::Struct(id) => (hir.structs[id].module, Some(GenericOwner::Struct(id))),
+        SigScope::Enum(id) => (hir.enums[id].module, Some(GenericOwner::Enum(id))),
+        SigScope::Trait(id) => (hir.traits[id].module, Some(GenericOwner::Trait(id))),
+        SigScope::Impl(id) | SigScope::ImplSelfTy(id) => {
+            (hir.impls[id].module, Some(GenericOwner::Impl(id)))
+        }
+        SigScope::Fn(id) => (
+            container_module(hir, hir.functions[id].container),
+            Some(GenericOwner::Fn(id)),
+        ),
+        SigScope::TypeAlias(id) => (
+            container_module(hir, hir.type_aliases[id].container),
+            Some(GenericOwner::TypeAlias(id)),
+        ),
+        SigScope::Const(id) => {
+            let container = hir.consts[id].container;
+            (
+                container_module(hir, container),
+                container_generics(container),
+            )
+        }
+        SigScope::Static(id) => (hir.statics[id].module, None),
+    }
+}
+
+/// The generics an item in `container` sees of it.
+fn container_generics(container: Container) -> Option<GenericOwner> {
+    match container {
+        Container::Module(_) => None,
+        Container::Trait(t) => Some(GenericOwner::Trait(t)),
+        Container::Impl(i) => Some(GenericOwner::Impl(i)),
     }
 }
 
@@ -279,7 +327,7 @@ pub struct BodyEnv {
 
 impl BodyEnv {
     pub fn new(cx: &mut TyCx<'_>, owner: BodyOwner) -> BodyEnv {
-        let (module, generic_owner) = body_context(cx.hir, owner);
+        let (module, generic_owner) = body_context(cx, owner);
         let (generics, param_env) = match generic_owner {
             Some(generic_owner) => (
                 generics_of(cx.hir, generic_owner),
@@ -346,9 +394,14 @@ impl BodyEnv {
         cx.interner.substs(args)
     }
 
-    fn solver<'s, 'a>(&'s mut self, cx: &'s mut TyCx<'a>) -> Solver<'s, 'a> {
+    fn solver<'s, 'a>(
+        &'s mut self,
+        cx: &'s mut TyCx<'a>,
+        consts: &'s mut dyn ConstEval,
+    ) -> Solver<'s, 'a> {
         Solver {
             cx,
+            consts,
             infer: &mut self.infer,
             param_env: &self.param_env,
             generics: &self.generics,
@@ -358,69 +411,78 @@ impl BodyEnv {
     }
 
     /// See [`Solver::is_copy`].
-    pub fn is_copy(&mut self, cx: &mut TyCx<'_>, ty: Ty) -> bool {
-        self.solver(cx).is_copy(ty)
+    pub fn is_copy(&mut self, cx: &mut TyCx<'_>, consts: &mut dyn ConstEval, ty: Ty) -> bool {
+        self.solver(cx, consts).is_copy(ty)
     }
 
     /// See [`Solver::needs_drop`].
-    pub fn needs_drop(&mut self, cx: &mut TyCx<'_>, ty: Ty) -> bool {
-        self.solver(cx).needs_drop(ty)
+    pub fn needs_drop(&mut self, cx: &mut TyCx<'_>, consts: &mut dyn ConstEval, ty: Ty) -> bool {
+        self.solver(cx, consts).needs_drop(ty)
     }
 
     /// See [`Solver::is_freeze`].
-    pub fn is_freeze(&mut self, cx: &mut TyCx<'_>, ty: Ty) -> bool {
-        self.solver(cx).is_freeze(ty)
+    pub fn is_freeze(&mut self, cx: &mut TyCx<'_>, consts: &mut dyn ConstEval, ty: Ty) -> bool {
+        self.solver(cx, consts).is_freeze(ty)
     }
 
     /// Whether `ty` has no values, as seen from the body's module.
-    pub fn is_uninhabited(&mut self, cx: &mut TyCx<'_>, ty: Ty) -> bool {
+    pub fn is_uninhabited(
+        &mut self,
+        cx: &mut TyCx<'_>,
+        consts: &mut dyn ConstEval,
+        ty: Ty,
+    ) -> bool {
         let module = self.module;
-        self.solver(cx).is_uninhabited_from(ty, module)
+        self.solver(cx, consts).is_uninhabited_from(ty, module)
     }
 
     /// See [`Solver::field_ty`].
     pub fn field_ty(
         &mut self,
         cx: &mut TyCx<'_>,
+        consts: &mut dyn ConstEval,
         owner: FieldOwner,
         index: usize,
         substs: Substs,
     ) -> Ty {
-        self.solver(cx).field_ty(owner, index, substs)
+        self.solver(cx, consts).field_ty(owner, index, substs)
     }
 
     /// See [`Solver::callable_sig`].
     pub fn callable_sig(
         &mut self,
         cx: &mut TyCx<'_>,
+        consts: &mut dyn ConstEval,
         callable: CallableId,
         substs: Substs,
     ) -> (Vec<Ty>, Ty) {
-        self.solver(cx).callable_sig(callable, substs)
+        self.solver(cx, consts).callable_sig(callable, substs)
     }
 
     /// See [`Solver::resolve_assoc_const`].
     pub fn resolve_assoc_const(
         &mut self,
         cx: &mut TyCx<'_>,
+        consts: &mut dyn ConstEval,
         id: bluing_hir::ConstId,
         substs: Substs,
     ) -> Option<(bluing_hir::ConstId, Substs)> {
-        self.solver(cx).resolve_assoc_const(id, substs)
+        self.solver(cx, consts).resolve_assoc_const(id, substs)
     }
 
     /// `ty` with its associated types normalized as far as the body's
     /// where clauses allow, and lifetimes erased.
-    pub fn normalize(&mut self, cx: &mut TyCx<'_>, ty: Ty) -> Ty {
-        self.solver(cx).normalize_erased(ty)
+    pub fn normalize(&mut self, cx: &mut TyCx<'_>, consts: &mut dyn ConstEval, ty: Ty) -> Ty {
+        self.solver(cx, consts).normalize_erased(ty)
     }
 
     /// The layout of `ty` with the body's where clauses.
     pub fn layout_of(
         &mut self,
         cx: &mut TyCx<'_>,
+        consts: &mut dyn ConstEval,
         ty: Ty,
     ) -> Result<std::rc::Rc<bluing_ty::layout::Layout>, bluing_ty::layout::LayoutError> {
-        self.solver(cx).layout_of(ty)
+        self.solver(cx, consts).layout_of(ty)
     }
 }

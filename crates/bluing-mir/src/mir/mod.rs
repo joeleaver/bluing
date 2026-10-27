@@ -28,6 +28,24 @@ pub use print::print_body;
 pub use rvalue::*;
 pub use validate::validate;
 
+/// Checks that `body`, `owner`'s MIR (or a constant promoted out of it), is
+/// valid; one that is not is a bug in building it or a pass on it.
+pub fn assert_valid(
+    cx: &mut bluing_ty::TyCx<'_>,
+    consts: &mut dyn bluing_ty::ConstEval,
+    env: &mut bluing_typeck::BodyEnv,
+    owner: bluing_hir::body::BodyOwner,
+    body: &Body,
+) {
+    let problems = validate(body, cx, consts, env);
+    assert!(
+        problems.is_empty(),
+        "the MIR of {owner:?} ({:?}) is invalid: {problems:#?}\n{}",
+        body.promoted,
+        print_body(body, cx, Some(env.generics()))
+    );
+}
+
 /// A local: the return place (`_0`), then the arguments, then variables
 /// and temporaries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

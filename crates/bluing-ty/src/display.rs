@@ -2,7 +2,9 @@
 
 use std::fmt;
 
-use bluing_hir::Hir;
+use bluing_hir::body::AnonConsts;
+use bluing_hir::ra_ap_syntax::AstNode;
+use bluing_hir::{Files, Hir};
 
 use crate::generics::Generics;
 use crate::ty::{
@@ -15,6 +17,8 @@ use crate::ty::{
 pub struct TyDisplay<'a> {
     pub interner: &'a Interner,
     pub hir: &'a Hir,
+    pub files: &'a Files,
+    pub anon_consts: &'a AnonConsts,
     pub generics: Option<&'a Generics>,
     pub ty: Ty,
 }
@@ -24,6 +28,8 @@ impl TyDisplay<'_> {
         TyDisplay {
             interner: self.interner,
             hir: self.hir,
+            files: self.files,
+            anon_consts: self.anon_consts,
             generics: self.generics,
             ty,
         }
@@ -55,6 +61,12 @@ impl TyDisplay<'_> {
         match value {
             Const::Value(value) => write!(f, "{value}"),
             Const::Param(index) => self.param(f, index.0),
+            // Its source, as rustc prints a local anonymous constant.
+            Const::Unevaluated(id) => {
+                let c = &self.anon_consts[id];
+                let text = self.files.get(c.file).tree.syntax().text();
+                write!(f, "{}", text.slice(c.range))
+            }
             Const::Infer(_) | Const::Error => write!(f, "_"),
         }
     }

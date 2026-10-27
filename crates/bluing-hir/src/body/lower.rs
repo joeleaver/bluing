@@ -5,6 +5,7 @@ use bluing_base::{Code, Diagnostic, FileId, TextRange};
 use bluing_syntax::ra_ap_syntax::{AstNode, SyntaxNode, ast};
 use la_arena::{Arena, ArenaMap};
 
+use super::anon::OuterLocals;
 use super::control::TargetScope;
 use super::pat::TopPat;
 use super::{BindingAnnotation, Body, BodyOwner, Expr, ExprId, LocalId};
@@ -21,8 +22,10 @@ pub(super) enum BodySource {
         params: Vec<Option<ast::Pat>>,
         self_param: Option<(bool, TextRange)>,
     },
-    /// A constant or static initializer.
+    /// A constant or static initializer, or an anonymous constant.
     Init(ast::Expr),
+    /// An anonymous constant written as a type: a path to a constant.
+    ConstPath(ast::Path),
 }
 
 /// Every body in the compilation, with its syntax.
@@ -71,10 +74,11 @@ pub(super) fn body_sources(hir: &Hir, files: &Files) -> Vec<(BodyOwner, FileId, 
     sources
 }
 
-/// The lexical scope a body's paths are written in.
+/// The lexical scope a body's paths are written in (an anonymous
+/// constant's is the scope around it, see `anon.rs`).
 pub(super) fn owner_scope<'h>(hir: &'h Hir, owner: BodyOwner, file: FileId) -> LexScope<'h> {
-    use crate::resolve::{container_scope, scope};
-    match owner {
+    use crate::resolve::{ScopeOrigin, container_scope, scope};
+    let mut lex = match owner {
         BodyOwner::Fn(id) => {
             let f = &hir.functions[id];
             let mut lex = container_scope(hir, f.container, file);
@@ -84,20 +88,31 @@ pub(super) fn owner_scope<'h>(hir: &'h Hir, owner: BodyOwner, file: FileId) -> L
         }
         BodyOwner::Const(id) => container_scope(hir, hir.consts[id].container, file),
         BodyOwner::Static(id) => scope(hir.statics[id].module, file, Vec::new(), None),
-    }
+        BodyOwner::AnonConst(_) => unreachable!("an anonymous constant's scope is its parent's"),
+    };
+    lex.origin = ScopeOrigin::Body(owner);
+    lex
 }
 
-pub(super) fn lower(
-    env: &NameEnv<'_>,
+/// Lowers `owner`'s body from `source`, written in `scope`. In an
+/// anonymous constant, `outer_locals` are the local variables around it,
+/// which it may not use; the locals around each anonymous constant in the
+/// body go to `anon_locals`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn lower<'a>(
+    env: &'a NameEnv<'a>,
     owner: BodyOwner,
     file: FileId,
+    scope: LexScope<'a>,
     source: &BodySource,
     hygienic: bool,
+    outer_locals: Vec<Name>,
+    anon_locals: &mut OuterLocals,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Body {
     let mut lowerer = Lowerer {
         env,
-        scope: owner_scope(env.hir, owner, file),
+        scope,
         file,
         hygienic,
         in_fn: matches!(owner, BodyOwner::Fn(_)),
@@ -113,6 +128,9 @@ pub(super) fn lower(
         targets: Vec::new(),
         path_count: 0,
         lifetime_count: 0,
+        outer_locals,
+        anon_locals,
+        new_anon: Vec::new(),
         diagnostics,
     };
     let mut params = Vec::new();
@@ -144,6 +162,14 @@ pub(super) fn lower(
             lowerer.block_expr(block)
         }
         BodySource::Init(expr) => lowerer.expr(Some(expr.clone())),
+        BodySource::ConstPath(path) => {
+            let range = path.syntax().text_range();
+            let expr = match lowerer.with_types(|types| types.path(path)) {
+                Some(path) => Expr::Path(super::PathExpr::Item(path)),
+                None => Expr::Missing,
+            };
+            lowerer.alloc(expr, range)
+        }
     };
     Body {
         owner,
@@ -196,6 +222,12 @@ pub(super) struct Lowerer<'a, 'd> {
     pub(super) targets: Vec<TargetScope>,
     pub(super) path_count: u32,
     pub(super) lifetime_count: u32,
+    /// In an anonymous constant: the local variables around it.
+    pub(super) outer_locals: Vec<Name>,
+    /// The local variables around each anonymous constant in the body.
+    pub(super) anon_locals: &'d mut OuterLocals,
+    /// The anonymous constants in the types just lowered.
+    new_anon: Vec<TextRange>,
     pub diagnostics: &'d mut Vec<Diagnostic>,
 }
 
@@ -205,13 +237,44 @@ impl Lowerer<'_, '_> {
             .push(Diagnostic::new(self.file, range, code, message));
     }
 
-    pub fn types(&mut self) -> TypeLowerer<'_> {
-        TypeLowerer {
+    /// Lowers types or paths with `f`, noting the local variables around
+    /// the anonymous constants in them.
+    pub fn with_types<R>(&mut self, f: impl FnOnce(&mut TypeLowerer<'_>) -> R) -> R {
+        let mut types = TypeLowerer {
             file: self.file,
             path_count: &mut self.path_count,
             lifetime_count: &mut self.lifetime_count,
             diagnostics: self.diagnostics,
+            anon_consts: Some(&mut self.new_anon),
+        };
+        let result = f(&mut types);
+        for range in std::mem::take(&mut self.new_anon) {
+            self.note_anon_const(range);
         }
+        result
+    }
+
+    /// Notes the local variables around the anonymous constant at `range`.
+    pub(super) fn note_anon_const(&mut self, range: TextRange) {
+        let names = self
+            .local_scopes
+            .iter()
+            .flatten()
+            .map(|(name, _)| name.clone())
+            .chain(self.outer_locals.iter().cloned())
+            .collect();
+        self.anon_locals.insert((self.file, range), names);
+    }
+
+    /// Whether `name`, not a local variable of this body, is one around it
+    /// (it is in an anonymous constant), which it may not use: reports it.
+    pub(super) fn outer_local(&mut self, name: &Name, range: TextRange) -> bool {
+        if !self.outer_locals.contains(name) {
+            return false;
+        }
+        let message = "attempt to use a non-constant value in a constant";
+        self.error(range, Code::NonConst, message);
+        true
     }
 
     pub fn bind(&mut self, name: Name, local: LocalId) {

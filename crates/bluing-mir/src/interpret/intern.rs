@@ -122,6 +122,8 @@ impl Interp<'_, '_, '_> {
         }
         let pointers = allocation.provenance.values().copied().collect();
         self.ev
+            .q
+            .eval
             .globals
             .allocs
             .insert(alloc, GlobalAlloc::Memory(allocation));
@@ -131,6 +133,7 @@ impl Interp<'_, '_, '_> {
     /// Whether `alloc` is global memory (a static not evaluated yet is,
     /// but the static being evaluated is not).
     pub fn is_global(&self, alloc: AllocId) -> bool {
-        !self.memory.allocs.contains_key(&alloc) && self.ev.globals.allocs.contains_key(&alloc)
+        !self.memory.allocs.contains_key(&alloc)
+            && self.ev.q.eval.globals.allocs.contains_key(&alloc)
     }
 }

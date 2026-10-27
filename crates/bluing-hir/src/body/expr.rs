@@ -73,7 +73,7 @@ impl Lowerer<'_, '_> {
                 let receiver = self.expr(e.receiver());
                 let generic_args = e
                     .generic_arg_list()
-                    .map(|list| self.types().generic_args(&list));
+                    .map(|list| self.with_types(|types| types.generic_args(&list)));
                 let args = self.exprs(e.arg_list().into_iter().flat_map(|list| list.args()));
                 Expr::MethodCall {
                     receiver,
@@ -103,7 +103,10 @@ impl Lowerer<'_, '_> {
                     repeat,
                 } => {
                     let value = self.expr(initializer);
-                    let count = self.expr(repeat);
+                    // A missing count is a syntax error the parser reported.
+                    let Some(count) = self.with_types(|types| types.expr(repeat)) else {
+                        return Lowered::New(Expr::Missing);
+                    };
                     Expr::Repeat { value, count }
                 }
             },
@@ -145,7 +148,7 @@ impl Lowerer<'_, '_> {
             ast::Expr::RangeExpr(_) => return self.not_yet(range, "range expressions"),
             ast::Expr::CastExpr(e) => {
                 let expr = self.expr(e.expr());
-                let ty = self.types().ty_opt(e.ty());
+                let ty = self.with_types(|types| types.ty_opt(e.ty()));
                 Expr::Cast { expr, ty }
             }
             ast::Expr::TryExpr(_) => return self.not_yet(range, "`?` expressions"),
@@ -188,22 +191,29 @@ impl Lowerer<'_, '_> {
                 }
             };
         }
-        let Some(lowered) = self.types().path(path) else {
+        let Some(lowered) = self.with_types(|types| types.path(path)) else {
             return Expr::Missing;
         };
         if let [segment] = lowered.segments.as_slice()
             && lowered.kind == PathKind::Plain
             && lowered.qself.is_none()
             && segment.args.is_none()
-            && let Some(local) = self.local(&segment.name)
         {
-            return Expr::Path(PathExpr::Local(local));
+            if let Some(local) = self.local(&segment.name) {
+                return Expr::Path(PathExpr::Local(local));
+            }
+            if self.outer_local(&segment.name, segment.range) {
+                return Expr::Missing;
+            }
         }
         Expr::Path(PathExpr::Item(lowered))
     }
 
     pub(super) fn record_expr(&mut self, e: &ast::RecordExpr, range: TextRange) -> Lowered {
-        let Some(path) = e.path().and_then(|path| self.types().path(&path)) else {
+        let Some(path) = e
+            .path()
+            .and_then(|path| self.with_types(|types| types.path(&path)))
+        else {
             return Lowered::New(Expr::Missing);
         };
         let list = e.record_expr_field_list();
@@ -220,6 +230,7 @@ impl Lowerer<'_, '_> {
                     let name = Name::new(name.text());
                     let expr = match self.local(&name) {
                         Some(local) => Expr::Path(PathExpr::Local(local)),
+                        None if self.outer_local(&name, field_range) => Expr::Missing,
                         None => {
                             Expr::Path(PathExpr::Item(self.single_name_path(name, field_range)))
                         }

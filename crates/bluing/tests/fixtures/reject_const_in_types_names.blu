@@ -1,0 +1,54 @@
+// bluing: non-const, non-const, unused-param, non-const, non-const, non-const, non-const, non-const, generic-args, non-const, non-const, non-const, non-const
+// rustc: error
+// What the anonymous constants in types and repeat counts may name: no
+// generic parameter unless the constant is only its name (or, in a repeat
+// count, a type parameter), no `Self` whose type has generic parameters,
+// and no local variable (E0435).
+pub struct Buffer<const M: usize>;
+pub fn param<const M: usize>() -> [u8; M + 1] {
+    loop {}
+}
+pub fn braced_param<const M: usize>(_: Buffer<{ M * 2 }>) {}
+pub struct Holder<T> {
+    pub a: [u8; { let _x: Option<T> = None; 1 }],
+}
+pub fn lifetime<'a>() -> [u8; { let _r: Option<&'a u8> = None; 1 }] {
+    loop {}
+}
+pub fn local() {
+    let n = 3;
+    let _a = [0; n];
+}
+pub fn local_in_type() {
+    let n = 3;
+    let _a: [u8; n] = loop {};
+}
+pub fn make<const M: usize>() {}
+pub fn local_argument() {
+    let n = 3;
+    make::<n>();
+}
+pub trait Tr {
+    fn f() -> [u8; { let _s: Option<Self> = None; 1 }];
+}
+pub struct G<T>(pub T);
+impl<T> G<T> {
+    pub fn f() -> [u8; { let _x: Option<&Self> = None; 1 }] {
+        loop {}
+    }
+    pub fn g() -> [u8; { let _x = Self::h; 1 }] {
+        loop {}
+    }
+    pub fn h() {}
+}
+pub struct H<T> {
+    pub a: [u8; { let _x: Option<&Self> = None; 1 }],
+    pub t: T,
+}
+pub struct C;
+impl C {
+    pub const L: usize = 2;
+    pub fn f() -> [u8; { let _x: Option<&Self> = None; Self::L }] {
+        [0; 2]
+    }
+}

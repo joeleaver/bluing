@@ -11,6 +11,7 @@ use bluing_hir::body::BodyOwner;
 
 use super::Evaluator;
 use super::error::{EvalError, EvalResult};
+use crate::NoMir;
 use crate::check_consts::{const_context, owner_loc, owner_name};
 use crate::transform::{self, PromotedMir};
 
@@ -25,41 +26,40 @@ pub(super) enum Promotion {
 pub enum MirUnavailable {
     /// The body is another crate's.
     Missing,
-    /// Promoting the body needs the body itself (reported).
-    Cycle,
+    /// Promoting the body needs the body itself, or type checking it found
+    /// errors (both reported).
+    Erroneous,
 }
 
 impl Evaluator<'_, '_> {
     /// `owner`'s MIR after promotion, promoted once.
     pub fn mir_promoted(&mut self, owner: BodyOwner) -> Result<Rc<PromotedMir>, MirUnavailable> {
-        match self.mir.get(&owner) {
+        match self.q.eval.mir.get(&owner) {
             Some(Promotion::Done(mir)) => return Ok(mir.clone()),
             Some(Promotion::InProgress) => {
                 let (file, range) = owner_loc(self.cx, owner);
                 let name = owner_name(self.cx, owner);
-                self.diagnostics.push(Diagnostic::new(
+                self.q.diagnostics.push(Diagnostic::new(
                     file,
                     range,
                     Code::Cycle,
                     format!("cycle detected when promoting constants in MIR for `{name}`"),
                 ));
-                return Err(MirUnavailable::Cycle);
+                return Err(MirUnavailable::Erroneous);
             }
             None => {}
         }
-        let built = self.built;
-        let Some(body) = built.get(&owner) else {
-            return Err(MirUnavailable::Missing);
+        let body = match self.q.mir_built(self.cx, owner) {
+            Ok(body) => body,
+            Err(NoMir::OtherCrate) => return Err(MirUnavailable::Missing),
+            Err(NoMir::Erroneous) => return Err(MirUnavailable::Erroneous),
         };
-        self.mir.insert(owner, Promotion::InProgress);
+        self.q.eval.mir.insert(owner, Promotion::InProgress);
         if const_context(self.cx.hir, owner).is_some() {
-            self.qualifs.body_qualifs(self.cx, owner);
+            self.q.body_qualifs(self.cx, owner);
         }
-        let mir = Rc::new(transform::mir_promoted(self, body.clone()));
-        // What const checking found, of this body and of the constants
-        // promotion asked about.
-        self.diagnostics.append(&mut self.qualifs.diagnostics);
-        self.mir.insert(owner, Promotion::Done(mir.clone()));
+        let mir = Rc::new(transform::mir_promoted(self, (*body).clone()));
+        self.q.eval.mir.insert(owner, Promotion::Done(mir.clone()));
         Ok(mir)
     }
 
@@ -72,27 +72,31 @@ impl Evaluator<'_, '_> {
         missing: impl FnOnce(&Self) -> String,
     ) -> EvalResult<Rc<PromotedMir>> {
         match self.mir_promoted(owner) {
-            Ok(_) if self.qualifs.tainted.contains(&owner) => Err(EvalError::ErroneousConstant),
+            Ok(_) if self.q.qualifs.tainted.contains(&owner) => Err(EvalError::ErroneousConstant),
             Ok(mir) => Ok(mir),
             Err(MirUnavailable::Missing) => Err(EvalError::NotYetSupported(missing(self))),
-            Err(MirUnavailable::Cycle) => Err(EvalError::ErroneousConstant),
+            Err(MirUnavailable::Erroneous) => Err(EvalError::ErroneousConstant),
         }
     }
 
-    /// Promotes every body, as rustc promotes each before borrow checking
-    /// it.
+    /// Promotes every body (with MIR), as rustc promotes each before
+    /// borrow checking it.
     pub fn promote_all(&mut self) {
-        let built = self.built;
-        for &owner in built.keys() {
+        let bodies = self.cx.bodies;
+        for &owner in bodies.keys() {
             let _ = self.mir_promoted(owner);
         }
     }
 
     /// Every body's MIR after promotion (of those promoted).
     pub fn promoted_mir(&self) -> impl Iterator<Item = (BodyOwner, Rc<PromotedMir>)> + '_ {
-        self.mir.iter().filter_map(|(&owner, state)| match state {
-            Promotion::Done(mir) => Some((owner, mir.clone())),
-            Promotion::InProgress => None,
-        })
+        self.q
+            .eval
+            .mir
+            .iter()
+            .filter_map(|(&owner, state)| match state {
+                Promotion::Done(mir) => Some((owner, mir.clone())),
+                Promotion::InProgress => None,
+            })
     }
 }

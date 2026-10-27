@@ -78,7 +78,7 @@ impl DropCtxt<'_, '_, '_> {
                     let count = bluing_typeck::field_count(self.elaborator.cx.hir, owner);
                     for index in 0..count {
                         let e = &mut *self.elaborator;
-                        let ty = e.env.field_ty(e.cx, owner, index, substs);
+                        let ty = e.env.field_ty(e.cx, e.consts, owner, index, substs);
                         if self.needs_drop(ty) {
                             have_otherwise_with_drop_glue = true;
                         }

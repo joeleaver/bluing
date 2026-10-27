@@ -17,8 +17,12 @@ pub use scope::{Binding, BindingSource, ModuleScope, NameBindings, Namespace, Sc
 pub use visibility::Visibility;
 
 pub(crate) use env::{Lookup, NameEnv};
-pub(crate) use signatures::{container_scope, scope};
-pub(crate) use types::{LexScope, TypeResolver, peek_value_path};
+pub use signatures::SigScope;
+pub(crate) use signatures::{container_scope, scope, sig_scope};
+pub use types::{AnonConstRules, ScopeOrigin};
+pub(crate) use types::{
+    AnonConstSource, AnonConstSyntax, LexScope, TypeResolver, is_lone_name, peek_value_path,
+};
 
 use std::collections::BTreeMap;
 
@@ -49,6 +53,8 @@ pub struct Resolutions {
     pub preludes: ArenaMap<CrateId, ModuleId>,
     paths: Vec<Option<PathRes>>,
     lifetimes: Vec<Option<LifetimeRes>>,
+    /// The anonymous constants in signatures, for body lowering.
+    pub(crate) anon_const_sources: Vec<AnonConstSource>,
 }
 
 impl Resolutions {

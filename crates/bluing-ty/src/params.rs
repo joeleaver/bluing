@@ -152,7 +152,7 @@ impl TyCx<'_> {
                 ..
             } => {
                 let expected = self.const_param_ty(owner, id.index as usize);
-                GenericArg::Const(self.lower_const_expr(&mut cx, default, expected))
+                GenericArg::Const(self.lower_const_expr(default, expected))
             }
             _ => {
                 self.default_state.remove(&id);

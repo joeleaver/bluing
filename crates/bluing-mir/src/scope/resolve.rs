@@ -84,7 +84,7 @@ impl Resolver<'_> {
             // A constant's temporaries are dropped at its end too, but
             // those the rules that extend a `let` initializer's extend,
             // which live to the end of the program.
-            BodyOwner::Const(_) | BodyOwner::Static(_) => {
+            BodyOwner::Const(_) | BodyOwner::Static(_) | BodyOwner::AnonConst(_) => {
                 self.cx.var_parent = None;
                 self.enter_scope(Scope {
                     node: ScopeNode::Expr(body.root),

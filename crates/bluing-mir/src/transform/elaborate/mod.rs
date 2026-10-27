@@ -12,7 +12,7 @@ mod inits;
 mod move_paths;
 
 use bluing_base::TextRange;
-use bluing_ty::TyCx;
+use bluing_ty::{ConstEval, TyCx};
 use bluing_typeck::BodyEnv;
 
 use self::drop::{DropFlagMode, DropStyle, Unwind, elaborate_drop};
@@ -24,8 +24,13 @@ use crate::mir::{
 };
 use crate::transform::patch::MirPatch;
 
-pub fn elaborate_drops(cx: &mut TyCx<'_>, env: &mut BodyEnv, body: &mut Body) {
-    let data = MoveData::gather_moves(cx, env, body);
+pub fn elaborate_drops(
+    cx: &mut TyCx<'_>,
+    consts: &mut dyn ConstEval,
+    env: &mut BodyEnv,
+    body: &mut Body,
+) {
+    let data = MoveData::gather_moves(cx, consts, env, body);
     let patch = {
         let body = &*body;
         let inits = Analysis::new(Kind::Inits, body, &data, Vec::new());
@@ -35,6 +40,7 @@ pub fn elaborate_drops(cx: &mut TyCx<'_>, env: &mut BodyEnv, body: &mut Body) {
         let uninits_entry = inits::iterate_to_fixpoint(cx, &uninits);
         let mut elaborator = Elaborator {
             cx,
+            consts,
             env,
             body,
             data: &data,
@@ -78,6 +84,7 @@ fn compute_dead_unwinds(body: &Body, inits: &Analysis<'_>, entry: &[State]) -> V
 
 pub(super) struct Elaborator<'e, 'cx> {
     pub cx: &'e mut TyCx<'cx>,
+    pub consts: &'e mut dyn ConstEval,
     pub env: &'e mut BodyEnv,
     pub body: &'e Body,
     pub data: &'e MoveData,
@@ -243,7 +250,7 @@ impl Elaborator<'_, '_> {
             };
             // A drop of what needs none has no move path; it goes.
             let ty = place.ty(&body.local_decls, &mut self.cx.interner).ty;
-            if !self.env.needs_drop(self.cx, ty) {
+            if !self.env.needs_drop(self.cx, self.consts, ty) {
                 self.patch
                     .patch_terminator(block_id, TerminatorKind::Goto { target: *target });
                 continue;

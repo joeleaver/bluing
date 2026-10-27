@@ -102,7 +102,10 @@ impl Lowerer<'_, '_> {
                 None => Pat::Missing,
             },
             ast::Pat::RangePat(p) => self.range_pat(p),
-            ast::Pat::PathPat(p) => match p.path().and_then(|path| self.types().path(&path)) {
+            ast::Pat::PathPat(p) => match p
+                .path()
+                .and_then(|path| self.with_types(|types| types.path(&path)))
+            {
                 Some(path) => {
                     let range = path.range;
                     Pat::Path(self.alloc(Expr::Path(PathExpr::Item(path)), range))
@@ -312,7 +315,9 @@ impl Lowerer<'_, '_> {
         let range = bound.syntax().text_range();
         let path = match bound {
             ast::Pat::LiteralPat(p) => return self.literal_pat_expr(p),
-            ast::Pat::PathPat(p) => p.path().and_then(|path| self.types().path(&path))?,
+            ast::Pat::PathPat(p) => p
+                .path()
+                .and_then(|path| self.with_types(|types| types.path(&path)))?,
             ast::Pat::IdentPat(p)
                 if p.ref_token().is_none() && p.mut_token().is_none() && p.pat().is_none() =>
             {

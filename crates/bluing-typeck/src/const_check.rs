@@ -95,7 +95,7 @@ impl FnCtxt<'_, '_> {
     /// "constants", "statics" or "constant functions", if the body is one.
     fn const_context(&self) -> Option<&'static str> {
         match self.body.owner {
-            BodyOwner::Const(_) => Some("constants"),
+            BodyOwner::Const(_) | BodyOwner::AnonConst(_) => Some("constants"),
             BodyOwner::Static(_) => Some("statics"),
             BodyOwner::Fn(id) => self.cx.hir.functions[id]
                 .is_const

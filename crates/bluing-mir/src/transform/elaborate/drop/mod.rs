@@ -106,7 +106,9 @@ impl DropCtxt<'_, '_, '_> {
     }
 
     fn needs_drop(&mut self, ty: Ty) -> bool {
-        self.elaborator.env.needs_drop(self.elaborator.cx, ty)
+        self.elaborator
+            .env
+            .needs_drop(self.elaborator.cx, self.elaborator.consts, ty)
     }
 
     fn elaborate_drop(&mut self, block: BasicBlock) {
@@ -144,7 +146,7 @@ impl DropCtxt<'_, '_, '_> {
             .map(|index| {
                 let subpath = self.elaborator.field_subpath(variant_path, index);
                 let e = &mut *self.elaborator;
-                let ty = e.env.field_ty(e.cx, owner, index, substs);
+                let ty = e.env.field_ty(e.cx, e.consts, owner, index, substs);
                 (base.project(PlaceElem::Field(index, ty)), subpath)
             })
             .collect()
