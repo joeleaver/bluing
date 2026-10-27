@@ -1,0 +1,20 @@
+== A
+size 4, align 4: <alloc0 imm>
+alloc0 size 4, align 4: 05 00 00 00
+== B
+size 8, align 4: <alloc0 imm> <alloc1 imm>
+alloc0 size 4, align 4: 05 00 00 00
+alloc1 size 4, align 4: 05 00 00 00
+== P
+size 4, align 4: <alloc0 imm>
+alloc0 size 4, align 2: 01 __ 02 00
+== S
+size 8, align 4: <alloc0 imm> 03 00 00 00
+alloc0 size 12, align 4: 01 00 00 00 02 00 00 00 03 00 00 00
+== E
+size 8, align 4: <alloc0 imm> 00 00 00 00
+alloc0 size 0, align 4: 
+== N
+size 4, align 4: <alloc0 imm>
+alloc0 size 4, align 4: <alloc1 imm>
+alloc1 size 4, align 4: 09 00 00 00

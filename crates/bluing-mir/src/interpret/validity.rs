@@ -24,6 +24,7 @@ use super::value::{Immediate, Pointer, Scalar};
 pub enum Mode {
     Const,
     Static { is_mut: bool },
+    Promoted,
 }
 
 /// The largest size of a value on wasm32: `isize::MAX`.
@@ -408,7 +409,7 @@ impl Interp<'_, '_, '_> {
             Some(provenance) => {
                 let Some((alloc_size, align, mutable)) = self.alloc_info(provenance.alloc)? else {
                     let error = v.error("encountered a dangling reference (use-after-free)");
-                    return Err(error.freed());
+                    return Err(error);
                 };
                 if ptr
                     .offset
@@ -452,7 +453,7 @@ impl Interp<'_, '_, '_> {
         }
         let skip = match self.ev.globals.static_of(alloc) {
             // Statics are checked on their own.
-            Some(_) if matches!(v.mode, Mode::Static { .. }) => true,
+            Some(_) if matches!(v.mode, Mode::Static { .. } | Mode::Promoted) => true,
             Some(id) => self.ev.cx.hir.statics[id].is_mut,
             None => false,
         };

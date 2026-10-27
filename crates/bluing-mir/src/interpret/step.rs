@@ -134,19 +134,3 @@ impl Interp<'_, '_, '_> {
         Ok(())
     }
 }
-
-/// Calls `f` with each operand of `rvalue`.
-pub fn rvalue_operands(rvalue: &Rvalue, f: &mut impl FnMut(&Operand)) {
-    match rvalue {
-        Rvalue::Use(operand)
-        | Rvalue::Repeat(operand, _)
-        | Rvalue::Cast(_, operand, _)
-        | Rvalue::UnaryOp(_, operand) => f(operand),
-        Rvalue::BinaryOp(_, operands) => {
-            f(&operands.0);
-            f(&operands.1);
-        }
-        Rvalue::Aggregate(_, operands) => operands.iter().for_each(f),
-        Rvalue::Ref(..) | Rvalue::RawPtr(..) | Rvalue::Discriminant(_) => {}
-    }
-}

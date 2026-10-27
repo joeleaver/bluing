@@ -47,6 +47,18 @@ impl Printer<'_, '_> {
         let hir = self.cx.hir;
         let ret = self.ty(body.return_ty());
         let head = match body.owner {
+            // rustc names a promoted constant after its owner's path.
+            owner if let Some(promoted) = body.promoted => {
+                let name = match owner {
+                    BodyOwner::Fn(id) => hir.functions[id].name.to_string(),
+                    BodyOwner::Const(id) => hir.consts[id]
+                        .name
+                        .as_ref()
+                        .map_or("_".to_owned(), |name| name.to_string()),
+                    BodyOwner::Static(id) => hir.statics[id].name.to_string(),
+                };
+                format!("const {name}::promoted[{}]: {ret} = {{", promoted.0)
+            }
             BodyOwner::Fn(id) => {
                 let args: Vec<String> = (1..=body.arg_count)
                     .map(|index| format!("_{index}: {}", self.ty(body.local_decls[index].ty)))

@@ -1,0 +1,17 @@
+// bluing: const-eval
+// rustc: error
+// The constants a body uses are evaluated when it is, also where they are
+// not reached, so one that fails fails the evaluation (E0080).
+pub trait Tr {
+    const BAD: u32;
+}
+pub const fn fail(i: usize) -> u32 {
+    [1][i]
+}
+impl Tr for u8 {
+    const BAD: u32 = fail(2);
+}
+pub const fn f<T: Tr>() -> u32 {
+    if false { T::BAD } else { 0 }
+}
+pub const C: u32 = f::<u8>();

@@ -244,6 +244,20 @@ impl Globals {
             .map(|(&id, _)| id)
     }
 
+    /// The integer global memory `alloc` holds (all of it, little-endian),
+    /// if it is one: initialized bytes, no pointer, no more than 16.
+    pub fn read_scalar_bits(&self, alloc: AllocId) -> Option<u128> {
+        let Some(GlobalAlloc::Memory(memory)) = self.allocs.get(&alloc) else {
+            return None;
+        };
+        let is_int = memory.bytes.len() <= 16
+            && memory.init.iter().all(|&init| init)
+            && memory.provenance.is_empty();
+        is_int.then(|| {
+            (memory.bytes.iter().rev()).fold(0, |bits, &byte| bits << 8 | u128::from(byte))
+        })
+    }
+
     /// The allocation pointers to function `callable` point to.
     pub fn function_alloc(&mut self, callable: CallableId, substs: Substs) -> AllocId {
         if let Some(&alloc) = self.functions.get(&(callable, substs)) {

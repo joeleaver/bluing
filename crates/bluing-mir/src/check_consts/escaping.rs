@@ -1,5 +1,4 @@
-//! What rustc's const checking (`check_consts`) finds on MIR: in a
-//! constant or (immutable) static, a mutable borrow of a temporary whose
+//! In a constant or (immutable) static, a mutable borrow of a temporary whose
 //! lifetime was extended to the end of the program (E0764), which would
 //! leave mutable memory in its final value. A place may escape when it is
 //! a local maybe still live where the body returns (rustc's

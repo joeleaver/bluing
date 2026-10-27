@@ -1,6 +1,7 @@
 //! Paths of functions and constants, with their generic arguments, as
 //! rustc prints them in MIR.
 
+use bluing_hir::body::BodyOwner;
 use bluing_hir::hir::Container;
 use bluing_ty::fold::subst;
 use bluing_ty::ty::{CallableId, Const, GenericArg, Substs, TyKind};
@@ -31,6 +32,24 @@ impl Printer<'_, '_> {
                 let parent = self.cx.hir.enums[variant.parent].name.to_string();
                 format!("{parent}{}::{}", self.args(substs, 0), variant.name)
             }
+        }
+    }
+
+    /// The path of the function, constant or static that owns a body,
+    /// with the body's generic arguments `substs`.
+    pub(super) fn owner_path(&mut self, owner: BodyOwner, substs: Substs) -> String {
+        match owner {
+            BodyOwner::Fn(id) => self.callable_path(CallableId::Fn(id), substs),
+            BodyOwner::Const(id) => {
+                let c = &self.cx.hir.consts[id];
+                let name = c
+                    .name
+                    .as_ref()
+                    .map_or("_".to_owned(), |name| name.to_string());
+                let prefix = self.container_prefix(c.container, substs);
+                format!("{prefix}{name}")
+            }
+            BodyOwner::Static(id) => self.cx.hir.statics[id].name.to_string(),
         }
     }
 

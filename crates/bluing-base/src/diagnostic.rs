@@ -231,6 +231,10 @@ pub struct Diagnostic {
     /// The lint that reports it, whose level where it is decides whether
     /// it is reported and how.
     pub lint: Option<Lint>,
+    /// Where the lint's level is taken from, when not where the diagnostic
+    /// is (rustc's lint node): a lint constant evaluation reports in a
+    /// function it calls takes the level of the evaluated constant.
+    pub lint_node: Option<(FileId, TextRange)>,
 }
 
 impl Diagnostic {
@@ -243,6 +247,7 @@ impl Diagnostic {
             message: message.into(),
             severity: Severity::Error,
             lint: None,
+            lint_node: None,
         }
     }
 

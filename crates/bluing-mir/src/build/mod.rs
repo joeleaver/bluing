@@ -363,11 +363,14 @@ impl<'a, 'cx> Builder<'a, 'cx> {
         }
         Body {
             owner: self.hir.owner,
+            promoted: None,
             basic_blocks: self.cfg.basic_blocks,
             source_scopes: self.source_scopes,
             local_decls: self.local_decls,
             arg_count: self.arg_count,
             var_debug_info: self.var_debug_info,
+            // Found once the body is built, before promotion.
+            required_consts: Vec::new(),
         }
     }
 

@@ -81,6 +81,21 @@ impl Interp<'_, '_, '_> {
                     layout,
                 }))
             }
+            &ConstantValue::Promoted {
+                owner,
+                index,
+                substs,
+            } => {
+                let substs = self.monomorphize_substs(substs);
+                let value = self.ev.eval_promoted(owner, index, substs)?;
+                let provenance = Provenance::new(value.alloc);
+                Ok(Op::Place(Place {
+                    ptr: Pointer::new(provenance, 0),
+                    meta: None,
+                    ty,
+                    layout,
+                }))
+            }
             ConstantValue::Ty(value) => {
                 let value = self.monomorphize_const(*value)?;
                 imm(Immediate::Scalar(Scalar::from_uint(value, layout.size)))
@@ -91,6 +106,30 @@ impl Interp<'_, '_, '_> {
                 imm(Immediate::Scalar(Scalar::Ptr(ptr)))
             }
         }
+    }
+
+    /// Evaluates `constant`, which the current frame's body requires, for
+    /// the frame's generic arguments.
+    pub fn eval_required_const(&mut self, constant: &Constant) -> EvalResult<()> {
+        match constant.value {
+            ConstantValue::Unevaluated { id, substs } => {
+                let substs = self.monomorphize_substs(substs);
+                self.ev.eval_const(id, substs)?;
+            }
+            ConstantValue::Promoted {
+                owner,
+                index,
+                substs,
+            } => {
+                let substs = self.monomorphize_substs(substs);
+                self.ev.eval_promoted(owner, index, substs)?;
+            }
+            ConstantValue::Ty(value) => {
+                self.monomorphize_const(value)?;
+            }
+            _ => {}
+        }
+        Ok(())
     }
 
     /// Bytes in new immutable global memory.

@@ -23,11 +23,11 @@ decisions and the roadmap; update it when a decision changes.
 
 The roadmap in DESIGN.md marks what is done. As of 2026-10-26: milestones 1
 to 3 and parts 1 and 2 of milestone 4 (THIR, region scopes and MIR
-building, in `bluing-mir`) are done, and steps 1 to 3 of part 3 (lint
+building, in `bluing-mir`) are done, and steps 1 to 4 of part 3 (lint
 levels, attributes and MIR source scopes; layout; the interpreter, in
-`bluing-mir/src/interpret/`); **next is step 4 of part 3, promotion**
-("Milestone 4" in DESIGN.md), which also removes `EvalError::MaybePromoted`
-(using freed memory reported as not supported yet). Until part 3 is done
+`bluing-mir/src/interpret/`; promotion, in `bluing-mir/src/transform/`);
+**next is step 5 of part 3, the known-panics lint** ("Milestone 4" in
+DESIGN.md). Until part 3 is done
 Bluing accepts programs rustc rejects only through the known-panics lints;
 DESIGN.md lists them. Lints are diagnostics with a `bluing_base::lint::Lint`, whose levels
 `bluing_hir::lint` applies last ("Lints and attributes" in DESIGN.md);
@@ -55,6 +55,12 @@ generate impl source in
   final types erase them.
 - Where MIR needs something type checking did not record, record it in
   `TypeckResults` as rustc's typeck results do, rather than recomputing it.
+- After building, MIR goes through rustc's passes up to borrow checking
+  (`transform/`: `SimplifyCfg`, required constants, promotion). Promotion
+  may evaluate constants, so the evaluator owns every body's MIR and
+  promotes each when first needed (`interpret/bodies.rs`), as rustc's
+  queries do. `crates/bluing-mir/tests/promoted` compares MIR after
+  promotion with rustc's (`rustc-mir.py --promoted`).
 
 ## How the compiler fits together
 
@@ -71,8 +77,10 @@ generate impl source in
    (`exhaustive/`).
 5. `bluing-mir`: region scopes (`scope/`), THIR (`thir/`) and MIR
    (`build/`, `mir/`) of each body without errors; the driver validates
-   every body's MIR, runs MIR const checking (`check_consts.rs`), then
-   evaluates constants and statics (`interpret/`).
+   every body's MIR and simplifies it, then the evaluator const checks
+   (`check_consts/`) and promotes (`transform/`) every body and evaluates
+   constants and statics (`interpret/`); the promoted MIR is validated
+   too.
 
 `bluing-std` embeds the standard library's Bluing sources; `bluing-base`
 holds file ids and the one list of diagnostic codes.

@@ -1,11 +1,12 @@
 //! The Bluing compiler driver. [`check`] runs every phase on a script crate:
 //! loading and parsing, name resolution, body lowering, signature types,
 //! type checking of bodies, and, for a crate without errors, building the
-//! MIR of every body and evaluating its constants and statics.
+//! MIR of every body, promoting its constant expressions behind references
+//! and evaluating its constants and statics.
 //!
 //! The standard library is embedded; hosts only supply the script's files.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use bluing_base::Diagnostic;
 use bluing_hir::body::BodyOwner;
@@ -69,20 +70,24 @@ pub fn check(
     // Like rustc, which stops before checking expectations when it found
     // errors.
     if !diagnostics.iter().any(Diagnostic::is_error) {
-        let mir = build_mir(&mut types, &analysis.bodies, &results, &lint_levels.scopes);
-        let mut tainted = BTreeSet::new();
-        for (owner, body) in &mir {
-            let errors = bluing_mir::check_consts::check_escaping_mut_borrows(&types, body);
-            if !errors.is_empty() {
-                tainted.insert(*owner);
-            }
-            diagnostics.extend(errors);
+        let mut mir = build_mir(&mut types, &analysis.bodies, &results, &lint_levels.scopes);
+        for body in mir.values_mut() {
+            bluing_mir::transform::simplify_cfg(body);
         }
-        let mut evaluator =
-            bluing_mir::interpret::Evaluator::new(&mut types, &mir, &lint_levels, &tainted);
+        // Promotion const checks constant contexts, and may evaluate
+        // constants, which runs promoted MIR: the evaluator does both.
+        let mut evaluator = bluing_mir::interpret::Evaluator::new(&mut types, &mir, &lint_levels);
+        evaluator.promote_all();
         evaluator.evaluate_crates(&crates);
         let evaluated = std::mem::take(&mut evaluator.diagnostics);
+        let promoted: Vec<_> = evaluator.promoted_mir().collect();
         diagnostics.extend(lint_levels.apply(evaluated));
+        for (owner, mir) in promoted {
+            validate_mir(&mut types, owner, &mir.body);
+            for body in &mir.promoted {
+                validate_mir(&mut types, owner, body);
+            }
+        }
         diagnostics.extend(lint_levels.unfulfilled_expectations());
     }
     let mut diagnostics = report_expansions_at_derives(&analysis.files, diagnostics);
@@ -93,8 +98,7 @@ pub fn check(
     })
 }
 
-/// Builds and validates the MIR of every body type checking checked. A body
-/// that does not validate is a bug in MIR building.
+/// Builds and validates the MIR of every body type checking checked.
 fn build_mir(
     cx: &mut bluing_ty::TyCx<'_>,
     bodies: &BTreeMap<BodyOwner, bluing_hir::body::Body>,
@@ -108,15 +112,23 @@ fn build_mir(
         let (thir, root) = bluing_mir::thir::build_thir(cx, bodies, body, results, &scopes, lints);
         let mut env = bluing_typeck::BodyEnv::new(cx, *owner);
         let mir = bluing_mir::build_mir(cx, &mut env, body, &thir, root, &scopes);
-        let problems = bluing_mir::mir::validate(&mir, cx, &mut env);
-        assert!(
-            problems.is_empty(),
-            "the MIR built for {owner:?} is invalid: {problems:#?}\n{}",
-            bluing_mir::mir::print_body(&mir, cx, Some(env.generics()))
-        );
+        validate_mir(cx, *owner, &mir);
         built.insert(*owner, mir);
     }
     built
+}
+
+/// Checks that `body`, `owner`'s MIR (or a constant promoted out of it), is
+/// valid; one that is not is a bug in building it or a pass on it.
+fn validate_mir(cx: &mut bluing_ty::TyCx<'_>, owner: BodyOwner, body: &bluing_mir::mir::Body) {
+    let mut env = bluing_typeck::BodyEnv::new(cx, owner);
+    let problems = bluing_mir::mir::validate(body, cx, &mut env);
+    assert!(
+        problems.is_empty(),
+        "the MIR of {owner:?} ({:?}) is invalid: {problems:#?}\n{}",
+        body.promoted,
+        bluing_mir::mir::print_body(body, cx, Some(env.generics()))
+    );
 }
 
 /// Moves the problems found in the impls derives generate to the derives

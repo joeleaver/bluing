@@ -151,9 +151,9 @@ impl LintLevels {
         self.level(lint, scope).0
     }
 
-    /// Applies each lint's level where it is reported: drops allowed and
-    /// expected ones (fulfilling the expectation), and makes the others
-    /// warnings or errors.
+    /// Applies each lint's level where it is reported (or at its lint
+    /// node): drops allowed and expected ones (fulfilling the expectation),
+    /// and makes the others warnings or errors.
     pub fn apply(&mut self, diagnostics: Vec<Diagnostic>) -> Vec<Diagnostic> {
         diagnostics
             .into_iter()
@@ -161,10 +161,13 @@ impl LintLevels {
                 let Some(lint) = diagnostic.lint else {
                     return Some(diagnostic);
                 };
+                let (file, range) = diagnostic
+                    .lint_node
+                    .unwrap_or((diagnostic.file, diagnostic.range));
                 let scope = if lint.is_crate_level() {
-                    self.scopes.crate_scope(diagnostic.file)
+                    self.scopes.crate_scope(file)
                 } else {
-                    self.scopes.scope_at(diagnostic.file, diagnostic.range)
+                    self.scopes.scope_at(file, range)
                 };
                 let (level, expectation) = self.level(lint, scope);
                 match level {

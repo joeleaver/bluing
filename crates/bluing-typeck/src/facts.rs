@@ -9,14 +9,15 @@ use bluing_hir::resolve::FieldOwner;
 use bluing_hir::{CrateId, GenericOwner, Hir, ModuleId};
 use bluing_ty::TyCx;
 use bluing_ty::fold::{erase_regions, subst};
-use bluing_ty::generics::{Generics, generics_of};
+use bluing_ty::generics::{Generics, ParamKind, generics_of};
 use bluing_ty::predicates::Predicate;
-use bluing_ty::ty::{AdtId, CallableId, Const, Substs, Ty, TyKind};
+use bluing_ty::ty::{AdtId, CallableId, Const, GenericArg, ParamIndex, Region, Substs, Ty, TyKind};
 
 use crate::infer::InferCtxt;
 use crate::traits::{Solver, lang_predicate, param_env};
 
-/// How many levels of types [`Solver::needs_drop`] looks through.
+/// How many levels of types [`Solver::needs_drop`] and
+/// [`Solver::is_freeze`] look through.
 const DROP_DEPTH: usize = 64;
 
 impl Solver<'_, '_> {
@@ -55,6 +56,39 @@ impl Solver<'_, '_> {
                 self.needs_drop_at(element, depth + 1)
             }
             _ => false,
+        }
+    }
+
+    /// Whether values of `ty` have no interior mutability (rustc's
+    /// `Freeze`), which `std` has no type with yet (no `UnsafeCell`): only
+    /// a type parameter or an associated type may be such a type.
+    pub fn is_freeze(&mut self, ty: Ty) -> bool {
+        self.is_freeze_at(ty, 0)
+    }
+
+    fn is_freeze_at(&mut self, ty: Ty, depth: usize) -> bool {
+        if depth > DROP_DEPTH {
+            return true;
+        }
+        match self.cx.interner.kind(ty).clone() {
+            TyKind::Param(_) | TyKind::Alias(_) => false,
+            TyKind::Adt(adt, substs) => {
+                adt_field_owners(self.cx.hir, adt).into_iter().all(|owner| {
+                    (0..field_count(self.cx.hir, owner)).all(|index| {
+                        let field = self.field_ty(owner, index, substs);
+                        self.is_freeze_at(field, depth + 1)
+                    })
+                })
+            }
+            TyKind::Tuple(list) => {
+                let tys = self.cx.interner.tys(list).to_vec();
+                tys.into_iter().all(|ty| self.is_freeze_at(ty, depth + 1))
+            }
+            TyKind::Array(element, _) | TyKind::Slice(element) => {
+                self.is_freeze_at(element, depth + 1)
+            }
+            // References and pointers are, whatever they point to.
+            _ => true,
         }
     }
 
@@ -294,6 +328,24 @@ impl BodyEnv {
         &self.generics
     }
 
+    /// The body's generic parameters as its arguments (rustc's identity
+    /// substitution), lifetimes erased as in final types.
+    pub fn identity_substs(&self, cx: &mut TyCx<'_>) -> Substs {
+        let args = (self.generics.params.iter().enumerate())
+            .map(|(index, param)| {
+                let index = ParamIndex(index as u32);
+                match param.kind {
+                    ParamKind::Lifetime => GenericArg::Region(Region::Erased),
+                    ParamKind::Type { .. } => {
+                        GenericArg::Ty(cx.interner.intern(TyKind::Param(index)))
+                    }
+                    ParamKind::Const { .. } => GenericArg::Const(Const::Param(index)),
+                }
+            })
+            .collect();
+        cx.interner.substs(args)
+    }
+
     fn solver<'s, 'a>(&'s mut self, cx: &'s mut TyCx<'a>) -> Solver<'s, 'a> {
         Solver {
             cx,
@@ -313,6 +365,11 @@ impl BodyEnv {
     /// See [`Solver::needs_drop`].
     pub fn needs_drop(&mut self, cx: &mut TyCx<'_>, ty: Ty) -> bool {
         self.solver(cx).needs_drop(ty)
+    }
+
+    /// See [`Solver::is_freeze`].
+    pub fn is_freeze(&mut self, cx: &mut TyCx<'_>, ty: Ty) -> bool {
+        self.solver(cx).is_freeze(ty)
     }
 
     /// Whether `ty` has no values, as seen from the body's module.

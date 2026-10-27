@@ -101,18 +101,6 @@ pub enum EvalError {
     StoppedByLint,
     /// What Bluing cannot evaluate yet.
     NotYetSupported(String),
-    /// Using memory that is no longer live, which may be a temporary rustc
-    /// promotes to global memory (`&3` lives as long as the program).
-    /// Until Bluing promotes (step 4 of constant evaluation in DESIGN.md),
-    /// this is not supported yet rather than the error it holds.
-    MaybePromoted(Box<EvalError>),
-}
-
-impl EvalError {
-    /// `self`, an error using memory no longer live.
-    pub fn freed(self) -> EvalError {
-        EvalError::MaybePromoted(Box::new(self))
-    }
 }
 
 impl fmt::Display for EvalError {
@@ -269,11 +257,6 @@ impl fmt::Display for EvalError {
             EvalError::ErroneousConstant => write!(f, "erroneous constant encountered"),
             EvalError::StoppedByLint => write!(f, "constant evaluation is taking a long time"),
             EvalError::NotYetSupported(what) => write!(f, "{what} is not supported yet"),
-            EvalError::MaybePromoted(error) => write!(
-                f,
-                "{error}; the memory may be a temporary rustc promotes to live as long as the \
-                 program, and promotion is not supported yet"
-            ),
         }
     }
 }

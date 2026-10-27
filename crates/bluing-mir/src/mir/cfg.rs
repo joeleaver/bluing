@@ -2,7 +2,7 @@
 //! edge, also those only borrow checking follows (`FalseEdge`'s imaginary
 //! target, unwinding), and which locals are live for the whole call.
 
-use super::{BasicBlock, Body, StatementKind, TerminatorKind, UnwindAction};
+use super::{BasicBlock, Body, START_BLOCK, StatementKind, TerminatorKind, UnwindAction};
 
 impl TerminatorKind {
     /// The blocks this terminator may go to.
@@ -56,6 +56,62 @@ impl TerminatorKind {
         }
         succs
     }
+
+    /// Calls `f` with each block this terminator may go to, in the order
+    /// of [`TerminatorKind::successors`], to change it.
+    pub fn successors_mut(&mut self, mut f: impl FnMut(&mut BasicBlock)) {
+        let unwind = |action: &mut UnwindAction, f: &mut dyn FnMut(&mut BasicBlock)| {
+            if let UnwindAction::Cleanup(block) = action {
+                f(block);
+            }
+        };
+        match self {
+            TerminatorKind::Goto { target } => f(target),
+            TerminatorKind::SwitchInt { targets, .. } => {
+                targets.values.iter_mut().for_each(|(_, block)| f(block));
+                f(&mut targets.otherwise);
+            }
+            TerminatorKind::UnwindResume | TerminatorKind::Return | TerminatorKind::Unreachable => {
+            }
+            TerminatorKind::Drop {
+                target,
+                unwind: action,
+                ..
+            }
+            | TerminatorKind::Assert {
+                target,
+                unwind: action,
+                ..
+            } => {
+                f(target);
+                unwind(action, &mut f);
+            }
+            TerminatorKind::Call {
+                target,
+                unwind: action,
+                ..
+            } => {
+                if let Some(target) = target {
+                    f(target);
+                }
+                unwind(action, &mut f);
+            }
+            TerminatorKind::FalseEdge {
+                real_target,
+                imaginary_target,
+            } => {
+                f(real_target);
+                f(imaginary_target);
+            }
+            TerminatorKind::FalseUnwind {
+                real_target,
+                unwind: action,
+            } => {
+                f(real_target);
+                unwind(action, &mut f);
+            }
+        }
+    }
 }
 
 impl Body {
@@ -70,6 +126,34 @@ impl Body {
             stack.extend(self.block(block).terminator().kind.successors());
         }
         reachable
+    }
+
+    /// The reachable blocks in reverse postorder, as rustc's traversal
+    /// orders them: a depth-first search that follows each block's last
+    /// successor first.
+    pub fn reverse_postorder(&self) -> Vec<BasicBlock> {
+        let mut visited = vec![false; self.basic_blocks.len()];
+        // The blocks being visited, each with the successors not followed
+        // yet.
+        let mut stack: Vec<(BasicBlock, Vec<BasicBlock>)> = Vec::new();
+        let mut order = Vec::new();
+        let mut visit = |block: BasicBlock, stack: &mut Vec<(BasicBlock, Vec<BasicBlock>)>| {
+            if !std::mem::replace(&mut visited[block.index()], true) {
+                stack.push((block, self.block(block).terminator().kind.successors()));
+            }
+        };
+        visit(START_BLOCK, &mut stack);
+        loop {
+            while let Some(block) = stack.last_mut().and_then(|(_, succs)| succs.pop()) {
+                visit(block, &mut stack);
+            }
+            let Some((block, _)) = stack.pop() else {
+                break;
+            };
+            order.push(block);
+        }
+        order.reverse();
+        order
     }
 
     /// The locals no `StorageLive` or `StorageDead` mentions: they are

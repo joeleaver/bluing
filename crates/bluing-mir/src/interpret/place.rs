@@ -326,7 +326,7 @@ impl Interp<'_, '_, '_> {
             }
             Some(GlobalAlloc::Function { .. }) => Err(EvalError::DerefFunctionPointer(alloc)),
             Some(GlobalAlloc::Static(_)) => unreachable!("statics are resolved before access"),
-            None => Err(EvalError::UseAfterFree(alloc).freed()),
+            None => Err(EvalError::UseAfterFree(alloc)),
         }
     }
 
@@ -366,7 +366,7 @@ impl Interp<'_, '_, '_> {
                 }
                 Some(GlobalAlloc::Function { .. }) => EvalError::DerefFunctionPointer(alloc),
                 Some(_) => EvalError::WriteToReadOnly(alloc),
-                None => EvalError::UseAfterFree(alloc).freed(),
+                None => EvalError::UseAfterFree(alloc),
             });
         }
         let allocation = self.memory.allocs.get_mut(&alloc).expect("checked above");

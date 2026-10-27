@@ -12,7 +12,8 @@ use std::{
     process::Command,
 };
 
-use bluing_base::Severity;
+use bluing_base::lint::Lint;
+use bluing_base::{LineIndex, Severity};
 use support::{Fixture, check_files_with, expected, render};
 
 #[test]
@@ -82,6 +83,7 @@ struct RustcOutcome {
     ok: bool,
     /// The first `error` line rustc printed, if it rejected the crate.
     first_error: Option<String>,
+    stderr: String,
 }
 
 /// Compiles the fixture as a Rust library: the same files with `.rs` in
@@ -120,14 +122,44 @@ fn run_rustc(name: &str, fixture: &Fixture) -> Result<RustcOutcome, String> {
         .output()
         .map_err(|err| format!("could not run rustc (is it on PATH?): {err}"))?;
     let _ = fs::remove_dir_all(&dir);
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     Ok(RustcOutcome {
         ok: output.status.success(),
         first_error: stderr
             .lines()
             .find(|line| line.starts_with("error"))
             .map(str::to_owned),
+        stderr,
     })
+}
+
+/// `long_running_const_eval` is reported where rustc reports it: where the
+/// innermost function being evaluated is (here a loop in a `const fn`),
+/// though at the level where the evaluated constant is.
+#[test]
+fn long_running_const_eval_is_where_rustcs_is() {
+    let name = "reject_long_running_const_eval";
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/fixtures/{name}.blu"));
+    let text = fs::read_to_string(path).expect("read the fixture");
+    let fixture = Fixture::parse(&text).expect("a fixture");
+    let checked = check_files_with(&fixture.file_refs(), &fixture.options);
+    let lint = checked
+        .diagnostics
+        .iter()
+        .find(|d| d.lint == Some(Lint::LongRunningConstEval))
+        .expect("Bluing reports the lint");
+    let pos = LineIndex::new(&checked.files.get(lint.file).text).line_col(lint.range.start());
+    let bluing = format!("{}:{}", pos.line, pos.col);
+    let rustc = run_rustc(name, &fixture).expect("run rustc");
+    let mut lines = rustc.stderr.lines();
+    lines
+        .find(|line| line.ends_with("constant evaluation is taking a long time"))
+        .expect("rustc reports the lint");
+    let at = lines
+        .find_map(|line| line.trim().strip_prefix("--> "))
+        .expect("rustc says where");
+    let (_, rustc_pos) = at.split_once(':').expect("a position");
+    assert_eq!(bluing, rustc_pos);
 }
 
 /// Scripts trust the standard library; this checks it, items and bodies,

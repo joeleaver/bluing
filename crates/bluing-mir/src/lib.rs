@@ -9,5 +9,6 @@ pub mod interpret;
 pub mod mir;
 pub mod scope;
 pub mod thir;
+pub mod transform;
 
 pub use build::build_mir;

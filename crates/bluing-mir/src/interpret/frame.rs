@@ -17,7 +17,7 @@ use super::memory::Memory;
 use super::place::Place;
 use super::value::{AllocId, Pointer, Provenance};
 use super::{ConstValue, Evaluator, Failure};
-use crate::mir::{BasicBlock, Body, Local};
+use crate::mir::{BasicBlock, Body, Local, Promoted};
 
 /// After this many steps, `long_running_const_eval` fires (it is denied by
 /// default, which stops the evaluation).
@@ -26,10 +26,11 @@ const LINT_STEP_LIMIT: usize = 2_000_000;
 /// each power of two.
 const PROGRESS_START: usize = 4_000_000;
 
-/// A function, constant or static being evaluated.
-pub struct Frame<'e> {
+/// A function, constant or static (or a constant promoted out of one)
+/// being evaluated.
+pub struct Frame {
     pub owner: BodyOwner,
-    pub body: &'e Body,
+    pub body: Rc<Body>,
     /// The generic arguments the body runs with.
     pub substs: Substs,
     /// The memory of each local, `None` while it is dead. The return
@@ -49,7 +50,7 @@ pub struct Frame<'e> {
 pub struct Interp<'i, 'e, 'cx> {
     pub ev: &'i mut Evaluator<'e, 'cx>,
     pub memory: Memory,
-    pub stack: Vec<Frame<'e>>,
+    pub stack: Vec<Frame>,
     steps: usize,
     /// In a static's initializer: the static's allocation, which nothing
     /// may read through a pointer before it is done.
@@ -76,13 +77,24 @@ impl<'i, 'e, 'cx> Interp<'i, 'e, 'cx> {
         substs: Substs,
     ) -> Result<ConstValue, Failure> {
         let owner = BodyOwner::Const(id);
-        let body = ev.evaluable_body(owner, "constant")?;
+        let mir = ev
+            .evaluable_mir(owner, |_| {
+                "evaluating a constant of another crate".to_owned()
+            })
+            .map_err(|error| Failure { error, at: None })?;
         let mut interp = Interp::new(ev);
         let result = (|| {
             let ty = interp.ev.cx.items.const_tys[id];
             let ty = interp.monomorphize_with(ty, substs);
             let ret = interp.allocate(ty)?;
-            interp.push_frame(owner, body, substs, ret.clone(), Vec::new(), None)?;
+            interp.push_frame(
+                owner,
+                mir.body.clone(),
+                substs,
+                ret.clone(),
+                Vec::new(),
+                None,
+            )?;
             interp.run()?;
             let alloc = interp.intern(&ret, InternKind::Constant)?;
             Ok(ConstValue { alloc, ty })
@@ -95,7 +107,9 @@ impl<'i, 'e, 'cx> Interp<'i, 'e, 'cx> {
         id: StaticId,
     ) -> Result<AllocId, Failure> {
         let owner = BodyOwner::Static(id);
-        let body = ev.evaluable_body(owner, "static")?;
+        let mir = ev
+            .evaluable_mir(owner, |_| "evaluating a static of another crate".to_owned())
+            .map_err(|error| Failure { error, at: None })?;
         let alloc = ev.globals.static_alloc(id);
         let is_mut = ev.cx.hir.statics[id].is_mut;
         let mut interp = Interp::new(ev);
@@ -106,10 +120,45 @@ impl<'i, 'e, 'cx> Interp<'i, 'e, 'cx> {
             let substs = interp.ev.cx.interner.substs(Vec::new());
             let ty = interp.monomorphize_with(ty, substs);
             let ret = interp.allocate_as(ty, alloc)?;
-            interp.push_frame(owner, body, substs, ret.clone(), Vec::new(), None)?;
+            interp.push_frame(
+                owner,
+                mir.body.clone(),
+                substs,
+                ret.clone(),
+                Vec::new(),
+                None,
+            )?;
             interp.run()?;
             interp.intern(&ret, InternKind::Static { is_mut })?;
             Ok(alloc)
+        })();
+        result.map_err(|error| interp.failure(error))
+    }
+
+    /// Evaluates the `index`th constant promoted out of `owner`'s body,
+    /// with `owner`'s generic arguments `substs`. One promoted out of a
+    /// static may read mutable statics, as the static may.
+    pub fn evaluate_promoted(
+        ev: &'i mut Evaluator<'e, 'cx>,
+        owner: BodyOwner,
+        index: Promoted,
+        substs: Substs,
+    ) -> Result<ConstValue, Failure> {
+        let mir = ev
+            .evaluable_mir(owner, |_| {
+                "evaluating a constant of another crate".to_owned()
+            })
+            .map_err(|error| Failure { error, at: None })?;
+        let body = mir.promoted[index.index()].clone();
+        let mut interp = Interp::new(ev);
+        interp.can_access_mut_global = matches!(owner, BodyOwner::Static(_));
+        let result = (|| {
+            let ty = interp.monomorphize_with(body.return_ty(), substs);
+            let ret = interp.allocate(ty)?;
+            interp.push_frame(owner, body, substs, ret.clone(), Vec::new(), None)?;
+            interp.run()?;
+            let alloc = interp.intern(&ret, InternKind::Promoted)?;
+            Ok(ConstValue { alloc, ty })
         })();
         result.map_err(|error| interp.failure(error))
     }
@@ -121,7 +170,7 @@ impl<'i, 'e, 'cx> Interp<'i, 'e, 'cx> {
     }
 
     /// The file and range of what `frame` is at.
-    pub fn frame_location(&self, frame: &Frame<'_>) -> (FileId, TextRange) {
+    pub fn frame_location(&self, frame: &Frame) -> (FileId, TextRange) {
         let block = &frame.body.basic_blocks[frame.block.index()];
         let range = match block.statements.get(frame.statement) {
             Some(statement) => statement.source_info.range,
@@ -131,23 +180,25 @@ impl<'i, 'e, 'cx> Interp<'i, 'e, 'cx> {
     }
 
     /// Pushes a frame for `body`, with the caller's place `ret` for its
-    /// result and its argument values already in places.
+    /// result and its argument values already in places; then evaluates
+    /// the constants the body requires, as rustc does, so one that fails
+    /// fails the call even where it is not used.
     pub fn push_frame(
         &mut self,
         owner: BodyOwner,
-        body: &'e Body,
+        body: Rc<Body>,
         substs: Substs,
         ret: Place,
         args: Vec<Place>,
         return_to: Option<BasicBlock>,
     ) -> EvalResult<()> {
-        let counters = self.ev.counters(owner, body);
+        let counters = self.ev.counters(owner, &body);
         let always_live = body.always_storage_live_locals();
         let ret_ty = self.monomorphize_with(body.local_decls[0].ty, substs);
         let ret_local = self.allocate(ret_ty)?;
         let mut frame = Frame {
             owner,
-            body,
+            body: body.clone(),
             substs,
             locals: vec![None; body.local_decls.len()],
             return_place: ret,
@@ -165,14 +216,17 @@ impl<'i, 'e, 'cx> Interp<'i, 'e, 'cx> {
         for (index, _) in locals.filter(|&(_, &live)| live) {
             self.storage_live(Local(index as u32))?;
         }
+        for constant in &body.required_consts {
+            self.eval_required_const(constant)?;
+        }
         Ok(())
     }
 
     /// Runs until the root frame returns.
     fn run(&mut self) -> EvalResult<()> {
-        while !self.stack.is_empty() {
-            let frame = self.stack.last().expect("a frame");
-            let block = &frame.body.basic_blocks[frame.block.index()];
+        while let Some(frame) = self.stack.last() {
+            let body = frame.body.clone();
+            let block = &body.basic_blocks[frame.block.index()];
             if let Some(statement) = block.statements.get(frame.statement) {
                 let kind = &statement.kind;
                 self.statement(kind)?;
@@ -188,29 +242,32 @@ impl<'i, 'e, 'cx> Interp<'i, 'e, 'cx> {
         Ok(())
     }
 
-    /// Counts a step: past the limit, `long_running_const_eval` fires at
-    /// the root frame, and stops the evaluation where it is an error.
+    /// Counts a step: past the limit, `long_running_const_eval` fires
+    /// where the innermost frame is, at the level where the root frame is
+    /// (as rustc's), and stops the evaluation where it is an error.
     fn count_step(&mut self) -> EvalResult<()> {
         self.steps += 1;
         if self.steps == LINT_STEP_LIMIT {
             let root = self.stack.first().expect("a frame");
-            let (file, range) = self.frame_location(root);
+            let node = self.frame_location(root);
+            let (file, range) = self.frame_location(self.frame());
             let level = self
                 .ev
                 .lints
-                .level_at(Lint::LongRunningConstEval, file, range);
-            self.ev.diagnostics.push(Diagnostic::lint(
+                .level_at(Lint::LongRunningConstEval, node.0, node.1);
+            let mut lint = Diagnostic::lint(
                 file,
                 range,
                 Lint::LongRunningConstEval,
                 "constant evaluation is taking a long time",
-            ));
+            );
+            lint.lint_node = Some(node);
+            self.ev.diagnostics.push(lint);
             if level >= Level::Deny {
                 return Err(EvalError::StoppedByLint);
             }
         } else if self.steps > PROGRESS_START && self.steps.is_power_of_two() {
-            let root = self.stack.first().expect("a frame");
-            let (file, range) = self.frame_location(root);
+            let (file, range) = self.frame_location(self.frame());
             let mut warning = Diagnostic::new(
                 file,
                 range,
@@ -223,11 +280,11 @@ impl<'i, 'e, 'cx> Interp<'i, 'e, 'cx> {
         Ok(())
     }
 
-    pub fn frame(&self) -> &Frame<'e> {
+    pub fn frame(&self) -> &Frame {
         self.stack.last().expect("a frame")
     }
 
-    pub fn frame_mut(&mut self) -> &mut Frame<'e> {
+    pub fn frame_mut(&mut self) -> &mut Frame {
         self.stack.last_mut().expect("a frame")
     }
 

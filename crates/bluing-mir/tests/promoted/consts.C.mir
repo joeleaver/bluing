@@ -1,0 +1,33 @@
+const C: (u32, &u32) = {
+    let mut _0: (u32, &u32);
+    let mut _1: &u32;
+    let _2: &u32;
+    let _3: u32;
+    let mut _4: &u32;
+
+    bb0: {
+        StorageLive(_1);
+        StorageLive(_2);
+        _4 = const C::promoted[0];
+        _2 = &(*_4);
+        _1 = &(*_2);
+        _0 = (const 1_u32, move _1);
+        StorageDead(_2);
+        StorageDead(_1);
+        return;
+    }
+}
+
+const C::promoted[0]: &u32 = {
+    let mut _0: &u32;
+    let mut _1: u32;
+
+    bb0: {
+        _1 = two() -> [return: bb1, unwind continue];
+    }
+
+    bb1: {
+        _0 = &_1;
+        return;
+    }
+}

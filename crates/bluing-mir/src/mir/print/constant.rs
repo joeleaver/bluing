@@ -39,6 +39,15 @@ impl Printer<'_, '_> {
             ConstantValue::StaticRef(id) => {
                 format!("{{static {}}}", self.cx.hir.statics[*id].name)
             }
+            ConstantValue::Promoted {
+                owner,
+                index,
+                substs,
+            } => format!(
+                "{}::promoted[{}]",
+                self.owner_path(*owner, *substs),
+                index.0
+            ),
         };
         format!("const {value}")
     }

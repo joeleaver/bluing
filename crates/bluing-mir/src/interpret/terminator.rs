@@ -153,12 +153,10 @@ impl Interp<'_, '_, '_> {
         match callable {
             CallableId::Fn(id) => {
                 let owner = BodyOwner::Fn(id);
-                let Some(body) = self.ev.body(owner) else {
-                    let name = self.ev.cx.hir.functions[id].name.to_string();
-                    return Err(EvalError::NotYetSupported(format!(
-                        "calling `{name}` of another crate in a constant"
-                    )));
-                };
+                let mir = self.ev.evaluable_mir(owner, |ev| {
+                    let name = &ev.cx.hir.functions[id].name;
+                    format!("calling `{name}` of another crate in a constant")
+                })?;
                 // The callee's arguments are copies in its own locals.
                 let mut arg_places = Vec::with_capacity(values.len());
                 for value in &values {
@@ -166,7 +164,7 @@ impl Interp<'_, '_, '_> {
                     self.copy_op(value, &place)?;
                     arg_places.push(place);
                 }
-                self.push_frame(owner, body, substs, dest, arg_places, target)?;
+                self.push_frame(owner, mir.body.clone(), substs, dest, arg_places, target)?;
             }
             CallableId::StructCtor(_) | CallableId::VariantCtor(_) => {
                 self.construct(callable, &values, &dest)?;

@@ -616,15 +616,11 @@ too, in its borrow checker.
 Until milestone 4, programs that rustc rejects only because of constant
 evaluation are accepted, for the same reason: rustc evaluates constants by
 interpreting their MIR, and reports these from MIR passes. Constants and
-statics are evaluated now (step 3 of milestone 4, part 3); still accepted
+statics are evaluated now (steps 3 and 4 of milestone 4, part 3); still accepted
 are programs rejected only by the deny-by-default lints
 `arithmetic_overflow` and `unconditional_panic`, which rustc reports from
 constant propagation in every body (`let x: u8 = 255; x + 1`, and so also
 an unused associated constant `const C: u8 = 255 + 1;`), until step 5.
-Until promotion (step 4), a constant whose evaluation uses memory no longer
-live (`const fn f() -> &'static u32 { &5 }`, also the true error of a
-pointer to a dead local in a final value) reports it as not supported
-yet: rustc may have promoted that memory to live as long as the program.
 Constants whose value Bluing needs (array lengths, discriminants and
 constants in patterns that are not literals, constant items as generic
 arguments) are reported as not supported yet until step 6. Until code generation (its
@@ -802,8 +798,8 @@ In parts, each complete for what it covers:
         do nothing and drops are of values that need none, as in rustc's
         MIR after borrow checking.
       - What is evaluated: every free constant and static, and the
-        constants any body uses (also generic and unused functions') that
-        do not depend on generic parameters; a trait's associated
+        constants any body requires (step 4) that do not depend on generic
+        parameters, also generic and unused functions'; a trait's associated
         constant is the impl's that proves the trait for the types, or
         the trait's default (rustc's `Instance::resolve`, in
         `bluing-typeck/src/traits/instance.rs`). E0080 is reported at the
@@ -823,17 +819,65 @@ In parts, each complete for what it covers:
       - `long_running_const_eval`: steps are counted where rustc's
         `CtfeLimit` pass puts counters (blocks ending in a call, or with a
         back edge, on the graph without false edges); the lint fires at
-        2,000,000 steps, at the root frame's statement, and denied (its
-        default) stops the evaluation; past 4,000,000, a warning at each
-        power of two.
+        2,000,000 steps, where the innermost frame is but at the level
+        where the root frame is (rustc's lint node, a diagnostic's
+        `lint_node`), and denied (its default) stops the evaluation; past
+        4,000,000, a warning at each power of two.
       - `bluing-mir/tests/statics` compares evaluated statics with rustc's
         byte for byte (`rustc-statics.py`, from `-Zdump-mir`).
-      - Until promotion (step 4), using memory no longer live is reported
-        as not supported yet (`EvalError::MaybePromoted`): it may be a
-        temporary rustc promotes. Step 4 removes that.
-   4. **Promotion** of constant expressions behind references (`&3` lives
-      as long as the program), as rustc's `promote_consts` does before
-      borrow checking, and evaluation of the promoted constants.
+   4. *(done)* **Promotion** of constant expressions behind references
+      (`&3` lives as long as the program), as rustc's `mir_promoted` does
+      before borrow checking (`bluing-mir/src/transform/`), and evaluation
+      of the promoted constants:
+      - The passes rustc runs on MIR up to borrow checking: the
+        control-flow graph simplified once built (`SimplifyCfg`: goto
+        chains collapsed, a block merged into its only predecessor, blocks
+        nothing reaches removed; switches whose targets are all the same
+        stay before borrow checking), then the body's required constants
+        found (those in blocks it reaches whose evaluation may fail, as
+        `RequiredConstsVisitor`), promotion, and the graph simplified
+        again. `bluing-mir/tests/promoted` compares the result and the
+        promoted bodies with rustc's (`rustc-mir.py --promoted`).
+      - Promotion is `promote_consts.rs` ported: a borrow is promoted when
+        the borrowed temporary is assigned once from operands that are
+        constants or promotable temporaries, by an operation that cannot
+        fail (a division only by a known divisor that is not zero, or
+        not -1 with a known minimum dividend; an index only known to be in
+        bounds of an array; no pointer comparisons or pointer-to-integer
+        casts), and has neither interior mutability nor anything to drop;
+        a mutable borrow only of `[]`. In constants and statics a
+        `const fn` call is promoted too, in a block every evaluation that
+        finishes goes through, and in a static a static read by value.
+        A temporary used again is copied rather than moved out.
+      - Qualifs (`bluing-mir/src/check_consts/`, rustc's `qualifs.rs` and
+        `resolver.rs`): whether a value may have interior mutability
+        (`HasMutInterior`) or need dropping (`NeedsDrop`), by how it is
+        computed, and for a constant item's value by a dataflow analysis
+        of its body (rustc's `mir_const_qualif`, with its join that only
+        joins borrowed locals when the qualified ones did not change).
+        Every constant context's body is const checked before it is
+        promoted, also for E0764; a cycle there is E0391 ("when const
+        checking"). No type has interior mutability yet (no `UnsafeCell`)
+        and none has a destructor (no `Drop`): only type parameters and
+        associated types may have either, and structs and enums have them
+        only through their fields. When `std` gains them (milestone 6),
+        `HasMutInterior` and `NeedsDrop` must learn them, and the
+        functions rustc marks `#[rustc_promotable]` (promoted in any body:
+        `mem::size_of`, `ptr::null`, the integers' `max_value`) must be.
+      - Promotion may evaluate constants (an index or divisor), so the
+        evaluator owns every body's MIR and promotes each when it is first
+        needed (`interpret/bodies.rs`), as rustc's queries do; promoting a
+        body that a constant it evaluates calls is E0391 ("when promoting
+        constants in MIR").
+      - A promoted constant is evaluated once for its owner's generic
+        arguments, interned as an immutable constant (`&mut []` allowed,
+        with no bytes), validated as rustc validates promoted values (not
+        looking into statics), and may read mutable statics if promoted
+        out of a static. Every frame pushed evaluates its body's required
+        constants first, as rustc's interpreter does, so one that fails
+        fails the evaluation even where it is not reached. With promotion,
+        using memory no longer live (a dangling pointer in a final value,
+        a read after a local's `StorageDead`) is the error rustc reports.
    5. **The known-panics lint** (`arithmetic_overflow`,
       `unconditional_panic`), rustc's constant propagation over every
       body's MIR.

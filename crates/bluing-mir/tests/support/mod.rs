@@ -118,6 +118,56 @@ fn body_owner(analysis: &Analysis, name: &str) -> BodyOwner {
     BodyOwner::Static(id)
 }
 
+/// The MIR of every body of `text` that type checks, built, validated and
+/// simplified, as promotion and evaluation take it.
+fn built_mir(
+    cx: &mut bluing_ty::TyCx<'_>,
+    analysis: &Analysis,
+    results: &std::collections::BTreeMap<BodyOwner, bluing_typeck::TypeckResults>,
+) -> std::collections::BTreeMap<BodyOwner, bluing_mir::mir::Body> {
+    let mut mir = std::collections::BTreeMap::new();
+    for (&owner, results) in results {
+        let body = &analysis.bodies[&owner];
+        let tree = bluing_mir::scope::scope_tree(body);
+        let lints = &analysis.lint_levels.scopes;
+        let (thir, root) =
+            bluing_mir::thir::build_thir(cx, &analysis.bodies, body, results, &tree, lints);
+        let mut env = bluing_typeck::BodyEnv::new(cx, owner);
+        let mut built = bluing_mir::build_mir(cx, &mut env, body, &thir, root, &tree);
+        let problems = bluing_mir::mir::validate(&built, cx, &mut env);
+        assert!(problems.is_empty(), "{problems:#?}");
+        bluing_mir::transform::simplify_cfg(&mut built);
+        mir.insert(owner, built);
+    }
+    mir
+}
+
+/// The MIR of the item named `name` in `text` after promotion, then the
+/// bodies of the constants promoted out of it, each validated and printed.
+pub fn promoted_mir_of(text: &str, name: &str) -> String {
+    let (analysis, graph, script) = analyze(text);
+    let mut cx = bluing_ty::collect(&analysis, &graph);
+    let results = bluing_typeck::typeck(&mut cx, &analysis.bodies, &[script]);
+    assert!(cx.diagnostics.is_empty(), "{:?}", cx.diagnostics);
+    let mir = built_mir(&mut cx, &analysis, &results);
+    let owner = body_owner(&analysis, name);
+    let mut ev = bluing_mir::interpret::Evaluator::new(&mut cx, &mir, &analysis.lint_levels);
+    let promoted = ev.mir_promoted(owner).expect("the item has MIR");
+    assert!(ev.diagnostics.is_empty(), "{:?}", ev.diagnostics);
+    drop(ev);
+    let mut env = bluing_typeck::BodyEnv::new(&mut cx, owner);
+    let bodies = std::iter::once(&promoted.body).chain(&promoted.promoted);
+    let printed: Vec<String> = bodies
+        .map(|body| {
+            let printed = bluing_mir::mir::print_body(body, &mut cx, Some(env.generics()));
+            let problems = bluing_mir::mir::validate(body, &mut cx, &mut env);
+            assert!(problems.is_empty(), "{problems:#?}\n{printed}");
+            printed
+        })
+        .collect();
+    printed.join("\n")
+}
+
 /// The values of the statics of `text`, evaluated, as
 /// `tests/statics/rustc-statics.py` prints rustc's: each static's size,
 /// alignment and bytes (`__` uninitialized), pointers by what they point
@@ -128,21 +178,8 @@ pub fn statics_of(text: &str) -> String {
     let mut cx = bluing_ty::collect(&analysis, &graph);
     let results = bluing_typeck::typeck(&mut cx, &analysis.bodies, &[script]);
     assert!(cx.diagnostics.is_empty(), "{:?}", cx.diagnostics);
-    let mut mir = std::collections::BTreeMap::new();
-    for (&owner, results) in &results {
-        let body = &analysis.bodies[&owner];
-        let tree = bluing_mir::scope::scope_tree(body);
-        let lints = &analysis.lint_levels.scopes;
-        let (thir, root) =
-            bluing_mir::thir::build_thir(&mut cx, &analysis.bodies, body, results, &tree, lints);
-        let mut env = bluing_typeck::BodyEnv::new(&mut cx, owner);
-        mir.insert(
-            owner,
-            bluing_mir::build_mir(&mut cx, &mut env, body, &thir, root, &tree),
-        );
-    }
-    let tainted = std::collections::BTreeSet::new();
-    let mut ev = Evaluator::new(&mut cx, &mir, &analysis.lint_levels, &tainted);
+    let mir = built_mir(&mut cx, &analysis, &results);
+    let mut ev = Evaluator::new(&mut cx, &mir, &analysis.lint_levels);
     ev.evaluate_crates(&[script]);
     assert!(ev.diagnostics.is_empty(), "{:?}", ev.diagnostics);
     let mut statics: Vec<_> = analysis.hir.statics.iter().collect();

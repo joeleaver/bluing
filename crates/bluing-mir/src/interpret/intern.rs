@@ -1,8 +1,9 @@
-//! Interning, as rustc's `interpret/intern.rs`: once a constant or static
-//! is evaluated, its value's memory and everything it points to moves from
-//! the evaluation's memory to global memory. A constant's memory and a
-//! static's are immutable (no type has interior mutability yet); a mutable
-//! static's, and all it points to, stays mutable. The value is then
+//! Interning, as rustc's `interpret/intern.rs`: once a constant, static or
+//! promoted constant is evaluated, its value's memory and everything it
+//! points to moves from the evaluation's memory to global memory. A
+//! constant's memory and a static's are immutable (no type has interior
+//! mutability yet); a mutable static's, and all it points to, stays
+//! mutable. The value is then
 //! checked to be valid; a pointer to memory that is gone is reported after
 //! that, as rustc reports it.
 
@@ -20,6 +21,7 @@ use super::value::{AllocId, Provenance};
 pub enum InternKind {
     Constant,
     Static { is_mut: bool },
+    Promoted,
 }
 
 impl InternKind {
@@ -29,6 +31,7 @@ impl InternKind {
             InternKind::Constant => "constant",
             InternKind::Static { is_mut: false } => "static",
             InternKind::Static { is_mut: true } => "mutable static",
+            InternKind::Promoted => "promoted",
         }
     }
 }
@@ -51,13 +54,12 @@ impl Interp<'_, '_, '_> {
         let mode = match kind {
             InternKind::Constant => Mode::Const,
             InternKind::Static { is_mut } => Mode::Static { is_mut },
+            InternKind::Promoted => Mode::Promoted,
         };
         self.validate(ret, mode)?;
         match result {
             Ok(()) => Ok(base),
-            Err(InternError::Dangling) => {
-                Err(EvalError::DanglingPointerInFinal(kind.describe()).freed())
-            }
+            Err(InternError::Dangling) => Err(EvalError::DanglingPointerInFinal(kind.describe())),
             Err(InternError::BadMutablePointer) => {
                 Err(EvalError::MutablePointerInFinal(kind.describe()))
             }
@@ -79,8 +81,10 @@ impl Interp<'_, '_, '_> {
             let is_global = self.is_global(alloc);
             // Memory interned immutably must only be pointed to through
             // shared references; pointers into other global memory do not
-            // matter, it is interned already.
-            if !mutable && !provenance.shared_ref {
+            // matter, it is interned already. A promoted constant may hold
+            // `&mut []`, a mutable reference to immutable memory without
+            // bytes; promotion makes sure nothing else is mutable.
+            if kind != InternKind::Promoted && !mutable && !provenance.shared_ref {
                 if is_global && !just_interned.contains(&alloc) {
                     continue;
                 }
