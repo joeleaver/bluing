@@ -80,7 +80,12 @@ impl Queries {
         }
         let bodies = cx.bodies;
         self.typeck.insert(owner, Progress::InProgress);
-        let results = bluing_typeck::check_body(cx, self, &bodies[&owner], bodies);
+        let errors_before = self.error_count();
+        let mut results = bluing_typeck::check_body(cx, self, &bodies[&owner], bodies);
+        // Errors evaluating the constants its types need (a cycle through
+        // the body itself among them) taint it too, as rustc's
+        // `tainted_by_errors` counts every error reported while checking.
+        results.tainted_by_errors |= self.error_count() > errors_before;
         let results = Some(Rc::new(results));
         self.typeck.insert(owner, Progress::Done(results.clone()));
         results
@@ -121,6 +126,14 @@ impl Queries {
         crate::mir::assert_valid(cx, self, &mut env, owner, &mir);
         crate::transform::simplify_cfg(&mut mir);
         Ok(Rc::new(mir))
+    }
+
+    /// How many errors (but lints) constant evaluation and const checking
+    /// reported (rustc's `err_count_excluding_lint_errs`).
+    fn error_count(&self) -> usize {
+        (self.diagnostics.iter())
+            .filter(|d| d.is_error() && d.lint.is_none())
+            .count()
     }
 
     /// Reports that `owner`'s `what` needs itself (E0391).

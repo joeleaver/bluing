@@ -126,13 +126,14 @@ impl<'cx, 'a> FnCtxt<'cx, 'a> {
         }
     }
 
-    /// Whether checking the body reported errors (or errors of the bodies
+    /// Whether checking the body reported errors other than lints (or errors of the bodies
     /// evaluating its constants checked, which make its types errors), or
     /// left types that are errors.
     pub fn has_errors(&self) -> bool {
+        // Lints aside, as rustc's `err_count_excluding_lint_errs`.
         let reported = self.cx.diagnostics[self.reported_before..]
             .iter()
-            .any(bluing_base::Diagnostic::is_error);
+            .any(|d| d.is_error() && d.lint.is_none());
         let results = &self.results;
         let tys = (results.expr_tys.values())
             .chain(results.pat_tys.values())
