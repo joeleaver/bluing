@@ -374,12 +374,14 @@ fn univariant_biased(
 }
 
 /// The layout of a struct or enum whose variants have the given fields
-/// (an enum's variants with their discriminants, in order). A struct
-/// whose last field may be unsized is not `always_sized`.
+/// (an enum's variants with what gives their discriminants, in order,
+/// which only an enum with several variants asks, as rustc's lazy
+/// iterator). A struct whose last field may be unsized is not
+/// `always_sized`.
 pub fn struct_or_enum(
     repr: Repr,
     variants: &[Vec<&Layout>],
-    discriminants: Option<&[i128]>,
+    discriminants: Option<&mut dyn FnMut() -> Vec<i128>>,
     always_sized: bool,
 ) -> Result<Layout, CalcError> {
     let is_enum = discriminants.is_some();
@@ -395,7 +397,7 @@ pub fn struct_or_enum(
     };
     match discriminants {
         Some(discriminants) if present_second.is_some() || inhibit_enum_layout_opt => {
-            enums::enum_(repr, variants, discriminants)
+            enums::enum_(repr, variants, &discriminants())
         }
         _ => {
             let kind = if is_enum || variants[present_first].is_empty() || always_sized {

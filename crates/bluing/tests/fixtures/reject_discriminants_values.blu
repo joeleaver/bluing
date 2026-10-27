@@ -1,0 +1,24 @@
+// bluing: duplicate, duplicate, overflow, duplicate
+// rustc: error
+// Duplicates and overflow are found on evaluated discriminants too.
+pub const fn two() -> isize {
+    2
+}
+pub const M: isize = 2147483647;
+pub enum Repeated {
+    A = 1,
+    B,
+    C = two(),
+    D = two() - 1,
+}
+pub enum Overflowing {
+    A = M,
+    B,
+    C,
+}
+pub enum Wrapped {
+    A = M,
+    B = -2147483648,
+    C,
+    D = -2147483647,
+}

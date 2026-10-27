@@ -1,0 +1,14 @@
+// runtime: casts
+// A cast of a variant whose discriminant counts from a written one adds
+// the offset to that constant, as in built MIR.
+pub const fn two() -> isize {
+    2
+}
+pub enum E {
+    A,
+    B = two() * 5,
+    C,
+}
+pub fn casts() -> (isize, isize, u8) {
+    (E::A as isize, E::C as isize, E::B as u8)
+}

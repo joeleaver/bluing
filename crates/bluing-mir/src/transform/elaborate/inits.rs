@@ -7,9 +7,9 @@
 //! edge (rustc's precise enum drop elaboration, on by default).
 
 use bluing_hir::VariantId;
-use bluing_ty::TyCx;
 use bluing_ty::layout::POINTER_BITS;
 use bluing_ty::ty::{AdtId, TyKind};
+use bluing_ty::{ConstEval, TyCx};
 
 use super::move_paths::{InitKind, LookupResult, MoveData, MovePathIndex};
 use crate::mir::{
@@ -211,6 +211,7 @@ impl<'a> Analysis<'a> {
     fn switch_data(
         &self,
         cx: &mut TyCx<'_>,
+        consts: &mut dyn ConstEval,
         block: BasicBlock,
         discr: &Operand,
         targets: &SwitchTargets,
@@ -228,15 +229,14 @@ impl<'a> Analysis<'a> {
             unreachable!("the discriminant of an enum");
         };
         let all = &cx.hir.enums[id].variants;
+        let discriminants = cx.discriminants(consts, id);
         let mut next = 0;
         let mut variants = Vec::new();
         for &(value, _) in &targets.values {
             // The values are in the order of the variants.
             loop {
-                let variant = all[next];
-                let discriminant = cx.items.discriminants[variant] as u128;
-                if discriminant & mask(POINTER_BITS) == value {
-                    variants.push(variant);
+                if discriminants[next] as u128 & mask(POINTER_BITS) == value {
+                    variants.push(all[next]);
                     break;
                 }
                 next += 1;
@@ -303,7 +303,11 @@ fn join(state: &mut State, other: &State) -> bool {
 }
 
 /// The state on entry to each block, at the fixpoint.
-pub fn iterate_to_fixpoint(cx: &mut TyCx<'_>, analysis: &Analysis<'_>) -> Vec<State> {
+pub fn iterate_to_fixpoint(
+    cx: &mut TyCx<'_>,
+    consts: &mut dyn ConstEval,
+    analysis: &Analysis<'_>,
+) -> Vec<State> {
     let body = analysis.body;
     let mut entry = vec![analysis.bottom(); body.basic_blocks.len()];
     entry[0] = analysis.start();
@@ -351,7 +355,7 @@ pub fn iterate_to_fixpoint(cx: &mut TyCx<'_>, analysis: &Analysis<'_>) -> Vec<St
                 }
             }
             TerminatorKind::SwitchInt { discr, targets } => {
-                match analysis.switch_data(cx, block, discr, targets) {
+                match analysis.switch_data(cx, consts, block, discr, targets) {
                     Some(switch) => {
                         for (index, &(_, target)) in targets.values.iter().enumerate() {
                             let mut edge = state.clone();

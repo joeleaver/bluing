@@ -515,8 +515,8 @@ yet" rather than accepted unchecked.
        through `Deref` impls as well as references; results record each
        step and each overloaded operator's method.
      - Enum discriminants are checked: `isize` literals, counting up from
-       the previous one, never repeated (anything but a literal needs
-       constant evaluation, milestone 4).
+       the previous one, never repeated (other written ones are evaluated
+       since milestone 4, part 3, step 7.2).
   4. *(done)* The built-in derives `Clone`, `Copy`, `PartialEq`, `Eq`,
      `PartialOrd`, `Ord` and `Default`, and `std::default::Default` with
      impls for primitives, `()`, tuples of up to twelve elements, arrays of
@@ -617,9 +617,9 @@ Until milestone 4, programs that rustc rejects only because of constant
 evaluation are accepted, for the same reason: rustc evaluates constants by
 interpreting their MIR, and reports these from MIR passes. Constants and
 statics are evaluated now, and the known-panics lints run (steps 3 to 6
-of milestone 4, part 3). Constants whose value Bluing needs (array lengths, discriminants and
-constants in patterns that are not literals, constant items as generic
-arguments) are reported as not supported yet until step 7. Until code generation (its
+of milestone 4, part 3). Constants in types and discriminants are
+evaluated when needed (step 7); constants in patterns that are not
+literals are reported as not supported yet until step 7.3. Until code generation (its
 part 4), programs that rustc rejects only because code generation lays
 out a value too big for wasm32 (`let x: [u8; 1 << 31];` in a public
 function) are accepted.
@@ -721,9 +721,7 @@ In parts, each complete for what it covers:
      the `break` of a desugared `while` is a statement without semicolon,
      so its `!` is coerced to `()`. A reified function pointer records
      whether it is `unsafe`, and an unsizing autoref its pointer coercion.
-   - Still to come: written enum discriminants in casts (`E::A as isize`
-     adds the variant's offset to a discriminant constant, part 3); user
-     type annotations (milestone 5); source scopes and lint levels, which
+   - Still to come: user type annotations (milestone 5); source scopes and lint levels, which
      part 3's MIR lints need. String patterns call `<str as
      PartialEq>::eq`, which `std` has to implement before codegen.
 3. **Constant evaluation**, interpreting MIR: constants, statics, the
@@ -1018,8 +1016,42 @@ In parts, each complete for what it covers:
          - rustc builds no MIR for trivial constants (`_0 = const value`,
            `trivial_const`); Bluing builds, promotes and lowers theirs too,
            which changes nothing it reports.
-      2. **Discriminants** evaluated when needed (E0081, layout, MIR, the
-         interpreter), and discriminant casts (`E::A as isize`).
+      2. *(done)* **Discriminants**, evaluated when needed, as rustc's
+         `AdtDef` computes them, and discriminant casts:
+         - A written discriminant is an anonymous constant
+           (`AnonConstKind::Discriminant`, named `E::A::{constant#0}`) of
+           the enum's discriminant type, `isize` (Bluing supports no
+           `repr(inttype)`), fed when collecting; a literal of that type is
+           its value without evaluation, as for constants in types.
+           Resolution follows rustc's rib for them: no generic parameter,
+           even as a lone name ("generic parameters may not be used in enum
+           discriminant values"), and no `Self` that has them. In a struct's
+           or enum's definition `Self` is a type only (rustc's
+           `SelfTyAlias`): `Self::A` names a variant, but `Self` as a value
+           (E0423), struct literal of an enum (E0071) or pattern (E0532) is
+           an error.
+         - Values are computed when asked (`TyCx::discriminants`,
+           `discriminant_for_variant`, `discriminant_def_for_variant`,
+           rustc's), through the evaluation provider: by layouts (only of
+           an enum with several variants, as rustc's lazy iterator, so a
+           single variant's discriminant may mention its enum), MIR
+           building (`switchInt` values), the interpreter, drop
+           elaboration and the known-panics lint. A discriminant whose
+           evaluation fails (E0080, reported once) counts as the previous
+           one plus one, as in rustc.
+         - Item checks (`bluing-typeck/src/enums.rs`) follow rustc's
+           `lower_enum_variant_types` and `check_enum`: an implicit
+           discriminant after `isize::MAX` overflows (E0370), explicit
+           discriminants with a variant that has fields need
+           `repr(inttype)` (E0732, reported as unsupported), and
+           duplicates are E0081, once per value, at the enum.
+         - A cast of a unit variant (`E::C as isize`) is, in THIR, the
+           written discriminant it counts from as a constant
+           (`ConstantValue::Unevaluated` of `ConstDef::Anon`, with the
+           enum's arguments) plus its offset, or the offset alone, as
+           rustc's `mirror_expr_cast`; so a discriminant naming another
+           variant's needs no layout. Cycles are E0391 ("simplifying
+           constant for the type system").
       3. **Constants in patterns**: valtrees and rustc's `const_to_pat`,
          with its structural equality check, and exhaustiveness over them.
 4. **Wasm codegen** for integer and struct code: layout, a stackifier for

@@ -24,6 +24,7 @@ pub mod variance;
 pub use anon_const::ConstEval;
 pub use coherence::{SimplifiedType, TraitRef};
 pub use collect::ItemTypes;
+pub use discriminants::{VariantDiscr, checked_add, wrap_incr};
 pub use display::TyDisplay;
 
 use std::collections::{BTreeMap, HashMap};
@@ -49,6 +50,9 @@ pub struct TyCx<'a> {
     /// lowering the type or expression it is in (rustc's
     /// `feed_anon_const_type`).
     pub anon_const_tys: HashMap<AnonConstId, Ty>,
+    /// The value of each anonymous constant that is a literal of its type
+    /// (maybe negated or in braces), which lowering it found.
+    pub anon_const_literals: HashMap<AnonConstId, u128>,
     pub graph: &'a CrateGraph,
     pub files: &'a Files,
     pub resolutions: &'a Resolutions,
@@ -79,6 +83,7 @@ pub fn collect<'a>(analysis: &'a Analysis, graph: &'a CrateGraph) -> TyCx<'a> {
         bodies: &analysis.bodies,
         anon_consts: &analysis.anon_consts,
         anon_const_tys: HashMap::new(),
+        anon_const_literals: HashMap::new(),
         graph,
         files: &analysis.files,
         resolutions: &analysis.resolutions,

@@ -12,7 +12,7 @@ use super::frame::Interp;
 use super::memory::Allocation;
 use super::place::Place;
 use super::value::{Immediate, Pointer, Provenance, Scalar};
-use crate::mir::{Constant, ConstantValue, Operand};
+use crate::mir::{ConstDef, Constant, ConstantValue, Operand};
 
 /// A value: immediate, or in memory.
 #[derive(Clone, Debug)]
@@ -70,7 +70,17 @@ impl Interp<'_, '_, '_> {
                 let ptr = self.global_bytes(bytes.clone());
                 imm(Immediate::Scalar(Scalar::Ptr(ptr)))
             }
-            &ConstantValue::Unevaluated { id, substs } => {
+            &ConstantValue::Unevaluated {
+                def: ConstDef::Anon(id),
+                ..
+            } => {
+                let bits = self.ev.eval_anon_bits(id)?;
+                imm(Immediate::Scalar(Scalar::from_uint(bits, layout.size)))
+            }
+            &ConstantValue::Unevaluated {
+                def: ConstDef::Item(id),
+                substs,
+            } => {
                 let substs = self.monomorphize_substs(substs);
                 let value = self.ev.eval_const(id, substs)?;
                 let provenance = Provenance::new(value.alloc);
@@ -112,9 +122,18 @@ impl Interp<'_, '_, '_> {
     /// the frame's generic arguments.
     pub fn eval_required_const(&mut self, constant: &Constant) -> EvalResult<()> {
         match constant.value {
-            ConstantValue::Unevaluated { id, substs } => {
+            ConstantValue::Unevaluated {
+                def: ConstDef::Item(id),
+                substs,
+            } => {
                 let substs = self.monomorphize_substs(substs);
                 self.ev.eval_const(id, substs)?;
+            }
+            ConstantValue::Unevaluated {
+                def: ConstDef::Anon(id),
+                ..
+            } => {
+                self.ev.eval_anon_bits(id)?;
             }
             ConstantValue::Promoted {
                 owner,

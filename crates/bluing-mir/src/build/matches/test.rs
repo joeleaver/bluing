@@ -79,12 +79,14 @@ impl Builder<'_, '_> {
             TestKind::Switch { adt } => {
                 let otherwise = target_block(TestBranch::Failure);
                 let mut values = Vec::new();
-                for &variant in &self.cx.hir.enums[*adt].variants {
+                let discriminants = self.cx.discriminants(self.consts, *adt);
+                for (&variant, discriminant) in
+                    self.cx.hir.enums[*adt].variants.iter().zip(discriminants)
+                {
                     if let Some((_, block)) = target_blocks
                         .iter()
                         .find(|(b, _)| *b == TestBranch::Variant(variant))
                     {
-                        let discriminant = self.cx.items.discriminants[variant];
                         values.push((truncate(discriminant as u128, POINTER_BITS), *block));
                     }
                 }

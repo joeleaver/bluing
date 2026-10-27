@@ -19,6 +19,7 @@ mod coerce;
 mod coherence;
 mod const_check;
 mod control;
+mod enums;
 mod exhaustive;
 mod expr;
 mod facts;
@@ -60,11 +61,13 @@ use crate::coerce::CoerceMany;
 use crate::fn_ctxt::FnCtxt;
 
 /// Checks the items of the crates in `crates`: their well-formedness,
-/// representations, coherence, and impls against their traits. Errors go
+/// enums' discriminants, representations, coherence, and impls against
+/// their traits. Errors go
 /// to `cx.diagnostics`. Dependencies (the standard library) were checked on
 /// their own and are trusted, as rustc trusts its precompiled ones.
 pub fn check_items(cx: &mut TyCx<'_>, consts: &mut dyn ConstEval, crates: &[CrateId]) {
     wf::check_items(cx, consts, crates);
+    enums::check(cx, consts, crates);
     repr::check(cx, consts, crates);
     coherence::check(cx, consts, crates);
     impl_check::check(cx, consts, crates);

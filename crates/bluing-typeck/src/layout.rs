@@ -141,25 +141,23 @@ impl Solver<'_, '_> {
                     .map(|fields| fields.iter().map(Rc::as_ref).collect())
                     .collect();
                 let hir = self.cx.hir;
-                let (repr, discriminants) = match adt {
-                    AdtId::Struct(id) => (hir.structs[id].repr, None),
-                    AdtId::Enum(id) => {
-                        let discriminants: Vec<i128> = hir.enums[id]
-                            .variants
-                            .iter()
-                            .map(|&variant| self.cx.items.discriminants[variant])
-                            .collect();
-                        (hir.enums[id].repr, Some(discriminants))
+                let (repr, always_sized) = match adt {
+                    AdtId::Struct(id) => {
+                        (hir.structs[id].repr, !self.tail_may_be_unsized(id, &owners))
                     }
+                    AdtId::Enum(id) => (hir.enums[id].repr, true),
                 };
-                let always_sized = match adt {
-                    AdtId::Struct(id) => !self.tail_may_be_unsized(id, &owners),
-                    AdtId::Enum(_) => true,
+                let (cx, consts) = (&mut *self.cx, &mut *self.consts);
+                let mut discriminants = match adt {
+                    AdtId::Struct(_) => None,
+                    AdtId::Enum(id) => Some(move || cx.discriminants(consts, id)),
                 };
+                let discriminants = (discriminants.as_mut())
+                    .map(|discriminants| discriminants as &mut dyn FnMut() -> Vec<i128>);
                 map(calc::struct_or_enum(
                     repr,
                     &variants,
-                    discriminants.as_deref(),
+                    discriminants,
                     always_sized,
                 ))?
             }

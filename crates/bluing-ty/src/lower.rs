@@ -340,14 +340,8 @@ impl TyCx<'_> {
             Res::SelfTy(self_ty) => {
                 no_args(self, "`Self`");
                 let ty = match self_ty {
-                    SelfTyOf::Struct(id) => {
-                        let substs = self.identity_substs(GenericOwner::Struct(id));
-                        self.interner.intern(TyKind::Adt(AdtId::Struct(id), substs))
-                    }
-                    SelfTyOf::Enum(id) => {
-                        let substs = self.identity_substs(GenericOwner::Enum(id));
-                        self.interner.intern(TyKind::Adt(AdtId::Enum(id), substs))
-                    }
+                    SelfTyOf::Struct(id) => self.adt_identity_ty(AdtId::Struct(id)),
+                    SelfTyOf::Enum(id) => self.adt_identity_ty(AdtId::Enum(id)),
                     SelfTyOf::Impl(id) => cx.self_ty.unwrap_or_else(|| self.impl_self_ty(id)),
                     // A trait's `Self` is its implicit first parameter.
                     SelfTyOf::Trait(_) => self.interner.intern(TyKind::Param(ParamIndex(0))),
@@ -373,6 +367,17 @@ impl TyCx<'_> {
     }
 
     /// The identity arguments of an item: each parameter as itself.
+    /// The type `Self` is in `adt`'s definition: `adt` of its own
+    /// parameters (rustc's `SelfTyAlias` of an ADT).
+    pub fn adt_identity_ty(&mut self, adt: AdtId) -> Ty {
+        let owner = match adt {
+            AdtId::Struct(id) => GenericOwner::Struct(id),
+            AdtId::Enum(id) => GenericOwner::Enum(id),
+        };
+        let substs = self.identity_substs(owner);
+        self.interner.intern(TyKind::Adt(adt, substs))
+    }
+
     pub fn identity_substs(&mut self, owner: GenericOwner) -> crate::ty::Substs {
         let generics = generics_of(self.hir, owner);
         let args = generics

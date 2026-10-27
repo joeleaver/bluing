@@ -2,7 +2,7 @@
 //! values in places.
 
 use bluing_hir::body::BodyOwner;
-use bluing_hir::{ConstId, StaticId, VariantId};
+use bluing_hir::{AnonConstId, ConstId, StaticId, VariantId};
 use bluing_ty::ty::{AdtId, Const, Interner, Substs, Ty};
 
 pub use bluing_typeck::PointerCoercion;
@@ -60,8 +60,9 @@ pub enum ConstantValue {
     /// A byte string literal (`&[u8; N]`).
     ByteStr(Vec<u8>),
     /// The value of a constant item, for the generic arguments of its impl
-    /// or trait; constant evaluation computes it.
-    Unevaluated { id: ConstId, substs: Substs },
+    /// or trait, or of an anonymous constant (an enum discriminant's, for
+    /// the enum's); constant evaluation computes it.
+    Unevaluated { def: ConstDef, substs: Substs },
     /// A constant of the type system: an array length or a const
     /// parameter.
     Ty(Const),
@@ -75,6 +76,24 @@ pub enum ConstantValue {
         index: Promoted,
         substs: Substs,
     },
+}
+
+/// What an unevaluated constant is the value of (rustc's
+/// `UnevaluatedConst::def`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ConstDef {
+    Item(ConstId),
+    Anon(AnonConstId),
+}
+
+impl ConstDef {
+    /// The body whose value it is.
+    pub fn owner(self) -> BodyOwner {
+        match self {
+            ConstDef::Item(id) => BodyOwner::Const(id),
+            ConstDef::Anon(id) => BodyOwner::AnonConst(id),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]

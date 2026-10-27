@@ -1,0 +1,86 @@
+fn casts() -> (isize, isize, isize, isize, isize, u8) {
+    let mut _0: (isize, isize, isize, isize, isize, u8);
+    let mut _1: isize;
+    let mut _2: isize;
+    let mut _3: isize;
+    let mut _4: (isize, bool);
+    let mut _5: isize;
+    let mut _6: isize;
+    let mut _7: (isize, bool);
+    let mut _8: isize;
+    let mut _9: isize;
+    let mut _10: (isize, bool);
+    let mut _11: isize;
+    let mut _12: isize;
+    let mut _13: (isize, bool);
+    let mut _14: u8;
+    let mut _15: isize;
+    let mut _16: (isize, bool);
+
+    bb0: {
+        StorageLive(_1);
+        _1 = const 0_isize as isize (IntToInt);
+        StorageLive(_2);
+        StorageLive(_3);
+        _4 = AddWithOverflow(const E::B::{constant#0}, const 0_isize);
+        assert(!move (_4.1: bool), "attempt to compute `{} + {}`, which would overflow", const E::B::{constant#0}, const 0_isize) -> [success: bb1, unwind: bb6];
+    }
+
+    bb1: {
+        _3 = move (_4.0: isize);
+        _2 = move _3 as isize (IntToInt);
+        StorageDead(_3);
+        StorageLive(_5);
+        StorageLive(_6);
+        _7 = AddWithOverflow(const E::B::{constant#0}, const 1_isize);
+        assert(!move (_7.1: bool), "attempt to compute `{} + {}`, which would overflow", const E::B::{constant#0}, const 1_isize) -> [success: bb2, unwind: bb6];
+    }
+
+    bb2: {
+        _6 = move (_7.0: isize);
+        _5 = move _6 as isize (IntToInt);
+        StorageDead(_6);
+        StorageLive(_8);
+        StorageLive(_9);
+        _10 = AddWithOverflow(const E::D::{constant#0}, const 0_isize);
+        assert(!move (_10.1: bool), "attempt to compute `{} + {}`, which would overflow", const E::D::{constant#0}, const 0_isize) -> [success: bb3, unwind: bb6];
+    }
+
+    bb3: {
+        _9 = move (_10.0: isize);
+        _8 = move _9 as isize (IntToInt);
+        StorageDead(_9);
+        StorageLive(_11);
+        StorageLive(_12);
+        _13 = AddWithOverflow(const E::D::{constant#0}, const 1_isize);
+        assert(!move (_13.1: bool), "attempt to compute `{} + {}`, which would overflow", const E::D::{constant#0}, const 1_isize) -> [success: bb4, unwind: bb6];
+    }
+
+    bb4: {
+        _12 = move (_13.0: isize);
+        _11 = move _12 as isize (IntToInt);
+        StorageDead(_12);
+        StorageLive(_14);
+        StorageLive(_15);
+        _16 = AddWithOverflow(const E::B::{constant#0}, const 1_isize);
+        assert(!move (_16.1: bool), "attempt to compute `{} + {}`, which would overflow", const E::B::{constant#0}, const 1_isize) -> [success: bb5, unwind: bb6];
+    }
+
+    bb5: {
+        _15 = move (_16.0: isize);
+        _14 = move _15 as u8 (IntToInt);
+        StorageDead(_15);
+        _0 = (move _1, move _2, move _5, move _8, move _11, move _14);
+        StorageDead(_14);
+        StorageDead(_11);
+        StorageDead(_8);
+        StorageDead(_5);
+        StorageDead(_2);
+        StorageDead(_1);
+        return;
+    }
+
+    bb6 (cleanup): {
+        resume;
+    }
+}

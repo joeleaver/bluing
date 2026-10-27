@@ -43,8 +43,23 @@ impl TyCx<'_> {
             return Const::Param(crate::generics::param_index(self.hir, param));
         }
         self.anon_const_tys.insert(id, expected);
-        self.anon_const_literal(id, expected)
-            .unwrap_or(Const::Unevaluated(id))
+        match self.anon_const_literal(id, expected) {
+            Some(Const::Value(bits)) => {
+                self.anon_const_literals.insert(id, bits);
+                Const::Value(bits)
+            }
+            _ => Const::Unevaluated(id),
+        }
+    }
+
+    /// The value of anonymous constant `id`: its literal's, which lowering
+    /// found (rustc evaluates such trivial constants without their MIR),
+    /// or what evaluating it gives.
+    pub fn anon_const_value(&mut self, consts: &mut dyn ConstEval, id: AnonConstId) -> Const {
+        match self.anon_const_literals.get(&id) {
+            Some(&bits) => Const::Value(bits),
+            None => consts.eval_anon_const(self, id),
+        }
     }
 
     /// The value of anonymous constant `id` if its body is a literal of
@@ -130,12 +145,16 @@ impl TyCx<'_> {
         let BodyOwner::AnonConst(id) = body.owner else {
             return ty;
         };
-        if self.anon_consts[id].kind == AnonConstKind::RepeatCount
-            || !self.mentions_param_from(ty, 0)
-        {
+        let kind = self.anon_consts[id].kind;
+        if kind == AnonConstKind::RepeatCount || !self.mentions_param_from(ty, 0) {
             return ty;
         }
-        let message = "generic `Self` types are currently not permitted in anonymous constants";
+        let message = match kind {
+            AnonConstKind::Discriminant => {
+                "generic `Self` types are not permitted in enum discriminant values"
+            }
+            _ => "generic `Self` types are currently not permitted in anonymous constants",
+        };
         self.error(file, range, Code::NonConst, message);
         self.interner.error()
     }

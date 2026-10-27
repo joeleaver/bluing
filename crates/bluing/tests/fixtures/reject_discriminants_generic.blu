@@ -1,0 +1,17 @@
+// bluing: non-const, non-const, non-const
+// rustc: error
+// Discriminants may use no generic parameters, not even as a lone name,
+// and no `Self` that has them.
+pub enum Lone<const N: isize> {
+    A = N,
+    B,
+}
+pub enum Expression<const N: isize> {
+    A = N + 1,
+}
+pub enum GenericSelf<const N: usize> {
+    A = {
+        let _x: Option<Self> = None;
+        1
+    },
+}

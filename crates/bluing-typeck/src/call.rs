@@ -73,6 +73,13 @@ impl FnCtxt<'_, '_> {
                     }
                 }
             }
+            // In a struct's or enum's definition (an anonymous constant in
+            // it), `Self` is only a type (rustc's `SelfTyAlias`).
+            Res::SelfTy(SelfTyOf::Struct(_) | SelfTyOf::Enum(_)) => {
+                let message = "expected value, found self type `Self`";
+                self.error(range, Code::WrongKind, message);
+                self.cx.interner.error()
+            }
             Res::GenericParam(id) => {
                 // A const parameter used as a value.
                 match self.cx.items.const_param_tys.get(&id) {

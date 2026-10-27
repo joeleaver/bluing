@@ -221,6 +221,13 @@ impl FnCtxt<'_, '_> {
                 );
                 error
             }
+            // In a struct's or enum's definition, `Self` is only a type.
+            Res::SelfTy(SelfTyOf::Struct(_) | SelfTyOf::Enum(_)) => {
+                let message =
+                    "expected unit struct, unit variant or constant, found self type `Self`";
+                self.error(range, Code::WrongKind, message);
+                error
+            }
             Res::GenericParam(_) => {
                 let message = "constant parameters cannot be referenced in patterns";
                 self.error(range, Code::WrongKind, message);

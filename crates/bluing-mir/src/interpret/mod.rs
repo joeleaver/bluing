@@ -43,7 +43,7 @@ use bluing_ty::ty::{Substs, Ty};
 use bluing_typeck::BodyEnv;
 
 use crate::Queries;
-use crate::mir::{Body, ConstantValue, Promoted};
+use crate::mir::{Body, ConstDef, ConstantValue, Promoted};
 pub use bodies::MirUnavailable;
 pub use error::{EvalError, EvalResult};
 pub(crate) use frame::Interp;
@@ -154,9 +154,11 @@ impl<'e, 'cx> Evaluator<'e, 'cx> {
     /// generic parameters.
     fn eval_required(&mut self, value: &ConstantValue) -> EvalResult<()> {
         match *value {
-            ConstantValue::Unevaluated { id, substs } if !has_params(self.cx, substs) => {
-                self.eval_const(id, substs).map(drop)
-            }
+            ConstantValue::Unevaluated { def, substs } if !has_params(self.cx, substs) => match def
+            {
+                ConstDef::Item(id) => self.eval_const(id, substs).map(drop),
+                ConstDef::Anon(id) => self.eval_anon_bits(id).map(drop),
+            },
             ConstantValue::Promoted {
                 owner,
                 index,
@@ -258,10 +260,17 @@ impl<'e, 'cx> Evaluator<'e, 'cx> {
     pub(crate) fn try_eval_scalar(&mut self, value: &ConstantValue) -> Option<u128> {
         match *value {
             ConstantValue::Scalar(bits) => Some(bits),
-            ConstantValue::Unevaluated { id, substs } if !has_params(self.cx, substs) => {
+            ConstantValue::Unevaluated {
+                def: ConstDef::Item(id),
+                substs,
+            } if !has_params(self.cx, substs) => {
                 let value = self.eval_const(id, substs).ok()?;
                 self.q.eval.globals.read_scalar_bits(value.alloc)
             }
+            ConstantValue::Unevaluated {
+                def: ConstDef::Anon(id),
+                substs,
+            } if !has_params(self.cx, substs) => self.eval_anon_bits(id).ok(),
             _ => None,
         }
     }

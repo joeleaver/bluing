@@ -39,9 +39,9 @@ impl Interp<'_, '_, '_> {
 
     /// The discriminant of variant `index` of the value in `place` (0 for
     /// what is not an enum).
-    pub fn discriminant_of(&self, place: &Place, index: u32) -> i128 {
+    pub fn discriminant_of(&mut self, place: &Place, index: u32) -> i128 {
         match self.variant_id(place, index) {
-            Some(variant) => self.ev.cx.items.discriminants[variant],
+            Some(variant) => self.ev.cx.discriminant_for_variant(self.ev.q, variant),
             None => 0,
         }
     }

@@ -221,7 +221,8 @@ impl TypeResolver<'_, '_> {
 
     /// `res`, unless the body of an anonymous constant may not name it:
     /// one that is not a lone name may not use generic parameters (but a
-    /// repeat count may use type parameters), as rustc's constant ribs.
+    /// repeat count may use type parameters), nor may a discriminant, as
+    /// rustc's constant ribs.
     fn in_anon_const(&mut self, scope: &LexScope<'_>, segment: &PathSegment, res: Res) -> Res {
         let Some(rules) = scope.anon_const else {
             return res;
@@ -247,7 +248,14 @@ impl TypeResolver<'_, '_> {
         if !forbidden {
             return res;
         }
-        let message = "generic parameters may not be used in const operations";
+        let message = match rules.kind {
+            AnonConstKind::Discriminant => {
+                "generic parameters may not be used in enum discriminant values"
+            }
+            AnonConstKind::ConstArg | AnonConstKind::RepeatCount => {
+                "generic parameters may not be used in const operations"
+            }
+        };
         self.error(scope.file, segment.range, Code::NonConst, message);
         Res::Error
     }

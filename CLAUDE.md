@@ -28,10 +28,11 @@ levels, attributes and MIR source scopes; layout; the interpreter, in
 `bluing-mir/src/interpret/`; promotion, in `bluing-mir/src/transform/`;
 runtime MIR with drop elaboration, in `transform/runtime/` and
 `transform/elaborate/`; the known-panics lint, in `known_panics/`), and
-step 7.1, on-demand evaluation of anonymous constants (array lengths,
-const arguments, repeat counts); **next is step 7.2, discriminants**, then
-7.3, constants in patterns ("Milestone 4" in DESIGN.md). Until then those
-are not supported yet; DESIGN.md lists them. Lints are diagnostics with a `bluing_base::lint::Lint`, whose levels
+steps 7.1 and 7.2, on-demand evaluation of anonymous constants (array
+lengths, const arguments, repeat counts) and of enum discriminants, with
+discriminant casts; **next is step 7.3, constants in patterns** ("Milestone
+4" in DESIGN.md). Until then those are not supported yet; DESIGN.md lists
+them. Lints are diagnostics with a `bluing_base::lint::Lint`, whose levels
 `bluing_hir::lint` applies last ("Lints and attributes" in DESIGN.md);
 attribute checks are `bluing-syntax/src/attrs/`. The trait solver is `crates/bluing-typeck/src/traits/`; operators
 are `ops.rs` and `ops_overloaded.rs` there, coercions `coerce/`, casts
@@ -76,13 +77,17 @@ generate impl source in
   checks and builds bodies when first needed, and owns the evaluator's
   state. Anything that normalizes or asks for layouts takes a
   `&mut dyn ConstEval` next to the `TyCx`.
-- What step 7.2 replaces is reported as not supported yet today:
-  discriminants that are not integer literals
-  (`bluing-ty/src/discriminants.rs`, computed while collecting; they become
-  anonymous constants evaluated when needed). Step 7.3: constants in
-  patterns (`bluing-typeck/src/exhaustive/lower.rs`). Their `subset_*`
-  fixtures (`subset_patterns_later`, ...) move to `accept_*`/`reject_*`
-  as each lands.
+- Discriminants (step 7.2) are anonymous constants too
+  (`AnonConstKind::Discriminant`), lowered while collecting
+  (`bluing-ty/src/discriminants.rs`) and evaluated when asked: read them
+  only through `TyCx::discriminants` / `discriminant_for_variant` with the
+  provider, never cache them elsewhere. Their item checks (E0370, E0081)
+  are `bluing-typeck/src/enums.rs`; a cast of a variant names the written
+  discriminant as a MIR constant (`ConstDef::Anon`).
+- What step 7.3 replaces is reported as not supported yet today: constants
+  in patterns (`bluing-typeck/src/exhaustive/lower.rs`). Its `subset_*`
+  fixtures (`subset_patterns_later`, ...) move to `accept_*`/`reject_*` as
+  it lands.
 
 ## How the compiler fits together
 

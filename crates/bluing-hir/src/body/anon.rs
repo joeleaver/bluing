@@ -1,7 +1,8 @@
 //! Anonymous constants: the constant expressions written in types and
 //! expressions (array lengths, const arguments and defaults, repeat
-//! counts), each a body of its own, as rustc's anon consts. They are found
-//! while resolving signatures and bodies, and lowered after them.
+//! counts) and enum discriminants, each a body of its own, as rustc's
+//! anon consts. They are found while resolving signatures and bodies, and
+//! lowered after them.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
@@ -28,6 +29,9 @@ pub enum AnonConstKind {
     /// The count of a repeat expression (`[0; N]`), which may use type
     /// parameters, as rustc allows for backwards compatibility.
     RepeatCount,
+    /// An enum variant's written discriminant (`A = 1`), which may use no
+    /// generic parameters, even as a lone name.
+    Discriminant,
 }
 
 #[derive(Clone, Debug)]
@@ -39,8 +43,8 @@ pub struct AnonConst {
     /// Where it is written, whose scope its paths are resolved in.
     pub parent: ScopeOrigin,
     pub kind: AnonConstKind,
-    /// A constant that is only a const parameter's name (`N`, `{ N }`) has
-    /// no body: it is the parameter, as rustc lowers it.
+    /// A constant argument that is only a const parameter's name (`N`,
+    /// `{ N }`) has no body: it is the parameter, as rustc lowers it.
     pub param: Option<GenericParamId>,
 }
 
@@ -132,7 +136,8 @@ pub(super) fn lower_anon_consts(
             &mut OuterLocals::new(),
             diagnostics,
         );
-        let trivial = lone_name(&body).is_some();
+        // rustc's AST lowering makes only a constant argument a parameter.
+        let trivial = source.kind != AnonConstKind::Discriminant && lone_name(&body).is_some();
         scope.anon_const = Some(AnonConstRules {
             trivial,
             kind: source.kind,
@@ -146,13 +151,7 @@ pub(super) fn lower_anon_consts(
             outer_locals,
             diagnostics,
         );
-        let param = lone_name(&body).and_then(|path| match body.path_res(path)?.base {
-            Res::GenericParam(param) if body.path_res(path)?.unresolved_segments == 0 => {
-                Some(param)
-            }
-            _ => None,
-        });
-        match param {
+        match lone_param(&body).filter(|_| trivial) {
             Some(param) => anon.consts[id].param = Some(param),
             None => {
                 pending.extend(found);
@@ -185,6 +184,15 @@ fn anon_scope<'h>(hir: &'h Hir, anon: &AnonConsts, id: AnonConstId) -> LexScope<
     scope.origin = ScopeOrigin::Body(BodyOwner::AnonConst(id));
     scope.anon_const = None;
     scope
+}
+
+/// The const parameter a constant's body is the lone name of, if it is.
+fn lone_param(body: &Body) -> Option<GenericParamId> {
+    let path = lone_name(body)?;
+    match body.path_res(path)?.base {
+        Res::GenericParam(param) if body.path_res(path)?.unresolved_segments == 0 => Some(param),
+        _ => None,
+    }
 }
 
 /// The lone name a constant's body is, maybe in braces (rustc's

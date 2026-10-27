@@ -26,8 +26,8 @@ pub struct ItemTypes {
     /// The defaults of type and const parameters, in terms of the owner's
     /// parameters.
     pub param_defaults: BTreeMap<GenericParamId, GenericArg>,
-    /// The discriminant of each variant, when it is known.
-    pub discriminants: ArenaMap<bluing_hir::VariantId, i128>,
+    /// Where each variant's discriminant comes from.
+    pub variant_discrs: ArenaMap<bluing_hir::VariantId, crate::VariantDiscr>,
     /// Each item's own bounds and where clauses.
     pub predicates: BTreeMap<GenericOwner, Vec<crate::predicates::Clause>>,
 }
@@ -105,7 +105,7 @@ impl TyCx<'_> {
             self.own_predicates(owner);
         }
         for (id, _) in hir.enums.iter() {
-            self.check_discriminants(id);
+            self.collect_discriminants(id);
         }
     }
 

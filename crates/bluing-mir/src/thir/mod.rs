@@ -15,7 +15,7 @@ mod print;
 use bluing_base::TextRange;
 use bluing_hir::body::{ArithOp, CmpOp, Literal, LocalId, LogicOp};
 use bluing_hir::lint::LintScopeId;
-use bluing_hir::{ConstId, GenericParamId, StaticId, VariantId};
+use bluing_hir::{GenericParamId, StaticId, VariantId};
 use bluing_ty::ty::{AdtId, Const, Mutability, Substs, Ty};
 use bluing_typeck::PointerCoercion;
 use la_arena::{Arena, Idx};
@@ -24,6 +24,7 @@ pub use bluing_typeck::BindingMode;
 pub use build::build_thir;
 pub use print::print;
 
+use crate::mir::ConstDef;
 use crate::scope::Scope;
 
 pub type ExprId = Idx<Expr>;
@@ -222,16 +223,18 @@ pub enum ExprKind {
         neg: bool,
     },
     /// A scalar the compiler computed, as bits of the expression's type:
-    /// the discriminant a unit variant cast to an integer has.
+    /// the offset of a unit variant cast to an integer from the written
+    /// discriminant it counts from.
     NonHirLiteral {
         bits: u128,
     },
     /// A value of a zero-sized type with nothing to evaluate: a function
     /// item.
     ZstLiteral,
-    /// A constant item, with the generic arguments of its impl or trait.
+    /// A constant item, with the generic arguments of its impl or trait,
+    /// or an enum's written discriminant, with the enum's.
     NamedConst {
-        id: ConstId,
+        def: ConstDef,
         substs: Substs,
     },
     ConstParam {

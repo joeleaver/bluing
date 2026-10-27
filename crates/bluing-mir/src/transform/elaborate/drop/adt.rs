@@ -61,7 +61,8 @@ impl DropCtxt<'_, '_, '_> {
                 Some(variant_path) => {
                     let base = self.place.project(PlaceElem::Downcast(variant));
                     let fields = self.move_paths_for_fields(&base, variant_path, owner, substs);
-                    let discriminant = self.elaborator.cx.items.discriminants[variant] as u128;
+                    let e = &mut *self.elaborator;
+                    let discriminant = e.cx.discriminant_for_variant(e.consts, variant) as u128;
                     values.push(discriminant & ((1 << POINTER_BITS) - 1));
                     if let Unwind::To(unwind) = unwind {
                         // A half ladder of its own, so no unwinding block

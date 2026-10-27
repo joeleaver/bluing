@@ -1,4 +1,4 @@
-// bluing: duplicate, overflow, overflow, type-mismatch, type-mismatch, unsupported, overflow
+// bluing: duplicate, lint, lint, type-mismatch, type-mismatch, unsupported, overflow
 // rustc: error
 pub enum Repeated {
     A = 1,

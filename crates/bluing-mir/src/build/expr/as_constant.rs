@@ -18,7 +18,7 @@ impl Builder<'_, '_> {
             ExprKind::Literal { lit, neg } => literal_value(lit, *neg, self.cx.interner.kind(ty)),
             &ExprKind::NonHirLiteral { bits } => ConstantValue::Scalar(bits),
             ExprKind::ZstLiteral => ConstantValue::ZeroSized,
-            &ExprKind::NamedConst { id, substs } => ConstantValue::Unevaluated { id, substs },
+            &ExprKind::NamedConst { def, substs } => ConstantValue::Unevaluated { def, substs },
             &ExprKind::ConstParam { param } => {
                 let index = bluing_ty::generics::param_index(self.cx.hir, param);
                 ConstantValue::Ty(Const::Param(index))

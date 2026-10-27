@@ -3,6 +3,7 @@
 
 use super::types::{LexScope, ScopeOrigin, TypeResolver};
 use super::{NameEnv, Resolver, SelfTyOf};
+use crate::body::AnonConstKind;
 use crate::hir::{Container, Fields, GenericParams, Hir, SelfParamKind};
 use crate::{
     ConstId, EnumId, FileId, FnId, GenericOwner, ImplId, ModuleId, StaticId, StructId, TraitId,
@@ -46,7 +47,11 @@ impl TypeResolver<'_, '_> {
             let scope = sig_scope(hir, SigScope::Enum(id));
             self.resolve_generics(&scope, &e.generics);
             for &variant in &e.variants {
-                self.resolve_fields(&scope, &hir.variants[variant].fields);
+                let variant = &hir.variants[variant];
+                self.resolve_fields(&scope, &variant.fields);
+                if let Some(discriminant) = &variant.discriminant {
+                    self.anon_const(&scope, discriminant, AnonConstKind::Discriminant);
+                }
             }
         }
         for (id, t) in hir.traits.iter() {

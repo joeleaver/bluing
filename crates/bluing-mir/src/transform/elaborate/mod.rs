@@ -34,10 +34,10 @@ pub fn elaborate_drops(
     let patch = {
         let body = &*body;
         let inits = Analysis::new(Kind::Inits, body, &data, Vec::new());
-        let inits_entry = inits::iterate_to_fixpoint(cx, &inits);
+        let inits_entry = inits::iterate_to_fixpoint(cx, consts, &inits);
         let dead_unwinds = compute_dead_unwinds(body, &inits, &inits_entry);
         let uninits = Analysis::new(Kind::Uninits, body, &data, dead_unwinds);
-        let uninits_entry = inits::iterate_to_fixpoint(cx, &uninits);
+        let uninits_entry = inits::iterate_to_fixpoint(cx, consts, &uninits);
         let mut elaborator = Elaborator {
             cx,
             consts,

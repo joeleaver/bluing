@@ -1,146 +1,148 @@
-//! Enum discriminants: written ones are `isize` literals (anything else
-//! needs constant evaluation), the others count up from the previous one,
-//! and no two variants share one.
+//! Enum discriminants, as rustc's `AdtDef` computes them when asked: a
+//! variant's written discriminant is an anonymous constant of the enum's
+//! discriminant type (`isize`: Bluing supports no `repr(inttype)`),
+//! evaluated when needed; any other is the previous variant's plus one,
+//! wrapping, or 0 for the first. Discriminants are `isize` values,
+//! sign-extended to `i128`.
 
-use bluing_base::{Code, FileId, TextRange};
-use bluing_hir::EnumId;
-use bluing_hir::body::{IntSuffix, Literal, LiteralError, lower_literal};
-use bluing_hir::hir::{ConstExprPtr, Fields};
-use bluing_hir::ra_ap_syntax::{AstNode, ast};
+use bluing_hir::ra_ap_syntax::AstNode;
+use bluing_hir::{AnonConstId, EnumId, VariantId};
 
-use crate::TyCx;
+use crate::layout::POINTER_BITS;
+use crate::layout::abi::sign_extend;
+use crate::ty::{Const, IntTy, Ty, TyKind};
+use crate::{ConstEval, TyCx};
+
+/// Where a variant's discriminant comes from (rustc's `VariantDiscr`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VariantDiscr {
+    /// Written: the value of this anonymous constant.
+    Explicit(AnonConstId),
+    /// The discriminant of the variant this many before it, plus as many;
+    /// `Relative(i)` of the `i`th variant, when none before it is written,
+    /// counts from 0.
+    Relative(u32),
+}
+
+/// The size of a discriminant, in bytes.
+const DISCR_SIZE: u64 = POINTER_BITS as u64 / 8;
 
 impl TyCx<'_> {
-    pub(crate) fn check_discriminants(&mut self, id: EnumId) {
+    /// Lowers the written discriminants of enum `id`, as anonymous
+    /// constants of type `isize` (rustc's `type_of` for them), and records
+    /// where each variant's discriminant comes from.
+    pub(crate) fn collect_discriminants(&mut self, id: EnumId) {
         let hir = self.hir;
-        let e = &hir.enums[id];
-        let has_fields = e
-            .variants
-            .iter()
-            .any(|&variant| !matches!(hir.variants[variant].fields, Fields::Unit));
-        let mut next = Next::Value(0);
-        let mut seen: Vec<i128> = Vec::new();
-        for &variant in &e.variants {
-            let v = &hir.variants[variant];
-            let value = match &v.discriminant {
+        let isize = self.discr_ty();
+        let mut distance = 0;
+        for &variant in &hir.enums[id].variants {
+            let discr = match &hir.variants[variant].discriminant {
                 Some(expr) => {
-                    if has_fields {
-                        let message = "explicit discriminants on enums with fields need `#[repr(inttype)]`, which Bluing does not support";
-                        self.error(v.loc.file, v.loc.range, Code::Unsupported, message);
-                    }
-                    self.discriminant_value(expr)
+                    distance = 0;
+                    let root = self.files.get(expr.file).tree.syntax().clone();
+                    let range = expr.value.to_node(&root).syntax().text_range();
+                    self.lower_anon_const(expr.file, range, isize);
+                    let anon = self.anon_consts.find(expr.file, range);
+                    VariantDiscr::Explicit(anon.expect("resolving found every discriminant"))
                 }
-                None => match next {
-                    Next::Value(value) => Some(value),
-                    Next::Unknown => None,
-                    Next::Overflowed => {
-                        let message =
-                            "enum discriminant overflowed: the previous variant's is `isize::MAX`";
-                        self.error(v.loc.file, v.loc.range, Code::Overflow, message);
-                        None
-                    }
-                },
+                None => VariantDiscr::Relative(distance),
             };
-            next = match value {
-                Some(value) => {
-                    if seen.contains(&value) {
-                        let message =
-                            format!("discriminant value `{value}` assigned more than once");
-                        self.error(v.loc.file, v.loc.range, Code::Duplicate, message);
-                    }
-                    seen.push(value);
-                    self.items.discriminants.insert(variant, value);
-                    if value == isize_max() {
-                        Next::Overflowed
-                    } else {
-                        Next::Value(value + 1)
-                    }
-                }
-                None => Next::Unknown,
-            };
+            distance += 1;
+            self.items.variant_discrs.insert(variant, discr);
         }
     }
 
-    /// The value of a written discriminant, or `None` after reporting an
-    /// error.
-    fn discriminant_value(&mut self, expr: &ConstExprPtr) -> Option<i128> {
-        let root = self.files.get(expr.file).tree.syntax().clone();
-        let node = expr.value.to_node(&root);
-        self.discriminant_expr(expr.file, &node, false)
+    /// The type of every enum's discriminants (rustc's `discr_type`).
+    pub fn discr_ty(&mut self) -> Ty {
+        self.interner.intern(TyKind::Int(IntTy::Isize))
     }
 
-    fn discriminant_expr(&mut self, file: FileId, node: &ast::Expr, negated: bool) -> Option<i128> {
-        let range = node.syntax().text_range();
-        match node {
-            ast::Expr::ParenExpr(inner) => self.discriminant_expr(file, &inner.expr()?, negated),
-            ast::Expr::PrefixExpr(prefix)
-                if prefix.op_kind() == Some(ast::UnaryOp::Neg) && !negated =>
+    /// Where `variant`'s discriminant comes from.
+    pub fn variant_discr(&self, variant: VariantId) -> VariantDiscr {
+        self.items.variant_discrs[variant]
+    }
+
+    /// The value of written discriminant `id`, or `None` if evaluating it
+    /// failed, which was reported (rustc's `eval_explicit_discr`).
+    pub fn eval_explicit_discr(
+        &mut self,
+        consts: &mut dyn ConstEval,
+        id: AnonConstId,
+    ) -> Option<i128> {
+        match self.anon_const_value(consts, id) {
+            Const::Value(bits) => Some(sign_extend(bits, DISCR_SIZE)),
+            // A discriminant may not use generic parameters, so one that
+            // depends on them had an error.
+            _ => None,
+        }
+    }
+
+    /// The discriminant of each variant of enum `id`, in order (rustc's
+    /// `AdtDef::discriminants`). One whose evaluation failed is the
+    /// previous one's plus one.
+    pub fn discriminants(&mut self, consts: &mut dyn ConstEval, id: EnumId) -> Vec<i128> {
+        let mut prev: Option<i128> = None;
+        let mut discriminants = Vec::new();
+        for &variant in &self.hir.enums[id].variants {
+            let mut discr = prev.map_or(0, wrap_incr);
+            if let VariantDiscr::Explicit(anon) = self.variant_discr(variant)
+                && let Some(value) = self.eval_explicit_discr(consts, anon)
             {
-                self.discriminant_expr(file, &prefix.expr()?, true)
+                discr = value;
             }
-            ast::Expr::Literal(literal) => match lower_literal(literal) {
-                Ok(Literal::Int {
-                    value,
-                    suffix: None | Some(IntSuffix::Isize),
-                }) => {
-                    let value = i128::try_from(value)
-                        .ok()
-                        .map(|v| if negated { -v } else { v });
-                    match value.filter(|&v| fits_isize(v)) {
-                        Some(value) => Some(value),
-                        None => {
-                            self.error(
-                                file,
-                                range,
-                                Code::Overflow,
-                                "literal out of range for `isize`",
-                            );
-                            None
-                        }
-                    }
-                }
-                Ok(_) => {
-                    self.mismatch_isize(file, range);
-                    None
-                }
-                Err(LiteralError::Reported) => None,
-                Err(LiteralError::Error(code, message)) => {
-                    self.error(file, range, code, message);
-                    None
-                }
-            },
-            _ => {
-                let message = "discriminants other than integer literals need constant evaluation, which is not supported yet";
-                self.error(file, range, Code::NotYetSupported, message);
-                None
-            }
+            prev = Some(discr);
+            discriminants.push(discr);
         }
+        discriminants
     }
 
-    fn mismatch_isize(&mut self, file: FileId, range: TextRange) {
-        self.error(
-            file,
-            range,
-            Code::TypeMismatch,
-            "mismatched types: expected `isize`",
-        );
+    /// The discriminant of `variant`, evaluating at most the written one
+    /// it counts from (rustc's `discriminant_for_variant`).
+    pub fn discriminant_for_variant(
+        &mut self,
+        consts: &mut dyn ConstEval,
+        variant: VariantId,
+    ) -> i128 {
+        let (explicit, offset) = self.discriminant_def_for_variant(variant);
+        let base = explicit
+            .and_then(|anon| self.eval_explicit_discr(consts, anon))
+            .unwrap_or(0);
+        checked_add(base, u128::from(offset)).0
+    }
+
+    /// The written discriminant `variant`'s counts from, if any, and how
+    /// many variants after it `variant` is (rustc's
+    /// `discriminant_def_for_variant`).
+    pub fn discriminant_def_for_variant(&self, variant: VariantId) -> (Option<AnonConstId>, u32) {
+        let variants = &self.hir.enums[self.hir.variants[variant].parent].variants;
+        let index = variants
+            .iter()
+            .position(|&v| v == variant)
+            .expect("a variant is its enum's") as u32;
+        let mut explicit_index = index;
+        let explicit = loop {
+            match self.variant_discr(variants[explicit_index as usize]) {
+                VariantDiscr::Relative(0) => break None,
+                VariantDiscr::Relative(distance) => explicit_index -= distance,
+                VariantDiscr::Explicit(anon) => break Some(anon),
+            }
+        };
+        (explicit, index - explicit_index)
     }
 }
 
-/// The discriminant a variant without a written one gets.
-enum Next {
-    Value(i128),
-    /// The previous one is not known (an error was reported).
-    Unknown,
-    /// The previous one was `isize::MAX`.
-    Overflowed,
+/// `value` plus one, wrapping around at `isize::MAX` (rustc's
+/// `Discr::wrap_incr`).
+pub fn wrap_incr(value: i128) -> i128 {
+    checked_add(value, 1).0
 }
 
-/// `isize` is 32 bits on wasm32.
-fn fits_isize(value: i128) -> bool {
-    i128::from(i32::MIN) <= value && value <= isize_max()
-}
-
-fn isize_max() -> i128 {
-    i128::from(i32::MAX)
+/// `value` plus `n`, wrapping around at `isize::MAX`, and whether it did
+/// (rustc's `Discr::checked_add`).
+pub fn checked_add(value: i128, n: u128) -> (i128, bool) {
+    let max = (1i128 << (POINTER_BITS - 1)) - 1;
+    let n = n as i128;
+    let overflowed = value > max - n;
+    let sum = value.wrapping_add(n);
+    (sign_extend(sum as u128, DISCR_SIZE), overflowed)
 }

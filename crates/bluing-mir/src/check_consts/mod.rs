@@ -177,8 +177,9 @@ pub fn owner_name(cx: &TyCx<'_>, owner: BodyOwner) -> String {
 
 /// The definition anonymous constant `id` is in, as rustc's definition
 /// paths have it: a function's, constant's or static's signature and body
-/// are one, and one in the type of a field is the field's (`S::a`, or
-/// `E::V::0` for an enum's variant).
+/// are one, one in the type of a field is the field's (`S::a`, or
+/// `E::V::0` for an enum's variant), and a discriminant is its variant's
+/// (`E::V`).
 fn anon_parent(cx: &TyCx<'_>, id: AnonConstId) -> (ScopeOrigin, Option<String>) {
     let hir = cx.hir;
     let c = &cx.anon_consts[id];
@@ -194,6 +195,12 @@ fn anon_parent(cx: &TyCx<'_>, id: AnonConstId) -> (ScopeOrigin, Option<String>) 
         ScopeOrigin::Signature(SigScope::Enum(e)) => {
             hir.enums[e].variants.iter().find_map(|&variant| {
                 let variant = &hir.variants[variant];
+                // A discriminant is the variant's.
+                let discriminant = (variant.discriminant.as_ref())
+                    .map(|expr| expr.value.syntax_node_ptr().text_range());
+                if discriminant == Some(c.range) {
+                    return Some(variant.name.to_string());
+                }
                 let field = in_field(&variant.fields)?;
                 Some(format!("{}::{field}", variant.name))
             })

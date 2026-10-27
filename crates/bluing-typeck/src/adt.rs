@@ -155,7 +155,7 @@ impl FnCtxt<'_, '_> {
                     args,
                 )
             }
-            Res::Def(DefId::TypeAlias(_)) | Res::SelfTy(SelfTyOf::Impl(_)) => {
+            Res::Def(DefId::TypeAlias(_)) | Res::SelfTy(_) => {
                 let ty = match res.base {
                     Res::Def(DefId::TypeAlias(id)) => {
                         self.check_segment_args(path, &[last]);
@@ -165,9 +165,15 @@ impl FnCtxt<'_, '_> {
                         let ty = self.cx.alias_ty(id);
                         bluing_ty::fold::subst(&mut self.cx.interner, ty, substs)
                     }
-                    Res::SelfTy(SelfTyOf::Impl(id)) => {
+                    Res::SelfTy(self_ty) => {
                         self.check_segment_args(path, &[]);
-                        let ty = self.cx.impl_self_ty(id);
+                        let ty = match self_ty {
+                            SelfTyOf::Impl(id) => self.cx.impl_self_ty(id),
+                            SelfTyOf::Struct(id) => self.cx.adt_identity_ty(AdtId::Struct(id)),
+                            SelfTyOf::Enum(id) => self.cx.adt_identity_ty(AdtId::Enum(id)),
+                            // Resolution reports a trait's `Self` as no struct.
+                            SelfTyOf::Trait(_) => return None,
+                        };
                         self.cx
                             .self_ty_in(self.body, self.body.file, path.range, ty)
                     }

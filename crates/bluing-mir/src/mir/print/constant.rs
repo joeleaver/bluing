@@ -4,7 +4,10 @@ use bluing_ty::layout::{int_bits, uint_bits};
 use bluing_ty::ty::{Const, FloatTy, IntTy, TyKind, UintTy};
 
 use super::Printer;
-use crate::mir::{Constant, ConstantValue};
+use bluing_hir::body::BodyOwner;
+
+use crate::check_consts::owner_name;
+use crate::mir::{ConstDef, Constant, ConstantValue};
 
 impl Printer<'_, '_> {
     pub(super) fn constant(&mut self, constant: &Constant) -> String {
@@ -21,7 +24,15 @@ impl Printer<'_, '_> {
                 "b\"{}\"",
                 bytes.escape_ascii().to_string().replace('"', "\\\"")
             ),
-            ConstantValue::Unevaluated { id, substs } => {
+            // rustc prints no arguments of an anonymous constant.
+            ConstantValue::Unevaluated {
+                def: ConstDef::Anon(id),
+                ..
+            } => owner_name(self.cx, BodyOwner::AnonConst(*id)),
+            ConstantValue::Unevaluated {
+                def: ConstDef::Item(id),
+                substs,
+            } => {
                 let c = &self.cx.hir.consts[*id];
                 let name = c
                     .name

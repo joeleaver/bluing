@@ -10,7 +10,7 @@ use super::ConstPropagator;
 use super::can_const_prop::ConstPropMode;
 use crate::interpret::{Immediate, Op, Pointer, Provenance, Scalar};
 use crate::mir::{
-    AggregateKind, CastKind, Constant, ConstantValue, Operand, Place, PlaceElem, Rvalue,
+    AggregateKind, CastKind, ConstDef, Constant, ConstantValue, Operand, Place, PlaceElem, Rvalue,
 };
 
 #[derive(Clone, Debug)]
@@ -146,9 +146,19 @@ impl ConstPropagator<'_, '_, '_, '_> {
                 let alloc = self.interp.ev.q.eval.globals.static_alloc(id);
                 Immediate::Scalar(Scalar::Ptr(Pointer::new(Provenance::new(alloc), 0)))
             }
-            &ConstantValue::Unevaluated { id, substs } => {
+            &ConstantValue::Unevaluated {
+                def: ConstDef::Item(id),
+                substs,
+            } => {
                 let value = self.interp.ev.eval_const(id, substs).ok()?;
                 in_memory(self, value.alloc)?
+            }
+            &ConstantValue::Unevaluated {
+                def: ConstDef::Anon(id),
+                ..
+            } => {
+                let bits = self.interp.ev.eval_anon_bits(id).ok()?;
+                Immediate::Scalar(Scalar::from_uint(bits, layout.size))
             }
             &ConstantValue::Promoted {
                 owner,
@@ -264,7 +274,8 @@ impl ConstPropagator<'_, '_, '_, '_> {
                     unreachable!("the discriminant of an enum");
                 };
                 let variant = self.interp.ev.cx.hir.enums[id].variants[variant as usize];
-                let discriminant = self.interp.ev.cx.items.discriminants[variant];
+                let ev = &mut *self.interp.ev;
+                let discriminant = ev.cx.discriminant_for_variant(ev.q, variant);
                 let isize = self.interp.ev.cx.interner.intern(TyKind::Int(IntTy::Isize));
                 Value::Immediate(Immediate::Scalar(Scalar::from_int(discriminant, 4)), isize)
             }

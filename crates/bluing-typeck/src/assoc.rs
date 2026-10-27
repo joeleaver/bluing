@@ -151,8 +151,15 @@ impl FnCtxt<'_, '_> {
                 let self_ty = self.intern(TyKind::Param(bluing_ty::ty::ParamIndex(0)));
                 return self.bound_assoc(range, self_ty, &name);
             }
-            Res::SelfTy(_) => {
-                return not_yet(self, "paths through `Self` here are not supported yet");
+            Res::SelfTy(SelfTyOf::Struct(id)) => {
+                let ty = self.cx.adt_identity_ty(AdtId::Struct(id));
+                self.cx
+                    .self_ty_in(self.body, self.body.file, path.range, ty)
+            }
+            Res::SelfTy(SelfTyOf::Enum(id)) => {
+                let ty = self.cx.adt_identity_ty(AdtId::Enum(id));
+                self.cx
+                    .self_ty_in(self.body, self.body.file, path.range, ty)
             }
             _ => return None,
         };

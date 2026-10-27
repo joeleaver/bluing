@@ -8,7 +8,9 @@ use bluing_hir::hir::Container;
 use bluing_ty::ty::{Ty, TyKind};
 
 use super::{ConstCx, ConstQualifs};
-use crate::mir::{AggregateKind, ConstantValue, Local, Operand, Place, PlaceElem, Rvalue};
+use crate::mir::{
+    AggregateKind, ConstDef, ConstantValue, Local, Operand, Place, PlaceElem, Rvalue,
+};
 
 pub trait Qualif {
     /// Whether moving out of a local takes the qualif away.
@@ -155,10 +157,10 @@ pub fn in_operand<Q: Qualif>(
         }
         Operand::Constant(constant) => constant,
     };
-    if let ConstantValue::Unevaluated { id, .. } = constant.value
-        && !matches!(ccx.cx.hir.consts[id].container, Container::Trait(_))
+    if let ConstantValue::Unevaluated { def, .. } = constant.value
+        && !matches!(def, ConstDef::Item(id) if matches!(ccx.cx.hir.consts[id].container, Container::Trait(_)))
     {
-        let qualifs = ccx.q.const_qualifs(ccx.cx, id);
+        let qualifs = ccx.q.body_qualifs(ccx.cx, def.owner());
         if !Q::in_qualifs(&qualifs) {
             return false;
         }

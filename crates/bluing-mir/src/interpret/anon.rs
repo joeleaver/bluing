@@ -5,14 +5,14 @@
 use bluing_base::lint::Lint;
 use bluing_base::{Code, Diagnostic};
 use bluing_hir::AnonConstId;
-use bluing_hir::body::BodyOwner;
+use bluing_hir::body::{AnonConstKind, BodyOwner};
 use bluing_ty::ty::{Const, TyKind};
 use bluing_typeck::BodyEnv;
 
-use super::error::EvalError;
+use super::error::{EvalError, EvalResult};
 use super::frame::Interp;
 use super::{Evaluator, Failure, State, has_params, ty_has_params};
-use crate::check_consts::owner_loc;
+use crate::check_consts::{owner_loc, owner_name};
 use crate::mir::visit::Visitor;
 use crate::mir::{BasicBlock, Constant, ConstantValue, Location};
 
@@ -45,7 +45,17 @@ impl Evaluator<'_, '_> {
             Some(State::Done(None)) => return Const::Error,
             Some(State::InProgress) => {
                 let (file, range) = owner_loc(self.cx, owner);
-                let message = "cycle detected when evaluating type-level constant";
+                // What rustc's query is called: a discriminant is
+                // evaluated as any constant, the others for the type system.
+                let message = match self.cx.anon_consts[id].kind {
+                    AnonConstKind::Discriminant => format!(
+                        "cycle detected when simplifying constant for the type system `{}`",
+                        owner_name(self.cx, owner)
+                    ),
+                    AnonConstKind::ConstArg | AnonConstKind::RepeatCount => {
+                        "cycle detected when evaluating type-level constant".to_owned()
+                    }
+                };
                 let cycle = Diagnostic::new(file, range, Code::Cycle, message);
                 if !self.q.diagnostics.contains(&cycle) {
                     self.q.diagnostics.push(cycle);
@@ -81,6 +91,18 @@ impl Evaluator<'_, '_> {
         match value {
             Some(value) => self.value_bits(value.alloc),
             None => Const::Error,
+        }
+    }
+
+    /// The bits of anonymous constant `id`, an enum discriminant a body
+    /// names (rustc's `Const::Unevaluated` of one): its literal's, or what
+    /// evaluating it gives.
+    pub fn eval_anon_bits(&mut self, id: AnonConstId) -> EvalResult<u128> {
+        match self.cx.anon_const_value(self.q, id) {
+            Const::Value(bits) => Ok(bits),
+            Const::Unevaluated(_) => Err(EvalError::TooGeneric),
+            // Reported where it failed.
+            Const::Error | Const::Param(_) | Const::Infer(_) => Err(EvalError::ErroneousConstant),
         }
     }
 

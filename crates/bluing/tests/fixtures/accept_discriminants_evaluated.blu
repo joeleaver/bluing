@@ -1,0 +1,67 @@
+// bluing: ok
+// rustc: ok
+// Written discriminants that are not literals are constants of type
+// `isize`, evaluated when needed: by item checks, layouts, `match` and the
+// casts that name them. Each check below is an array length that is 0
+// (or matches its value) only if the discriminant is rustc's.
+pub const fn two() -> isize {
+    2
+}
+pub const BASE: isize = -4;
+pub enum E {
+    A,
+    B = two() * 5,
+    C,
+    D = BASE + 1,
+    F,
+}
+pub enum Relative {
+    A,
+    B = Self::A as isize + 4,
+    C = Relative::B as isize * 2,
+    D,
+}
+pub enum Wrapping {
+    A = 2147483646,
+    B,
+}
+pub enum Unused<const N: usize> {
+    A = 7,
+    B,
+}
+pub const B_IS_10: [u8; (E::B as isize - 10) as usize] = [];
+pub const C_IS_11: [u8; (E::C as isize - 11) as usize] = [];
+pub const D_IS_MINUS_3: [u8; (E::D as isize + 3) as usize] = [];
+pub const F_IS_MINUS_2: [u8; (E::F as i8 + 2) as usize] = [];
+pub const RELATIVE: [u8; (Relative::D as isize - 9) as usize] = [];
+pub const WRAPPING: [u8; (Wrapping::B as isize - 2147483647) as usize] = [];
+pub const LESS: [u8; (std::cmp::Ordering::Less as isize + 1) as usize] = [];
+pub const fn unused<const N: usize>() -> isize {
+    Unused::<N>::B as isize
+}
+pub const UNUSED: [u8; (unused::<3>() - 8) as usize] = [];
+// Matching reads the discriminant from the layout, and switches on the
+// evaluated values.
+pub const fn which(e: E) -> usize {
+    match e {
+        E::B => 1,
+        E::D => 2,
+        E::F => 3,
+        _ => 0,
+    }
+}
+pub const WHICH: [u8; which(E::D)] = [0, 0];
+pub const fn niche(o: Option<E>) -> usize {
+    match o {
+        Some(E::F) => 1,
+        None => 2,
+        Some(_) => 0,
+    }
+}
+pub const NICHE: [u8; niche(None) + niche(Some(E::F))] = [0, 0, 0];
+pub fn at_runtime(e: E) -> isize {
+    match e {
+        E::C => E::C as isize,
+        _ => E::A as isize,
+    }
+}

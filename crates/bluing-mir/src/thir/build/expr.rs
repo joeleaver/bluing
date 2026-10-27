@@ -2,15 +2,17 @@
 
 use bluing_hir::DefId;
 use bluing_hir::body::{
-    BinaryOp, Expr as HirExpr, ExprId as HirExprId, Literal, PathExpr, UnaryOp as HirUnaryOp,
+    ArithOp, BinaryOp, Expr as HirExpr, ExprId as HirExprId, Literal, PathExpr,
+    UnaryOp as HirUnaryOp,
 };
 use bluing_hir::hir::Fields;
 use bluing_hir::resolve::{FieldOwner, Res, SelfTyOf};
 use bluing_ty::layout;
-use bluing_ty::ty::{AdtId, CallableId, IntTy, Mutability, Region, Ty, TyKind};
+use bluing_ty::ty::{AdtId, CallableId, Mutability, Region, Ty, TyKind};
 use bluing_typeck::{AssocValue, CastKind, PointerCoercion};
 
 use super::Builder;
+use crate::mir::ConstDef;
 use crate::scope::{Scope, ScopeNode};
 use crate::thir::{AdtExpr, BorrowKind, ExprId, ExprKind, FieldExpr, FruInfo, UnaryOp};
 
@@ -189,18 +191,36 @@ impl Builder<'_, '_> {
                 is_from_as_cast: true,
             },
             CastKind::Enum if let Some(variant) = self.unit_variant_value(source) => {
-                // rustc uses the constant of the last written discriminant
-                // and the offset from it; Bluing's written discriminants
-                // are literals whose values are known (until constant
-                // evaluation makes them constants, see DESIGN.md).
-                let discriminant = self.cx.items.discriminants[variant];
-                let isize = self.cx.interner.intern(TyKind::Int(IntTy::Isize));
+                // As rustc: the written discriminant the variant's counts
+                // from, as a constant (so evaluating it needs no layout of
+                // the enum, which may need it), plus the offset from it.
+                let (explicit, offset) = self.cx.discriminant_def_for_variant(variant);
+                let isize = self.cx.discr_ty();
                 let mask = (1u128 << layout::POINTER_BITS) - 1;
-                let bits = (discriminant as u128) & mask;
-                let literal = self.expr_for(hir, ExprKind::NonHirLiteral { bits }, isize);
-                ExprKind::Cast {
-                    source: self.push(literal),
-                }
+                let bits = u128::from(offset) & mask;
+                let offset = self.expr_for(hir, ExprKind::NonHirLiteral { bits }, isize);
+                let offset = self.push(offset);
+                let source = match explicit {
+                    Some(anon) => {
+                        let TyKind::Adt(_, substs) =
+                            *self.cx.interner.kind(self.results.expr_tys[source])
+                        else {
+                            unreachable!("a variant's value is of its enum");
+                        };
+                        let def = ConstDef::Anon(anon);
+                        let base = self.expr_for(hir, ExprKind::NamedConst { def, substs }, isize);
+                        let lhs = self.push(base);
+                        let kind = ExprKind::Binary {
+                            op: ArithOp::Add,
+                            lhs,
+                            rhs: offset,
+                        };
+                        let sum = self.expr_for(hir, kind, isize);
+                        self.push(sum)
+                    }
+                    None => offset,
+                };
+                ExprKind::Cast { source }
             }
             _ => ExprKind::Cast {
                 source: self.mirror_expr(source),
@@ -259,7 +279,7 @@ impl Builder<'_, '_> {
             return match *value {
                 AssocValue::Fn(_) | AssocValue::Variant(_) => as_value(self),
                 AssocValue::Const(id) => ExprKind::NamedConst {
-                    id,
+                    def: ConstDef::Item(id),
                     substs: self.results.call_substs[hir],
                 },
             };
@@ -272,7 +292,7 @@ impl Builder<'_, '_> {
             Res::Def(DefId::Fn(_) | DefId::Struct(_) | DefId::Variant(_))
             | Res::SelfTy(SelfTyOf::Impl(_)) => as_value(self),
             Res::Def(DefId::Const(id)) => ExprKind::NamedConst {
-                id,
+                def: ConstDef::Item(id),
                 substs: self.cx.interner.substs(Vec::new()),
             },
             Res::Def(DefId::Static(id)) => {

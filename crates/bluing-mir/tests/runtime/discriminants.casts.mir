@@ -1,0 +1,40 @@
+fn casts() -> (isize, isize, u8) {
+    let mut _0: (isize, isize, u8);
+    let mut _1: isize;
+    let mut _2: isize;
+    let mut _3: isize;
+    let mut _4: (isize, bool);
+    let mut _5: u8;
+    let mut _6: isize;
+    let mut _7: (isize, bool);
+
+    bb0: {
+        StorageLive(_1);
+        _1 = const 0_isize as isize (IntToInt);
+        StorageLive(_2);
+        StorageLive(_3);
+        _4 = AddWithOverflow(const E::B::{constant#0}, const 1_isize);
+        assert(!move (_4.1: bool), "attempt to compute `{} + {}`, which would overflow", const E::B::{constant#0}, const 1_isize) -> [success: bb1, unwind unreachable];
+    }
+
+    bb1: {
+        _3 = move (_4.0: isize);
+        _2 = move _3 as isize (IntToInt);
+        StorageDead(_3);
+        StorageLive(_5);
+        StorageLive(_6);
+        _7 = AddWithOverflow(const E::B::{constant#0}, const 0_isize);
+        assert(!move (_7.1: bool), "attempt to compute `{} + {}`, which would overflow", const E::B::{constant#0}, const 0_isize) -> [success: bb2, unwind unreachable];
+    }
+
+    bb2: {
+        _6 = move (_7.0: isize);
+        _5 = move _6 as u8 (IntToInt);
+        StorageDead(_6);
+        _0 = (move _1, move _2, move _5);
+        StorageDead(_5);
+        StorageDead(_2);
+        StorageDead(_1);
+        return;
+    }
+}
