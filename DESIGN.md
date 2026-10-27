@@ -957,7 +957,43 @@ In parts, each complete for what it covers:
    7. **Constants in types and patterns**: array lengths, const arguments
       and discriminants that are not literals, discriminant casts, and
       constants in patterns (which need rustc's structural equality),
-      evaluated when type checking needs them.
+      evaluated when type checking needs them. Decided on 2026-10-27:
+      constants are evaluated on demand, as rustc's queries evaluate them,
+      which reorders the pipeline (type checking may build and run MIR):
+      - Anonymous constants (array lengths, const arguments, explicit
+        discriminants, repeat counts) are bodies of their own
+        (`BodyOwner::AnonConst`), resolved in the scope around them, as
+        rustc's anon consts. Literals and bare const parameters are lowered
+        to values and parameters directly, as rustc lowers them.
+      - Types hold them unevaluated (`Const::Unevaluated`); collecting
+        signatures evaluates nothing. Normalizing a type evaluates the
+        unevaluated constants in it, as rustc's normalizer does: in bodies,
+        in item checks and in layouts. On stable an anonymous constant may
+        use no generic parameter but as a bare argument ("generic
+        parameters may not be used in const operations"), so every one
+        left unevaluated can be evaluated.
+      - Type checking asks for values through a trait `bluing-typeck`
+        defines and `bluing-mir` implements (the dependency runs the other
+        way). Its implementation owns what is computed per body: type
+        checking results, built MIR, promotion, and the interpreter's
+        memory and evaluated constants. Evaluating a constant type checks
+        and builds its body (and the bodies it calls) when first needed;
+        the driver's loop over every body then finds them done. A cycle
+        is E0391. The evaluator's state is kept apart from `TyCx`, so
+        evaluation can call type checking with both borrowed.
+      - A body is built only if its own type checking found no errors
+        (rustc's tainted bodies: evaluating it fails without more
+        errors); what runs after promotion still waits for a crate without
+        errors. Other crates' bodies (`std`'s) stay not supported yet
+        when evaluation needs them.
+
+      In three steps, each a commit:
+      1. **On-demand evaluation**: the above, with array lengths, const
+         arguments (expressions and constant items) and repeat counts.
+      2. **Discriminants** evaluated when needed (E0081, layout, MIR, the
+         interpreter), and discriminant casts (`E::A as isize`).
+      3. **Constants in patterns**: valtrees and rustc's `const_to_pat`,
+         with its structural equality check, and exhaustiveness over them.
 4. **Wasm codegen** for integer and struct code: layout, a stackifier for
    the control-flow graph, and the module writer.
 5. **Running scripts**: the host interface for running a script's `main`,
