@@ -66,6 +66,24 @@ generate impl source in
   queries do. `crates/bluing-mir/tests/promoted` compares MIR after
   promotion with rustc's (`rustc-mir.py --promoted`).
 
+### Starting step 7 (constants in types and patterns)
+
+- What waits on it is reported as not supported yet today: array lengths
+  that are not literals or const parameters (`bluing-typeck/src/expr.rs`),
+  constant items as generic arguments (`bluing-ty/src/args.rs`),
+  discriminants that are not integer literals
+  (`bluing-ty/src/discriminants.rs`), and constants in patterns
+  (`bluing-typeck/src/exhaustive/lower.rs`). Their `subset_*` fixtures
+  (`subset_types_not_yet_supported`, `subset_patterns_later`, ...) move to
+  `accept_*`/`reject_*` as each lands.
+- The ordering problem to solve first: type checking needs these values,
+  but today constants are evaluated only after every body is type checked
+  and built (`Evaluator`, which builds nothing itself: the driver hands it
+  all MIR). rustc evaluates on demand from type checking (its queries:
+  evaluating a constant builds that constant's MIR, which needs its body
+  type checked, with cycles reported as E0391). Settle how Bluing does the
+  same before writing code, and propose it if it reorders the pipeline.
+
 ## How the compiler fits together
 
 `bluing` (the driver, `crates/bluing/src/lib.rs`) runs the phases in order:
@@ -101,6 +119,13 @@ holds file ids and the one list of diagnostic codes.
   `rustc --edition 2024 --crate-type lib --emit=obj --target wasm32-unknown-unknown`
   (code generation, so MIR lints run too),
   then encode the answer as a fixture.
+- **Port from rustc's source, not from memory.** The MIR passes, the
+  interpreter and the lints are ports of rustc's code at the nightly
+  Bluing follows (commit `57d06900fd7d9ee06d3a7f323bb77f17ab3cfaf8`);
+  fetch the file into the scratchpad with
+  `curl -sfL https://raw.githubusercontent.com/rust-lang/rust/<commit>/<path>`
+  and follow it function by function, keeping rustc's order of visits and
+  side effects (they decide numbering, diagnostics and lint results).
 - **Fixtures move as features land.** `accept_*` fixtures use only what is
   implemented; constructs from later milestones go in `subset_*` fixtures,
   which pin them as not supported yet. When a feature lands, move its cases
