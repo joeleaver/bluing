@@ -85,9 +85,27 @@ generate impl source in
   are `bluing-typeck/src/enums.rs`; a cast of a variant names the written
   discriminant as a MIR constant (`ConstDef::Anon`).
 - What step 7.3 replaces is reported as not supported yet today: constants
-  in patterns (`bluing-typeck/src/exhaustive/lower.rs`). Its `subset_*`
-  fixtures (`subset_patterns_later`, ...) move to `accept_*`/`reject_*` as
-  it lands.
+  in patterns whose value is not a literal, or whose type is not a
+  primitive or `&str` (`bluing-typeck/src/exhaustive/lower.rs`
+  `const_value`, and THIR's `bluing-mir/src/thir/build/pat.rs`, which reads
+  a literal from the constant's body). `subset_patterns_later` holds the
+  cases (`COMPUTED`, `ORIGIN: Point`, `PAIR: (u8, u8)`, `i8::MIN` from
+  `std`); they move to `accept_*`/`reject_*` as it lands.
+- Starting 7.3: rustc lowers a constant pattern in THIR
+  (`rustc_mir_build/src/thir/pattern/const_to_pat.rs`: evaluate to a
+  valtree, then a pattern; structural-match checks need `PartialEq`
+  derived, its `StructuralPartialEq`, which Bluing's derives and `std` do
+  not have yet) and checks exhaustiveness there (`check_match`). Bluing
+  checks exhaustiveness in type checking (`FnCtxt::check_matches`), so a
+  body's type checking would evaluate the constants in its patterns: with
+  `Queries` that works, but cycles then go through type checking rather
+  than rustc's `check_match`/`mir_built`. Settle where evaluation happens
+  (and whether exhaustiveness moves to THIR, as rustc's) before writing
+  code, and propose it if it changes the pipeline or the roadmap.
+- Known differences left by 7.1 and 7.2, in DESIGN.md: trivial constants
+  get MIR in Bluing (rustc's `trivial_const` gives none), E0732 is
+  "unsupported", and E0282 points at the initializer where rustc points at
+  the `let` binding.
 
 ## How the compiler fits together
 
