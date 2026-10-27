@@ -9,7 +9,7 @@ use crate::build::matches::DeclareLetBindings;
 use crate::build::{BlockAnd, BlockAndExt, Builder, unpack};
 use crate::mir::{
     AggregateKind, BasicBlock, BorrowKind, CallSource, Constant, ConstantValue, MutBorrowKind,
-    Place, PlaceElem, RawPtrKind, Rvalue, SourceInfo, TerminatorKind, UnwindAction,
+    Place, PlaceElem, RawPtrKind, Rvalue, SourceInfo, TerminatorKind, UnwindAction, WithRetag,
 };
 use crate::thir::{AdtExpr, BorrowKind as ThirBorrowKind, ExprId, ExprKind, LintLevel};
 
@@ -273,7 +273,7 @@ impl Builder<'_, '_> {
                     block,
                     self.source_info(range),
                     destination,
-                    Rvalue::Use(operand),
+                    Rvalue::Use(operand, WithRetag::Yes),
                 );
                 block.unit()
             }
@@ -289,7 +289,7 @@ impl Builder<'_, '_> {
                     block,
                     self.source_info(range),
                     destination,
-                    Rvalue::Use(operand),
+                    Rvalue::Use(operand, WithRetag::Yes),
                 );
                 block.unit()
             }

@@ -182,6 +182,10 @@ pub enum LocalInfo {
     FakeBorrow,
     /// A temporary holding a reference to a static.
     StaticRef(StaticId),
+    /// A temporary holding a pointer a place in the middle of another
+    /// dereferences, which `Derefer` takes out of the place (rustc's
+    /// `DerefTemp`, until `EraseDerefTemps`).
+    DerefTemp,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -218,6 +222,8 @@ pub enum StatementKind {
     /// The place is evaluated (its indexes and dereferences checked by
     /// borrow checking) without being read: a `match` scrutinee.
     PlaceMention(Place),
+    /// Nothing: what a pass removed, until the graph is simplified.
+    Nop,
 }
 
 /// Why a [`StatementKind::FakeRead`] is there.

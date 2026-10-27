@@ -11,7 +11,8 @@ impl Validator<'_, '_> {
     pub(super) fn rvalue_ty(&mut self, rvalue: &Rvalue) -> Option<Ty> {
         let interner = |v: &mut Self, kind: TyKind| v.cx.interner.intern(kind);
         Some(match rvalue {
-            Rvalue::Use(operand) => self.operand_ty(operand)?,
+            Rvalue::Use(operand, _) => self.operand_ty(operand)?,
+            Rvalue::CopyForDeref(place) => self.place_ty(place)?,
             Rvalue::Repeat(operand, count) => {
                 let element = self.operand_ty(operand)?;
                 interner(self, TyKind::Array(element, *count))

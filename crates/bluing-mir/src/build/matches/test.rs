@@ -13,7 +13,7 @@ use crate::build::Builder;
 use crate::build::expr::len_of_slice_or_array;
 use crate::mir::{
     BasicBlock, BinOp, BorrowKind, CallSource, Constant, ConstantValue, Operand, Place, Rvalue,
-    SwitchTargets, TerminatorKind, UnwindAction,
+    SwitchTargets, TerminatorKind, UnwindAction, WithRetag,
 };
 use crate::thir::ConstValue;
 
@@ -226,7 +226,7 @@ impl Builder<'_, '_> {
                     block,
                     self.source_info(range),
                     actual.clone(),
-                    Rvalue::Use(length),
+                    Rvalue::Use(length, WithRetag::Yes),
                 );
                 let expected = self.temp(usize_ty, range);
                 self.cfg.push_assign_constant(

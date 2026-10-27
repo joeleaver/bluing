@@ -1,8 +1,8 @@
 //! The Bluing compiler driver. [`check`] runs every phase on a script crate:
 //! loading and parsing, name resolution, body lowering, signature types,
 //! type checking of bodies, and, for a crate without errors, building the
-//! MIR of every body, promoting its constant expressions behind references
-//! and evaluating its constants and statics.
+//! MIR of every body, promoting its constant expressions behind references,
+//! evaluating its constants and statics, and lowering it to runtime MIR.
 //!
 //! The standard library is embedded; hosts only supply the script's files.
 
@@ -86,6 +86,14 @@ pub fn check(
             validate_mir(&mut types, owner, &mir.body);
             for body in &mir.promoted {
                 validate_mir(&mut types, owner, body);
+            }
+            // As rustc lowers each body and its promoted constants after
+            // borrow checking.
+            for body in std::iter::once(&mir.body).chain(&mir.promoted) {
+                let mut body = (**body).clone();
+                let mut env = bluing_typeck::BodyEnv::new(&mut types, owner);
+                bluing_mir::transform::runtime_mir(&mut types, &mut env, &mut body);
+                validate_mir(&mut types, owner, &body);
             }
         }
         diagnostics.extend(lint_levels.unfulfilled_expectations());

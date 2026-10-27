@@ -1,0 +1,41 @@
+// Drop elaboration of what is partly moved out of in more shapes: nested
+// fields, an enum moved out of in only some variants (the others dropped
+// whole), and the drops on unwinding paths, which do not unwind
+// themselves (and go once nothing unwinds).
+// runtime: nested, some_variants, unwinding, option
+pub fn consume<T>(_x: T) {}
+pub fn nested<T>(t: ((T, u8), T), c: bool) -> u8 {
+    if c {
+        consume(t.0.0);
+    } else {
+        consume(t.1);
+    }
+    (t.0).1
+}
+pub enum E<T> {
+    One(T),
+    Two(T, T),
+    Three(u8),
+}
+pub fn some_variants<T>(e: E<T>) -> u8 {
+    if let E::One(x) = e {
+        consume(x);
+        return 1;
+    }
+    0
+}
+pub struct P<T> {
+    pub a: T,
+    pub b: T,
+}
+pub fn unwinding<T>(p: P<T>, q: (T, T)) {
+    consume(p.a);
+    consume(q.1);
+    consume(0);
+}
+pub fn option<T>(o: Option<T>, d: T) -> T {
+    match o {
+        Some(x) => x,
+        None => d,
+    }
+}

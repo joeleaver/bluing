@@ -115,6 +115,14 @@ impl TerminatorKind {
 }
 
 impl Body {
+    /// Where the terminator of `block` is.
+    pub fn terminator_loc(&self, block: BasicBlock) -> crate::mir::Location {
+        crate::mir::Location {
+            block,
+            statement_index: self.block(block).statements.len(),
+        }
+    }
+
     /// Whether each block can be reached from the start.
     pub fn reachable_blocks(&self) -> Vec<bool> {
         let mut reachable = vec![false; self.basic_blocks.len()];

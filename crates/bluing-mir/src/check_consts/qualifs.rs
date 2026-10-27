@@ -77,8 +77,10 @@ pub fn in_rvalue<Q: Qualif>(
     rvalue: &Rvalue,
 ) -> bool {
     match rvalue {
-        Rvalue::Discriminant(place) => in_place::<Q>(ccx, in_local, place),
-        Rvalue::Use(operand)
+        Rvalue::Discriminant(place) | Rvalue::CopyForDeref(place) => {
+            in_place::<Q>(ccx, in_local, place)
+        }
+        Rvalue::Use(operand, _)
         | Rvalue::Repeat(operand, _)
         | Rvalue::UnaryOp(_, operand)
         | Rvalue::Cast(_, operand, _) => in_operand::<Q>(ccx, in_local, operand),

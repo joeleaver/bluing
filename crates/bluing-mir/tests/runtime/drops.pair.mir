@@ -1,0 +1,37 @@
+fn pair(_1: (T, T, u8)) -> T {
+    debug t => _1;
+    let mut _0: T;
+    let _2: T;
+    scope 1 {
+        debug a => _2;
+    }
+
+    bb0: {
+        PlaceMention(_1);
+        StorageLive(_2);
+        _2 = move (_1.0: T);
+        _0 = move _2;
+        goto -> bb1;
+    }
+
+    bb1: {
+        StorageDead(_2);
+        goto -> bb5;
+    }
+
+    bb2: {
+        return;
+    }
+
+    bb3: {
+        goto -> bb2;
+    }
+
+    bb4: {
+        drop((_1.1: T)) -> [return: bb3, unwind unreachable];
+    }
+
+    bb5: {
+        goto -> bb4;
+    }
+}

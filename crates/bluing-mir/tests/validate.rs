@@ -3,7 +3,7 @@
 mod support;
 
 use bluing_mir::mir::{
-    Constant, ConstantValue, Operand, Rvalue, StatementKind, TerminatorKind, validate,
+    Constant, ConstantValue, Operand, Rvalue, StatementKind, TerminatorKind, WithRetag, validate,
 };
 
 #[test]
@@ -22,10 +22,13 @@ fn mismatched_assignments_and_calls_are_found() {
                 _ => None,
             })
             .expect("an assignment");
-        *assignment = Rvalue::Use(Operand::Constant(Box::new(Constant {
-            ty: bool_ty,
-            value: ConstantValue::Scalar(1),
-        })));
+        *assignment = Rvalue::Use(
+            Operand::Constant(Box::new(Constant {
+                ty: bool_ty,
+                value: ConstantValue::Scalar(1),
+            })),
+            WithRetag::Yes,
+        );
         // The call without its argument.
         for block in &mut broken.basic_blocks {
             if let Some(terminator) = &mut block.terminator

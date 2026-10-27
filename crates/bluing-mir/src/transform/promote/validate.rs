@@ -13,7 +13,7 @@ use crate::check_consts::{ConstContext, ConstCx};
 use crate::interpret::Evaluator;
 use crate::mir::{
     BasicBlock, BinOp, Body, BorrowKind, CastKind, ConstantValue, Local, Location, MutBorrowKind,
-    Operand, Place, PlaceElem, Rvalue, START_BLOCK, TerminatorKind,
+    Operand, Place, PlaceElem, Rvalue, START_BLOCK, TerminatorKind, WithRetag,
 };
 
 struct Unpromotable;
@@ -195,7 +195,7 @@ impl Validator<'_, '_, '_> {
             return None;
         };
         match assigned_rvalue(statement) {
-            Rvalue::Use(Operand::Constant(constant)) => Some(constant.value.clone()),
+            Rvalue::Use(Operand::Constant(constant), _) => Some(constant.value.clone()),
             _ => None,
         }
     }
@@ -248,8 +248,13 @@ impl Validator<'_, '_, '_> {
 
     fn validate_rvalue(&mut self, rvalue: &Rvalue) -> Result<(), Unpromotable> {
         match rvalue {
-            Rvalue::Use(operand) | Rvalue::Repeat(operand, _) => self.validate_operand(operand),
+            // Promoted values are retagged, so nothing that was not.
+            Rvalue::Use(_, WithRetag::No) => Err(Unpromotable),
+            Rvalue::Use(operand, WithRetag::Yes) | Rvalue::Repeat(operand, _) => {
+                self.validate_operand(operand)
+            }
             Rvalue::Discriminant(place) => self.validate_place(place),
+            Rvalue::CopyForDeref(place) => self.validate_operand(&Operand::Copy(place.clone())),
             // Constants cannot have addresses as integers.
             Rvalue::Cast(CastKind::PointerExposeProvenance, ..) => Err(Unpromotable),
             Rvalue::Cast(_, operand, _) | Rvalue::UnaryOp(_, operand) => {

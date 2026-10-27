@@ -15,7 +15,7 @@ use bluing_ty::ty::{AdtId, Const, Mutability, Substs, Ty};
 use super::{
     AggregateKind, AssertKind, BasicBlock, BinOp, Body, BorrowKind, FakeBorrowKind,
     OUTERMOST_SOURCE_SCOPE, Operand, Place, PlaceElem, RawPtrKind, Rvalue, SourceScope,
-    StatementKind, TerminatorKind, UnwindAction,
+    StatementKind, TerminatorKind, UnwindAction, WithRetag,
 };
 
 /// Prints `body`, naming generic parameters from `generics`.
@@ -151,6 +151,7 @@ impl Printer<'_, '_> {
             StatementKind::StorageLive(local) => format!("StorageLive(_{})", local.0),
             StatementKind::StorageDead(local) => format!("StorageDead(_{})", local.0),
             StatementKind::PlaceMention(place) => format!("PlaceMention({})", self.place(place)),
+            StatementKind::Nop => "nop".to_owned(),
         }
     }
 
@@ -359,7 +360,9 @@ impl Printer<'_, '_> {
 
     fn rvalue(&mut self, rvalue: &Rvalue) -> String {
         match rvalue {
-            Rvalue::Use(operand) => self.operand(operand),
+            Rvalue::Use(operand, WithRetag::Yes) => self.operand(operand),
+            Rvalue::Use(operand, WithRetag::No) => format!("no_retag {}", self.operand(operand)),
+            Rvalue::CopyForDeref(place) => format!("deref_copy {}", self.place(place)),
             Rvalue::Repeat(operand, count) => {
                 let count = match count {
                     Const::Value(value) => value.to_string(),

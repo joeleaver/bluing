@@ -116,6 +116,7 @@ impl Validator<'_, '_> {
             StatementKind::FakeRead(_, place) | StatementKind::PlaceMention(place) => {
                 self.place_ty(place);
             }
+            StatementKind::Nop => {}
             StatementKind::StorageLive(local) | StatementKind::StorageDead(local) => {
                 if local.index() <= self.body.arg_count {
                     self.fail(format!("the storage of _{} changes", local.0));

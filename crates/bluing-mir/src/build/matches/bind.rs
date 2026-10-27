@@ -13,7 +13,7 @@ use crate::build::scope::DropKind;
 use crate::build::{Builder, ForGuard, GuardFrame, LocalsForNode};
 use crate::mir::{
     BasicBlock, BorrowKind, FakeBorrowKind, FakeReadCause, Local, LocalDecl, LocalInfo, Place,
-    Rvalue, SourceInfo, SourceScope, StatementKind, VarDebugInfo,
+    Rvalue, SourceInfo, SourceScope, StatementKind, VarDebugInfo, WithRetag,
 };
 use crate::scope::Scope;
 use crate::thir::{ArmId, BindingMode, ExprId, ExprKind, LintLevel, Pat, PatKind};
@@ -236,9 +236,10 @@ impl Builder<'_, '_> {
                 self.schedule_drop_for_binding(binding.var, ForGuard::OutsideGuard);
             }
             let rvalue = match binding.mode {
-                BindingMode::Move => {
-                    Rvalue::Use(self.consume_by_copy_or_move(binding.source.clone()))
-                }
+                BindingMode::Move => Rvalue::Use(
+                    self.consume_by_copy_or_move(binding.source.clone()),
+                    WithRetag::Yes,
+                ),
                 BindingMode::Ref(mutability) => {
                     Rvalue::Ref(ref_pat_borrow_kind(mutability), binding.source.clone())
                 }

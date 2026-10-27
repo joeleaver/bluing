@@ -1,14 +1,16 @@
 //! Simplifying the control-flow graph, as rustc's `SimplifyCfg` does on
-//! MIR before borrow checking (after building, and again after
-//! promotion): chains of empty blocks that only `goto` collapse, a block
-//! that is the only successor of its only predecessor merges into it, and
-//! blocks nothing reaches go (empty `unreachable` blocks become one).
-//! Branches whose targets are all the same stay, since before borrow
-//! checking rustc keeps the reads they make.
+//! MIR once built, after promotion and after borrow checking: `nop`s go,
+//! chains of empty blocks that only `goto` collapse, a block that is the
+//! only successor of its only predecessor merges into it, and blocks
+//! nothing reaches go (empty `unreachable` blocks become one). Branches
+//! whose targets are all the same stay, as rustc keeps the reads they
+//! make until MIR is lowered for code generation.
 
 use bluing_base::TextRange;
 
-use crate::mir::{BasicBlock, BasicBlockData, Body, SourceInfo, Terminator, TerminatorKind};
+use crate::mir::{
+    BasicBlock, BasicBlockData, Body, SourceInfo, StatementKind, Terminator, TerminatorKind,
+};
 
 pub fn simplify_cfg(body: &mut Body) {
     CfgSimplifier::new(body).simplify();
@@ -41,6 +43,11 @@ impl<'a> CfgSimplifier<'a> {
     }
 
     fn simplify(mut self) {
+        for block in self.basic_blocks.iter_mut() {
+            block
+                .statements
+                .retain(|statement| !matches!(statement.kind, StatementKind::Nop));
+        }
         let mut merged_blocks = Vec::new();
         loop {
             let mut changed = false;
@@ -143,7 +150,7 @@ impl<'a> CfgSimplifier<'a> {
 
 /// Removes the blocks nothing reaches, keeping the others in order, and
 /// makes every empty (not cleanup) `unreachable` block the first one.
-fn remove_dead_blocks(body: &mut Body) {
+pub fn remove_dead_blocks(body: &mut Body) {
     let is_empty_unreachable = |data: &BasicBlockData| {
         data.statements.is_empty()
             && matches!(data.terminator().kind, TerminatorKind::Unreachable)

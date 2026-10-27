@@ -4,6 +4,7 @@ for the expected `.mir` files of `tests/mir.rs` and `tests/promoted.rs`.
 
     rustc-mir.py PROGRAM.blu ITEM > PROGRAM.ITEM.mir
     rustc-mir.py --promoted PROGRAM.blu ITEM > PROGRAM.ITEM.mir
+    rustc-mir.py --runtime PROGRAM.blu ITEM > PROGRAM.ITEM.mir
 
 It compiles the program (a Bluing script is a Rust library) with a nightly
 rustc of the version Bluing follows, for wasm32, dumping MIR: the built MIR
@@ -11,7 +12,8 @@ rustc of the version Bluing follows, for wasm32, dumping MIR: the built MIR
 `SimplifyCfg-promote-consts` ran) followed by the bodies of the constants
 promoted out of it, as created (before the first pass on them,
 `ImpossiblePredicates`; rustc only runs those passes on promoted bodies it
-evaluates or generates code for, so a generic item needs a use). It
+evaluates or generates code for, so a generic item needs a use), or with
+`--runtime` the runtime MIR its known-panics lint sees (`runtime`). It
 normalizes what Bluing does not print the same way: user type annotations
 (built in milestone 5), the names of statics' allocations, and type paths
 (`Option`, not `std::option::Option`; erased lifetime arguments left out).
@@ -26,16 +28,18 @@ import sys
 import tempfile
 
 args = sys.argv[1:]
-promoted = args[0] == '--promoted'
-if promoted:
+mode = args[0] if args[0].startswith('--') else 'built'
+if mode != 'built':
     args = args[1:]
+promoted = mode == '--promoted'
 program, item = args
 rustc = os.environ.get('RUSTC', 'rustc')
 out = tempfile.mkdtemp()
 source = os.path.join(out, 'program.rs')
 shutil.copy(program, source)
-dump = 'SimplifyCfg-promote-consts|ImpossiblePredicates' if promoted else 'built'
-emit = '--emit=obj' if promoted else '--emit=metadata'
+dump = {'built': 'built', '--promoted': 'SimplifyCfg-promote-consts|ImpossiblePredicates',
+        '--runtime': 'runtime'}[mode]
+emit = '--emit=metadata' if mode == 'built' else '--emit=obj'
 result = subprocess.run(
     [rustc, '--edition', '2024', '--crate-type', 'lib', emit,
      '--target', 'wasm32-unknown-unknown', '-Zdump-mir=' + dump,
@@ -85,7 +89,8 @@ if promoted:
         index += 1
     print('\n\n'.join(normalize(open(body).read()) for body in bodies))
 else:
-    dumps = dumped(r'(.*-)?' + name + r'\.[^.]*\.built\.after\.mir')
+    phase = 'runtime' if mode == '--runtime' else 'built'
+    dumps = dumped(r'(.*-)?' + name + r'\.[^.]*\.' + phase + r'\.after\.mir')
     if not dumps:
         sys.exit('no MIR for ' + item)
     print(normalize(open(dumps[0]).read()))

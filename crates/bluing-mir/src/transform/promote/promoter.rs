@@ -14,7 +14,7 @@ use crate::mir::visit::MutVisitor;
 use crate::mir::{
     BasicBlock, BasicBlockData, Body, BorrowKind, Constant, ConstantValue, Local, LocalDecl,
     LocalInfo, Location, Operand, Place, PlaceElem, Promoted, RETURN_PLACE, Rvalue, SourceInfo,
-    SourceScopeData, Statement, StatementKind, Terminator, TerminatorKind, UnwindAction,
+    SourceScopeData, Statement, StatementKind, Terminator, TerminatorKind, UnwindAction, WithRetag,
 };
 
 struct Promoter<'p, 'cx> {
@@ -105,7 +105,10 @@ impl Promoter<'_, '_> {
                     ty: self.cx.interner.unit(),
                     value: ConstantValue::ZeroSized,
                 };
-                std::mem::replace(rvalue, Rvalue::Use(Operand::Constant(Box::new(unit))))
+                std::mem::replace(
+                    rvalue,
+                    Rvalue::Use(Operand::Constant(Box::new(unit)), WithRetag::Yes),
+                )
             };
             self.visit_rvalue(&mut rvalue);
             self.assign(new_temp, rvalue, range);
@@ -208,7 +211,7 @@ impl Promoter<'_, '_> {
                 source_info,
                 kind: StatementKind::Assign(
                     Place::local(promoted_ref),
-                    Rvalue::Use(Operand::Constant(Box::new(operand.clone()))),
+                    Rvalue::Use(Operand::Constant(Box::new(operand.clone())), WithRetag::Yes),
                 ),
             },
         ));

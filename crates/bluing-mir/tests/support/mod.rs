@@ -168,6 +168,28 @@ pub fn promoted_mir_of(text: &str, name: &str) -> String {
     printed.join("\n")
 }
 
+/// The runtime MIR of the item named `name` in `text` (after promotion
+/// and the passes after borrow checking), validated and printed.
+pub fn runtime_mir_of(text: &str, name: &str) -> String {
+    let (analysis, graph, script) = analyze(text);
+    let mut cx = bluing_ty::collect(&analysis, &graph);
+    let results = bluing_typeck::typeck(&mut cx, &analysis.bodies, &[script]);
+    assert!(cx.diagnostics.is_empty(), "{:?}", cx.diagnostics);
+    let mir = built_mir(&mut cx, &analysis, &results);
+    let owner = body_owner(&analysis, name);
+    let mut ev = bluing_mir::interpret::Evaluator::new(&mut cx, &mir, &analysis.lint_levels);
+    let promoted = ev.mir_promoted(owner).expect("the item has MIR");
+    assert!(ev.diagnostics.is_empty(), "{:?}", ev.diagnostics);
+    drop(ev);
+    let mut env = bluing_typeck::BodyEnv::new(&mut cx, owner);
+    let mut body = (*promoted.body).clone();
+    bluing_mir::transform::runtime_mir(&mut cx, &mut env, &mut body);
+    let printed = bluing_mir::mir::print_body(&body, &mut cx, Some(env.generics()));
+    let problems = bluing_mir::mir::validate(&body, &mut cx, &mut env);
+    assert!(problems.is_empty(), "{problems:#?}\n{printed}");
+    printed
+}
+
 /// The values of the statics of `text`, evaluated, as
 /// `tests/statics/rustc-statics.py` prints rustc's: each static's size,
 /// alignment and bytes (`__` uninitialized), pointers by what they point

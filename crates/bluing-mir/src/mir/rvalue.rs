@@ -79,7 +79,9 @@ pub enum ConstantValue {
 
 #[derive(Clone, Debug)]
 pub enum Rvalue {
-    Use(Operand),
+    /// The operand's value; a reference in it is retagged (for the
+    /// aliasing model), unless `WithRetag::No`.
+    Use(Operand, WithRetag),
     /// `[value; count]`.
     Repeat(Operand, Const),
     Ref(BorrowKind, Place),
@@ -89,7 +91,19 @@ pub enum Rvalue {
     UnaryOp(UnOp, Operand),
     /// The discriminant of the enum in the place, as an `isize`.
     Discriminant(Place),
+    /// A copy of a pointer that a place goes on to dereference, into a
+    /// deref temporary (`Derefer`'s, until `EraseDerefTemps`).
+    CopyForDeref(Place),
     Aggregate(Box<AggregateKind>, Vec<Operand>),
+}
+
+/// Whether a use retags the references it copies, as rustc's
+/// `WithRetag`: what passes add to read a pointer (`Derefer`'s copies)
+/// does not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WithRetag {
+    Yes,
+    No,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

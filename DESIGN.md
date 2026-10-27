@@ -620,10 +620,10 @@ statics are evaluated now (steps 3 and 4 of milestone 4, part 3); still accepted
 are programs rejected only by the deny-by-default lints
 `arithmetic_overflow` and `unconditional_panic`, which rustc reports from
 constant propagation in every body (`let x: u8 = 255; x + 1`, and so also
-an unused associated constant `const C: u8 = 255 + 1;`), until step 5.
+an unused associated constant `const C: u8 = 255 + 1;`), until step 6.
 Constants whose value Bluing needs (array lengths, discriminants and
 constants in patterns that are not literals, constant items as generic
-arguments) are reported as not supported yet until step 6. Until code generation (its
+arguments) are reported as not supported yet until step 7. Until code generation (its
 part 4), programs that rustc rejects only because code generation lays
 out a value too big for wasm32 (`let x: [u8; 1 << 31];` in a public
 function) are accepted.
@@ -878,10 +878,57 @@ In parts, each complete for what it covers:
         fails the evaluation even where it is not reached. With promotion,
         using memory no longer live (a dangling pointer in a final value,
         a read after a local's `StorageDead`) is the error rustc reports.
-   5. **The known-panics lint** (`arithmetic_overflow`,
+   5. *(done)* **Runtime MIR**: the passes rustc runs on MIR after
+      borrow checking, up to its known-panics lint
+      (`run_analysis_cleanup_passes` and `run_runtime_lowering_passes`;
+      `bluing-mir/src/transform/runtime/`), which the lint (whose results
+      depend on blocks and the order it visits them in) and code
+      generation see. Moved here from milestone 5 on 2026-10-27: the lint
+      cannot be faithful without it. The driver lowers every body and
+      promoted constant and validates the result;
+      `bluing-mir/tests/runtime` compares it with rustc's
+      (`rustc-mir.py --runtime`, its `runtime` dump).
+      - `CleanupPostBorrowck` (fake reads and borrows become `nop`s,
+        false edges gotos, array-to-pointer and mut-to-const coercions
+        `PtrToPtr` casts), `SimplifyCfg` (now stripping `nop`s),
+        `Derefer` (a place dereferencing a pointer it reaches through a
+        projection reads it into a deref temporary first) and
+        `EraseDerefTemps` (those reads become `no_retag` copies: `Use`
+        records rustc's `WithRetag`), critical call edges split, and
+        `AbortUnwindingCalls`: on wasm32 under `panic=abort` nothing
+        unwinds, so in functions every unwind edge becomes `unreachable`
+        and the cleanup blocks go (constants and statics keep theirs).
+      - Drop elaboration (`transform/elaborate/`): move paths (the places
+        moved out of or initialized whose type needs dropping, as
+        `rustc_mir_dataflow::move_paths`, seeing through deref
+        temporaries), the maybe-initialized and maybe-uninitialized
+        dataflow (with rustc's precise enum drop elaboration: a match on a
+        discriminant tells which variant's fields are there), and
+        `ElaborateDrops`: drops of what is surely gone go, of what may be
+        test a drop flag set and cleared where the value is initialized
+        and moved out of, and of what is partly moved out of drop what is
+        left (ladders over fields, a switch on an enum's variant, array
+        elements by constant index and ranges). Milestone 5 builds moves
+        and initialization on this.
+      - rustc's passes here that cannot change Bluing's MIR do not run:
+        `ImpossiblePredicates` (stable Rust rejects where clauses that
+        cannot hold), `RemoveNoopLandingPads` (only when panics unwind),
+        `PostAnalysisNormalize` (no opaque types), `AddMovesForPackedDrops`
+        (no `repr(packed)`), `ElaborateBoxDerefs` and `StateTransform` (no
+        `Box`, no coroutines). The drop of an array's elements through a
+        loop over it as a slice is ported but cannot be reached yet: only
+        an array of unknown length takes it, which no pattern can move out
+        of (E0730); drop glue in code generation will.
+      - `Subtyper` inserts a `Subtype` cast where a value's type is a
+        subtype of its place's by a higher-ranked function pointer
+        (`for<'a> fn(&'a u8)` stored as `fn(&'static u8)`). Bluing's
+        function pointer types have no binders yet, so it does not run
+        and such MIR lacks those casts until milestone 5 brings
+        higher-ranked types for region checking.
+   6. **The known-panics lint** (`arithmetic_overflow`,
       `unconditional_panic`), rustc's constant propagation over every
-      body's MIR.
-   6. **Constants in types and patterns**: array lengths, const arguments
+      body's runtime MIR.
+   7. **Constants in types and patterns**: array lengths, const arguments
       and discriminants that are not literals, discriminant casts, and
       constants in patterns (which need rustc's structural equality),
       evaluated when type checking needs them.
@@ -931,7 +978,9 @@ In parts, each complete for what it covers:
 4. **MIR, constant evaluation and wasm codegen** for integer and struct
    code; first runnable scripts, verified against rustc. See "Milestone 4:
    MIR, constant evaluation and codegen".
-5. **Borrow checking**: moves and initialization, then regions and NLL.
+5. **Borrow checking**: moves and initialization (on the move paths and
+   initialization dataflow drop elaboration brings in milestone 4), then
+   regions and NLL.
 6. **Standard library** in Bluing: `Vec`, `String`, `Option`, `Result`,
    `Box`, `Rc`, `RefCell`, iterators.
 7. **Closures, `dyn Trait`, `impl Trait`.**

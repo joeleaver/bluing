@@ -2,7 +2,7 @@
 
 use crate::mir::{
     BasicBlock, BasicBlockData, Constant, ConstantValue, FakeReadCause, Operand, Place, Rvalue,
-    SourceInfo, Statement, StatementKind, Terminator, TerminatorKind,
+    SourceInfo, Statement, StatementKind, Terminator, TerminatorKind, WithRetag,
 };
 
 #[derive(Default)]
@@ -54,7 +54,7 @@ impl Cfg {
         place: Place,
         constant: Constant,
     ) {
-        let rvalue = Rvalue::Use(Operand::Constant(Box::new(constant)));
+        let rvalue = Rvalue::Use(Operand::Constant(Box::new(constant)), WithRetag::Yes);
         self.push_assign(block, source_info, place, rvalue);
     }
 

@@ -13,6 +13,7 @@ use crate::build::{BlockAnd, BlockAndExt, Builder, unpack};
 use crate::mir::{
     AggregateKind, AssertKind, BasicBlock, BinOp, CastKind, CoercionSource, Constant,
     ConstantValue, Operand, Place, PlaceElem, Rvalue, TerminatorKind, UnOp, UnwindAction,
+    WithRetag,
 };
 use crate::scope::Scope;
 use crate::thir::{ExprId, ExprKind, UnaryOp};
@@ -156,10 +157,13 @@ impl Builder<'_, '_> {
             ExprKind::Assign { .. } | ExprKind::AssignOp { .. } => {
                 block = self.stmt_expr(block, expr_id, None).into_block();
                 let unit = self.cx.interner.unit();
-                block.and(Rvalue::Use(Operand::Constant(Box::new(Constant {
-                    ty: unit,
-                    value: ConstantValue::ZeroSized,
-                }))))
+                block.and(Rvalue::Use(
+                    Operand::Constant(Box::new(Constant {
+                        ty: unit,
+                        value: ConstantValue::ZeroSized,
+                    })),
+                    WithRetag::Yes,
+                ))
             }
             ExprKind::Literal { .. }
             | ExprKind::NonHirLiteral { .. }
@@ -168,7 +172,10 @@ impl Builder<'_, '_> {
             | ExprKind::ConstParam { .. }
             | ExprKind::StaticRef { .. } => {
                 let constant = self.as_constant(expr_id);
-                block.and(Rvalue::Use(Operand::Constant(Box::new(constant))))
+                block.and(Rvalue::Use(
+                    Operand::Constant(Box::new(constant)),
+                    WithRetag::Yes,
+                ))
             }
             kind => {
                 // No rvalue of its own: an operand.
@@ -178,7 +185,7 @@ impl Builder<'_, '_> {
                 ));
                 let operand =
                     unpack!(block = self.as_operand(block, scope, expr_id, NeedsTemporary::No));
-                block.and(Rvalue::Use(operand))
+                block.and(Rvalue::Use(operand, WithRetag::Yes))
             }
         }
     }
@@ -218,7 +225,7 @@ impl Builder<'_, '_> {
                 let overflowed = result.project(PlaceElem::Field(1, bool_ty));
                 let msg = AssertKind::Overflow(op, lhs, rhs);
                 block = self.assert(block, Operand::Move(overflowed), false, msg, range);
-                Rvalue::Use(Operand::Move(value))
+                Rvalue::Use(Operand::Move(value), WithRetag::Yes)
             }
             BinOp::Shl | BinOp::Shr if is_integral => {
                 // In range when `rhs < bits`, compared unsigned: a negative

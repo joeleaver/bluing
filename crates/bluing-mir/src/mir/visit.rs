@@ -112,6 +112,7 @@ pub trait Visitor {
                 let context = PlaceContext::NonUse(NonUseContext::PlaceMention);
                 self.visit_place(place, context, location);
             }
+            StatementKind::Nop => {}
         }
     }
 
@@ -184,7 +185,7 @@ pub trait Visitor {
 
     fn super_rvalue(&mut self, rvalue: &Rvalue, location: Location) {
         match rvalue {
-            Rvalue::Use(operand)
+            Rvalue::Use(operand, _)
             | Rvalue::Repeat(operand, _)
             | Rvalue::Cast(_, operand, _)
             | Rvalue::UnaryOp(_, operand) => self.visit_operand(operand, location),
@@ -218,7 +219,7 @@ pub trait Visitor {
                 };
                 self.visit_place(place, context, location);
             }
-            Rvalue::Discriminant(place) => {
+            Rvalue::Discriminant(place) | Rvalue::CopyForDeref(place) => {
                 let context = PlaceContext::NonMutatingUse(NonMutatingUseContext::Inspect);
                 self.visit_place(place, context, location);
             }
@@ -277,7 +278,7 @@ pub trait MutVisitor {
 
     fn visit_rvalue(&mut self, rvalue: &mut Rvalue) {
         match rvalue {
-            Rvalue::Use(operand)
+            Rvalue::Use(operand, _)
             | Rvalue::Repeat(operand, _)
             | Rvalue::Cast(_, operand, _)
             | Rvalue::UnaryOp(_, operand) => self.visit_operand(operand),
@@ -290,7 +291,10 @@ pub trait MutVisitor {
                     self.visit_operand(operand);
                 }
             }
-            Rvalue::Ref(_, place) | Rvalue::RawPtr(_, place) | Rvalue::Discriminant(place) => {
+            Rvalue::Ref(_, place)
+            | Rvalue::RawPtr(_, place)
+            | Rvalue::Discriminant(place)
+            | Rvalue::CopyForDeref(place) => {
                 self.visit_place(place);
             }
         }
@@ -308,6 +312,90 @@ pub trait MutVisitor {
         for elem in &mut place.projection {
             if let PlaceElem::Index(local) = elem {
                 self.visit_local(local);
+            }
+        }
+    }
+}
+
+/// Calls `f` with each place of `statement`, in the order rustc's
+/// `MutVisitor` visits them (an assignment's destination first).
+pub fn places_in_statement_mut(statement: &mut StatementKind, f: &mut impl FnMut(&mut Place)) {
+    match statement {
+        StatementKind::Assign(place, rvalue) => {
+            f(place);
+            places_in_rvalue_mut(rvalue, f);
+        }
+        StatementKind::FakeRead(_, place) | StatementKind::PlaceMention(place) => f(place),
+        StatementKind::StorageLive(_) | StatementKind::StorageDead(_) | StatementKind::Nop => {}
+    }
+}
+
+fn places_in_rvalue_mut(rvalue: &mut Rvalue, f: &mut impl FnMut(&mut Place)) {
+    match rvalue {
+        Rvalue::Use(operand, _)
+        | Rvalue::Repeat(operand, _)
+        | Rvalue::Cast(_, operand, _)
+        | Rvalue::UnaryOp(_, operand) => places_in_operand_mut(operand, f),
+        Rvalue::BinaryOp(_, operands) => {
+            places_in_operand_mut(&mut operands.0, f);
+            places_in_operand_mut(&mut operands.1, f);
+        }
+        Rvalue::Aggregate(_, operands) => {
+            for operand in operands {
+                places_in_operand_mut(operand, f);
+            }
+        }
+        Rvalue::Ref(_, place)
+        | Rvalue::RawPtr(_, place)
+        | Rvalue::Discriminant(place)
+        | Rvalue::CopyForDeref(place) => f(place),
+    }
+}
+
+fn places_in_operand_mut(operand: &mut Operand, f: &mut impl FnMut(&mut Place)) {
+    if let Operand::Copy(place) | Operand::Move(place) = operand {
+        f(place);
+    }
+}
+
+/// Calls `f` with each place of `terminator`, in the order rustc's
+/// `MutVisitor` visits them.
+pub fn places_in_terminator_mut(terminator: &mut TerminatorKind, f: &mut impl FnMut(&mut Place)) {
+    match terminator {
+        TerminatorKind::Goto { .. }
+        | TerminatorKind::UnwindResume
+        | TerminatorKind::Return
+        | TerminatorKind::Unreachable
+        | TerminatorKind::FalseEdge { .. }
+        | TerminatorKind::FalseUnwind { .. } => {}
+        TerminatorKind::SwitchInt { discr, .. } => places_in_operand_mut(discr, f),
+        TerminatorKind::Drop { place, .. } => f(place),
+        TerminatorKind::Call {
+            func,
+            args,
+            destination,
+            ..
+        } => {
+            places_in_operand_mut(func, f);
+            for arg in args {
+                places_in_operand_mut(arg, f);
+            }
+            f(destination);
+        }
+        TerminatorKind::Assert { cond, msg, .. } => {
+            places_in_operand_mut(cond, f);
+            match &mut **msg {
+                AssertKind::BoundsCheck { len, index } => {
+                    places_in_operand_mut(len, f);
+                    places_in_operand_mut(index, f);
+                }
+                AssertKind::Overflow(_, lhs, rhs) => {
+                    places_in_operand_mut(lhs, f);
+                    places_in_operand_mut(rhs, f);
+                }
+                AssertKind::OverflowNeg(operand)
+                | AssertKind::DivisionByZero(operand)
+                | AssertKind::RemainderByZero(operand) => places_in_operand_mut(operand, f),
             }
         }
     }

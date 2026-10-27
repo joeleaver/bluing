@@ -20,7 +20,9 @@ impl Interp<'_, '_, '_> {
                 let dest = self.eval_place(place)?;
                 self.rvalue(rvalue, &dest)
             }
-            StatementKind::FakeRead(..) | StatementKind::PlaceMention(_) => Ok(()),
+            StatementKind::FakeRead(..) | StatementKind::PlaceMention(_) | StatementKind::Nop => {
+                Ok(())
+            }
             &StatementKind::StorageLive(local) => self.storage_live(local),
             &StatementKind::StorageDead(local) => {
                 self.storage_dead(local);
@@ -31,8 +33,12 @@ impl Interp<'_, '_, '_> {
 
     fn rvalue(&mut self, rvalue: &Rvalue, dest: &Place) -> EvalResult<()> {
         match rvalue {
-            Rvalue::Use(operand) => {
+            Rvalue::Use(operand, _) => {
                 let op = self.eval_operand(operand)?;
+                self.copy_op(&op, dest)
+            }
+            Rvalue::CopyForDeref(place) => {
+                let op = self.eval_operand(&Operand::Copy(place.clone()))?;
                 self.copy_op(&op, dest)
             }
             Rvalue::Repeat(operand, count) => {

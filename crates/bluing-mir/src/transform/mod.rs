@@ -1,11 +1,15 @@
-//! The passes on MIR between building and borrow checking, as rustc's
-//! `mir_built` and `mir_promoted` run them: the control-flow graph is
+//! The passes on MIR after building, as rustc runs them: up to borrow
+//! checking (`mir_built` and `mir_promoted`), the control-flow graph is
 //! simplified once built, then (once the body is const checked) the
 //! constants it requires are found, its promotable borrows are promoted,
-//! and the graph is simplified again.
+//! and the graph is simplified again; after borrow checking, the body is
+//! lowered to runtime MIR (`runtime`), drops elaborated (`elaborate`).
 
+mod elaborate;
+mod patch;
 mod promote;
 mod required_consts;
+mod runtime;
 mod simplify;
 
 use std::rc::Rc;
@@ -13,6 +17,7 @@ use std::rc::Rc;
 use bluing_typeck::BodyEnv;
 
 pub use required_consts::is_required;
+pub use runtime::runtime_mir;
 pub use simplify::simplify_cfg;
 
 use crate::interpret::Evaluator;
