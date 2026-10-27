@@ -1122,9 +1122,82 @@ In parts, each complete for what it covers:
             except in a derive's expansion whose macro allows the feature
             (`Hir::internal_unstable`, rustc's `allow_internal_unstable`).
 4. **Wasm codegen** for integer and struct code: layout, a stackifier for
-   the control-flow graph, and the module writer.
+   the control-flow graph, and the module writer. Decided on 2026-10-27:
+   in five steps, each a commit. Steps 1 and 2
+   are ports of rustc, checked against rustc's output; steps 3 to 5 are
+   Bluing's own (rustc lowers through LLVM) and are checked by running.
+   1. **Reachability and the collector**, rustc's analyses before code
+      generation:
+      - Which items a crate exports (`rustc_passes/src/reachable.rs`), and
+        the monomorphization collector (`rustc_monomorphize/src/collector.rs`,
+        lazy strategy): roots are the reachable non-generic functions and
+        statics (a library, as the oracle compiles) or the entry function;
+        from them every function instance used (resolved with
+        `Instance::resolve` at concrete types), static and constant
+        allocation it points to, and the items only mentioned, as rustc
+        walks them.
+      - Mono-time constant evaluation: each collected instance's required
+        and mentioned constants with its generic arguments ("erroneous
+        constant encountered" where they fail), and the known-panics lint
+        on the promoted constants of reachable generic and `#[inline]`
+        functions, which replaces today's "not supported yet" for them.
+      - Types too big for wasm32, reported where rustc's code generation
+        lays out each instance's locals.
+      - `crates/bluing-mir/tests/mono` compares the collected items with
+        rustc's `-Zprint-mono-items=yes`.
+   2. **Function ABI and the module writer**:
+      - rustc's `FnAbi` for the Rust ABI on wasm32
+        (`rustc_target/src/callconv/`): scalars and scalar pairs passed
+        directly, other values by pointer, a non-immediate result through
+        a return pointer; ignored zero-sized arguments.
+      - The binary encoder, written by the compiler (types, imports,
+        functions, table, memory, globals, exports, data, and the `name`
+        section), with no linker step: linear memory holds a shadow stack
+        under a `__stack_pointer` global (as `wasm-ld` lays it out), then
+        the interned allocations of statics, constants and promoted
+        constants, each pointer in them relocated by its provenance;
+        functions whose address is taken go in the table.
+      - Tests validate every module written (with `wasmparser`, a
+        dev-dependency only), and compare statics' memory with rustc's
+        (`tests/statics`).
+   3. **The stackifier**: wasm's structured `block`/`loop`/`if` from
+      MIR's control-flow graph, by Ramsey's "Beyond Relooper" (the
+      dominator tree in reverse postorder; `switchInt` as `br_table` or
+      branches). MIR built from Rust is reducible, so an irreducible graph
+      is a compiler bug. Tested on graphs and by validating modules.
+   4. **Lowering bodies: scalars, calls and control flow**:
+      - Which locals are wasm locals (immediates and pairs) and which live
+        in the frame on the shadow stack, as rustc's
+        `rustc_codegen_ssa/src/mir/analyze.rs` decides.
+      - Integer, `bool`, `char` and float operators (checked arithmetic
+        with its overflow flag, shifts masked as MIR's), comparisons,
+        casts (float to integer saturating), constants, calls (direct and
+        through function pointers), `switchInt`, assertions, `panic` and
+        `unreachable`. A panic aborts, as rustc's under `panic=abort` on
+        `wasm32-unknown-unknown`, with wasm's `unreachable` trap.
+      - What wasm lacks is functions the compiler emits, ports of
+        `compiler-builtins` and `libm`: 128-bit multiplication, division
+        and shifts, and float remainder.
+      - A test harness runs functions: each `tests/run` fixture names
+        functions and arguments; Bluing's module (exporting them) and
+        rustc's (the same file plus generated `#[no_mangle]` wrappers, as
+        a `cdylib`) run on `wasmi` (a dev-dependency only), and their
+        results or traps must agree. Brought forward from part 5 on
+        2026-10-27, so that lowering is checked by running from the start.
+   5. **Lowering bodies: memory and aggregates**: places and projections
+      in linear memory, references and raw pointers, structs, tuples,
+      arrays, enums (reading and writing tags directly or in niches, as
+      rustc's `codegen_get_discr` and `codegen_set_discr`), slices and
+      `&str` (pointer and length), `Len`, aggregates and copies, statics.
+      Runs under step 4's harness.
+
+   Drop glue (rustc's drop shims) is not part of this: no type needs
+   dropping until `std` has `Drop` (milestone 6), so the collector's
+   drop uses find nothing, and the shims, with the ported drop loop over
+   a slice's elements, land with `Drop`.
 5. **Running scripts**: the host interface for running a script's `main`,
-   and fixtures that run under both compilers and compare their output.
+   and fixtures that run under both compilers and compare their output
+   (part 4 already runs single functions and compares their results).
 
 ## Testing
 
