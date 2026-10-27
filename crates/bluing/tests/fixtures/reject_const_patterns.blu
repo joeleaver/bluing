@@ -1,0 +1,47 @@
+// bluing: const-eval, pattern, pattern, non-exhaustive, non-exhaustive, pattern
+// rustc: error
+// Constants in patterns: one that fails to evaluate is reported once,
+// where it is; one that depends on generic parameters (E0158) or is NaN
+// cannot be a pattern; exhaustiveness sees their values; and a range
+// of constants that is empty is E0030.
+pub trait Tr {
+    const X: u8;
+}
+pub const FAILS: u8 = 1 / 0;
+pub fn failing(x: u8) -> u8 {
+    match x {
+        FAILS => 1,
+        _ => 0,
+    }
+}
+pub fn generic<T: Tr>(x: u8) -> u8 {
+    match x {
+        T::X => 1,
+        _ => 0,
+    }
+}
+pub const NAN: f64 = 0.0 / 0.0;
+pub fn nan(x: f64) -> u8 {
+    match x {
+        NAN => 1,
+        _ => 0,
+    }
+}
+pub const LO: u8 = 2 + 3;
+pub fn uncovered(x: u8) -> u8 {
+    match x {
+        0..=LO => 1,
+    }
+}
+pub const YES: bool = true;
+pub fn uncovered_bool(x: bool) -> u8 {
+    match x {
+        YES => 1,
+    }
+}
+pub fn empty(x: u8) -> u8 {
+    match x {
+        LO..=1 => 1,
+        _ => 0,
+    }
+}

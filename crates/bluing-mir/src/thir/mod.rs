@@ -415,16 +415,15 @@ pub struct FieldPat {
     pub pattern: Pat,
 }
 
-/// The value of a constant in a pattern.
+/// The value of a constant in a pattern (of a valtree leaf, or of a
+/// `str`'s branch).
 #[derive(Clone, Debug, PartialEq)]
 pub enum ConstValue {
     Bool(bool),
     Char(char),
     /// An integer, as its two's-complement bits.
     Int(u128),
-    /// A float, as the digits of its literal with a `-` if it is negated
-    /// (rounded later to its type).
-    Float(String),
+    /// A float, as the bits of its type.
+    Float(u128),
     Str(String),
-    ByteStr(Vec<u8>),
 }

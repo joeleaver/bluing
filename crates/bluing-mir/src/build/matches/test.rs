@@ -4,7 +4,7 @@ use bluing_base::TextRange;
 use bluing_hir::hir::AssocItem;
 use bluing_hir::{FnId, Name};
 use bluing_ty::layout::POINTER_BITS;
-use bluing_ty::ty::{CallableId, FloatTy, GenericArg, Mutability, Region, Ty, TyKind};
+use bluing_ty::ty::{CallableId, GenericArg, Mutability, Region, Ty, TyKind};
 
 use super::candidate::{
     MatchPairTree, PatConstKind, SliceLenOp, Test, TestBranch, TestKind, TestableCase,
@@ -342,14 +342,9 @@ impl Builder<'_, '_> {
 
     /// A pattern constant as an operand of type `ty`.
     pub(super) fn const_operand(&self, value: &ConstValue, ty: Ty) -> Operand {
-        let bits = match (value, self.cx.interner.kind(ty)) {
-            (ConstValue::Float(text), TyKind::Float(FloatTy::F32)) => {
-                u128::from(text.parse::<f32>().expect("a checked literal").to_bits())
-            }
-            (ConstValue::Float(text), TyKind::Float(FloatTy::F64)) => {
-                u128::from(text.parse::<f64>().expect("a checked literal").to_bits())
-            }
-            (value, _) => switch_bits(value),
+        let bits = match value {
+            &ConstValue::Float(bits) => bits,
+            value => switch_bits(value),
         };
         Operand::Constant(Box::new(Constant {
             ty,

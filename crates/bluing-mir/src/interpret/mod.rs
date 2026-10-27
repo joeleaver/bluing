@@ -28,6 +28,7 @@ mod step;
 mod terminator;
 mod util;
 mod validity;
+mod valtrees;
 mod value;
 
 use std::rc::Rc;
@@ -51,6 +52,7 @@ pub use memory::{Allocation, GlobalAlloc, Globals};
 pub(crate) use operand::Op;
 pub(crate) use operator::int_text;
 pub use util::mask as size_mask;
+pub use valtrees::ValTree;
 pub(crate) use value::Immediate;
 pub use value::{AllocId, Pointer, Provenance, Scalar};
 
@@ -169,9 +171,18 @@ impl<'e, 'cx> Evaluator<'e, 'cx> {
     }
 
     /// The value of constant `id` for `substs`, evaluated once; a trait's
-    /// constant is the impl's that proves the trait for `substs`.
+    /// constant is the impl's that proves the trait for `substs`. A value
+    /// that depends on generic parameters in `substs` (a pattern's
+    /// constant in a generic body) is [`EvalError::TooGeneric`], not
+    /// reported.
     pub fn eval_const(&mut self, id: ConstId, substs: Substs) -> EvalResult<ConstValue> {
-        let Some((id, substs)) = self.env.resolve_assoc_const(self.cx, self.q, id, substs) else {
+        let resolved = self.env.resolve_assoc_const(self.cx, self.q, id, substs);
+        // rustc's `Instance::try_resolve` gives no impl until the
+        // parameters are known.
+        if resolved.is_none() && has_params(self.cx, substs) {
+            return Err(EvalError::TooGeneric);
+        }
+        let Some((id, substs)) = resolved else {
             let what = "an associated constant no impl gives".to_owned();
             let failure = Failure {
                 error: EvalError::NotYetSupported(what),
@@ -193,6 +204,14 @@ impl<'e, 'cx> Evaluator<'e, 'cx> {
         }
         self.q.eval.consts.insert((id, substs), State::InProgress);
         let result = frame::Interp::evaluate_const(self, id, substs);
+        if let Err(Failure {
+            error: EvalError::TooGeneric,
+            ..
+        }) = result
+        {
+            self.q.eval.consts.remove(&(id, substs));
+            return Err(EvalError::TooGeneric);
+        }
         let value = self.finish(BodyOwner::Const(id), result);
         self.q.eval.consts.insert((id, substs), State::Done(value));
         value.ok_or(EvalError::ErroneousConstant)

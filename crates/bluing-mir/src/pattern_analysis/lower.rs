@@ -104,7 +104,6 @@ fn value_ctor(kind: &TyKind, value: &ConstValue) -> Ctor {
             Ctor::IntRange(IntRange::single(biased(kind, value)))
         }
         ConstValue::Float(_) | ConstValue::Str(_) => Ctor::Opaque,
-        ConstValue::ByteStr(_) => unreachable!("THIR matches byte strings by their bytes"),
     }
 }
 

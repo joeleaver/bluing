@@ -1,18 +1,11 @@
-// bluing: not-yet-supported, not-yet-supported, not-yet-supported, not-yet-supported, macro-rules, not-yet-supported
+// bluing: not-yet-supported, not-yet-supported, not-yet-supported, macro-rules, not-yet-supported
 // rustc: ok
-// Patterns that need constant evaluation (milestone 4), `PartialEq` impls for
-// constants of other types (3c), `std`'s associated constants or macros are
-// reported rather than checked.
+// Constants of structs and tuples in patterns (milestone 4, step 7.3.3,
+// with rustc's structural match checks), `std`'s associated constants
+// (milestone 6) or macros are reported rather than checked.
 pub fn primitive_constant(x: i8) {
     match x {
         i8::MIN => {}
-        _ => {}
-    }
-}
-pub const COMPUTED: u8 = 1 + 1;
-pub fn computed_constant(x: u8) {
-    match x {
-        COMPUTED => {}
         _ => {}
     }
 }

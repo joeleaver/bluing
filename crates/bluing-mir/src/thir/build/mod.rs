@@ -4,42 +4,42 @@
 
 mod adjust;
 mod block;
+mod const_to_pat;
 mod expr;
 mod pat;
 mod range;
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 
-use bluing_base::{Diagnostic, TextRange};
+use bluing_base::TextRange;
 use bluing_hir::body::{Body, BodyOwner, ExprId as HirExprId};
 use bluing_hir::hir::{AssocItem, Fields};
-use bluing_hir::lint::{LintScopeId, LintScopes};
+use bluing_hir::lint::LintScopeId;
 use bluing_hir::resolve::FieldOwner;
 use bluing_hir::{FnId, Name};
 use bluing_ty::TyCx;
 use bluing_ty::generics::Generics;
 use bluing_ty::ty::{CallableId, Substs, Ty, TyKind};
-use bluing_typeck::TypeckResults;
+use bluing_typeck::{BodyEnv, TypeckResults};
 
 use super::{Expr, ExprId, ExprKind, LintLevel, Param, Thir};
+use crate::Queries;
 use crate::scope::{Scope, ScopeNode, ScopeTree};
 
-/// Builds the THIR of `body`, which type checked without errors, and
-/// returns it with its root expression and the errors found in its
-/// patterns (whose patterns are then [`PatKind::Error`]). `bodies` are
-/// every body, for the values of constants in patterns; `generics` the
-/// body's, for printing types.
+/// Builds the THIR of `owner`'s body, which type checked without errors
+/// (`results`), and returns it with its root expression. Constants in
+/// patterns are evaluated through `q`; errors in patterns are reported to
+/// `q`, and those patterns are [`PatKind::Error`].
 ///
 /// [`PatKind::Error`]: super::PatKind::Error
 pub fn build_thir(
     cx: &mut TyCx<'_>,
-    bodies: &BTreeMap<BodyOwner, Body>,
-    body: &Body,
+    q: &mut Queries,
+    owner: BodyOwner,
     results: &TypeckResults,
     scopes: &ScopeTree,
-    lints: &LintScopes,
-    generics: &Generics,
-) -> (Thir, ExprId, Vec<Diagnostic>) {
+) -> (Thir, ExprId) {
+    let body = &cx.bodies[&owner];
     let cast_operands = body
         .exprs
         .iter()
@@ -48,37 +48,36 @@ pub fn build_thir(
             _ => None,
         })
         .collect();
+    let generics = BodyEnv::new(cx, owner).generics().clone();
     let mut builder = Builder {
         cx,
-        bodies,
+        q,
+        owner,
         body,
         results,
         scopes,
-        lints,
         generics,
         cast_operands,
         thir: Thir::default(),
-        diagnostics: Vec::new(),
     };
     builder.thir.lint_root = builder.lint_root(body.expr_ranges[body.root]);
     builder.params();
     let root = builder.mirror_expr(body.root);
-    (builder.thir, root, builder.diagnostics)
+    (builder.thir, root)
 }
 
 struct Builder<'a, 'cx> {
     cx: &'a mut TyCx<'cx>,
-    bodies: &'a BTreeMap<BodyOwner, Body>,
-    body: &'a Body,
+    q: &'a mut Queries,
+    owner: BodyOwner,
+    body: &'cx Body,
     results: &'a TypeckResults,
     scopes: &'a ScopeTree,
-    lints: &'a LintScopes,
-    generics: &'a Generics,
+    /// The body's generics, for printing types.
+    generics: Generics,
     /// The operands of `as` casts, whose pointer coercions the code wrote.
     cast_operands: HashSet<HirExprId>,
     thir: Thir,
-    /// The errors found in patterns.
-    diagnostics: Vec<Diagnostic>,
 }
 
 impl Builder<'_, '_> {
@@ -106,7 +105,7 @@ impl Builder<'_, '_> {
 
     /// The innermost node with lint level attributes around `range`.
     pub(super) fn lint_root(&self, range: TextRange) -> Option<LintScopeId> {
-        self.lints.scope_at(self.body.file, range)
+        self.q.lints.scopes.scope_at(self.body.file, range)
     }
 
     fn push(&mut self, expr: Expr) -> ExprId {

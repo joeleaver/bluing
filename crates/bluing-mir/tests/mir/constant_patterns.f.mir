@@ -1,0 +1,95 @@
+fn f(_1: u8, _2: f64) -> u8 {
+    debug x => _1;
+    debug y => _2;
+    let mut _0: u8;
+    let mut _3: bool;
+    let mut _4: bool;
+    let mut _5: bool;
+
+    bb0: {
+        PlaceMention(_1);
+        switchInt(copy _1) -> [2: bb2, otherwise: bb4];
+    }
+
+    bb1: {
+        PlaceMention(_2);
+        _5 = Eq(const 0.25f64, copy _2);
+        switchInt(move _5) -> [0: bb12, otherwise: bb13];
+    }
+
+    bb2: {
+        falseEdge -> [real: bb11, imaginary: bb4];
+    }
+
+    bb3: {
+        goto -> bb1;
+    }
+
+    bb4: {
+        _3 = Le(const 5_u8, copy _1);
+        switchInt(move _3) -> [0: bb5, otherwise: bb8];
+    }
+
+    bb5: {
+        goto -> bb1;
+    }
+
+    bb6: {
+        falseEdge -> [real: bb10, imaginary: bb1];
+    }
+
+    bb7: {
+        goto -> bb5;
+    }
+
+    bb8: {
+        _4 = Le(copy _1, const 10_u8);
+        switchInt(move _4) -> [0: bb5, otherwise: bb6];
+    }
+
+    bb9: {
+        FakeRead(ForMatchedPlace(None), _1);
+        unreachable;
+    }
+
+    bb10: {
+        _0 = const 2_u8;
+        goto -> bb18;
+    }
+
+    bb11: {
+        _0 = const 1_u8;
+        goto -> bb18;
+    }
+
+    bb12: {
+        _0 = const 4_u8;
+        goto -> bb17;
+    }
+
+    bb13: {
+        falseEdge -> [real: bb16, imaginary: bb12];
+    }
+
+    bb14: {
+        goto -> bb12;
+    }
+
+    bb15: {
+        FakeRead(ForMatchedPlace(None), _2);
+        unreachable;
+    }
+
+    bb16: {
+        _0 = const 3_u8;
+        goto -> bb17;
+    }
+
+    bb17: {
+        goto -> bb18;
+    }
+
+    bb18: {
+        return;
+    }
+}

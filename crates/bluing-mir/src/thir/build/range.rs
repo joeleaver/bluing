@@ -6,7 +6,7 @@ use std::cmp::Ordering;
 use bluing_base::{Code, TextRange};
 use bluing_hir::body::{Expr as HirExpr, ExprId as HirExprId, Literal, UnaryOp};
 use bluing_ty::layout;
-use bluing_ty::ty::{Ty, TyKind};
+use bluing_ty::ty::{FloatTy, Ty, TyKind};
 
 use super::Builder;
 use crate::thir::{ConstValue, PatKind};
@@ -29,8 +29,13 @@ impl Builder<'_, '_> {
         hi_expr: Option<HirExprId>,
         inclusive: bool,
     ) -> PatKind {
+        // Each bound is a constant pattern, or had an error.
         let endpoint = |this: &mut Self, expr: Option<HirExprId>| match expr {
-            Some(expr) => this.const_value(expr, ty).map(Some),
+            Some(expr) => match this.lower_pat_expr(expr, ty, range) {
+                PatKind::Constant { value } => Some(Some(value)),
+                PatKind::Error => None,
+                other => unreachable!("a range bound {other:?}"),
+            },
             None => Some(None),
         };
         let (Some(lo), Some(hi)) = (endpoint(self, lo_expr), endpoint(self, hi_expr)) else {
@@ -51,12 +56,8 @@ impl Builder<'_, '_> {
                 // An overflowing literal says better why.
                 for expr in [lo_expr, hi_expr].into_iter().flatten() {
                     if self.literal_overflows(expr, &kind) {
-                        let message = format!(
-                            "literal out of range for `{}`",
-                            self.cx.display(ty, Some(self.generics))
-                        );
-                        self.error(self.body.expr_ranges[expr], Code::Overflow, message);
-                        return PatKind::Error;
+                        let message = format!("literal out of range for `{}`", self.display(ty));
+                        return self.error(self.body.expr_ranges[expr], Code::Overflow, message);
                     }
                 }
                 let message = match (inclusive, lo_expr) {
@@ -70,8 +71,7 @@ impl Builder<'_, '_> {
                         "lower bound for range pattern must be less than upper bound"
                     }
                 };
-                self.error(range, Code::Pattern, message);
-                PatKind::Error
+                self.error(range, Code::Pattern, message)
             }
         }
     }
@@ -130,8 +130,11 @@ fn key(kind: &TyKind, bound: Option<&ConstValue>, is_end: bool) -> Key {
             _ if is_end => u32::from(char::MAX).into(),
             _ => 0,
         }),
-        (TyKind::Float(_), bound) => Key::Float(match bound {
-            Some(ConstValue::Float(text)) => text.parse().expect("float literals parse"),
+        (&TyKind::Float(float), bound) => Key::Float(match bound {
+            Some(&ConstValue::Float(bits)) => match float {
+                FloatTy::F32 => f32::from_bits(bits as u32).into(),
+                FloatTy::F64 => f64::from_bits(bits as u64),
+            },
             _ if is_end => f64::INFINITY,
             _ => f64::NEG_INFINITY,
         }),

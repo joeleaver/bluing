@@ -243,7 +243,7 @@ impl Interp<'_, '_, '_> {
         }
     }
 
-    fn owner_field_tys(&mut self, owner: FieldOwner, substs: Substs) -> Vec<Ty> {
+    pub(super) fn owner_field_tys(&mut self, owner: FieldOwner, substs: Substs) -> Vec<Ty> {
         (0..bluing_typeck::field_count(self.ev.cx.hir, owner))
             .map(|index| {
                 self.ev

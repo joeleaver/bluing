@@ -414,9 +414,9 @@ yet" rather than accepted unchecked.
     dereferences implicitly, and the struct or variant each pattern and
     struct literal names, for MIR building.
   - Not supported yet: patterns of generic types such as `Option` (3c);
-    constants in patterns whose initializer is not a literal (constant
-    evaluation, milestone 4) or whose type is not a primitive or `&str` (3c, which checks
-    their `PartialEq` impls); associated constants of primitive types such as
+    constants of structs and tuples in patterns (milestone 4, step 7.3.3,
+    which checks their `PartialEq` impls; constants are evaluated since
+    step 7.3.2); associated constants of primitive types such as
     `i8::MIN` (the standard library, milestone 6). rustc's warnings
     (`unreachable_patterns`, `irrefutable_let_patterns`) are not reported.
 - **3c: generics and traits.** *(done)* Instantiating generic items with inference,
@@ -620,7 +620,8 @@ interpreting their MIR, and reports these from MIR passes. Constants and
 statics are evaluated now, and the known-panics lints run (steps 3 to 6
 of milestone 4, part 3). Constants in types and discriminants are
 evaluated when needed (step 7); constants in patterns that are not
-literals are reported as not supported yet until step 7.3.2. Until code generation (its
+literals are evaluated (step 7.3.2); those of struct and tuple types are
+reported as not supported yet until step 7.3.3. Until code generation (its
 part 4), programs that rustc rejects only because code generation lays
 out a value too big for wasm32 (`let x: [u8; 1 << 31];` in a public
 function) are accepted.
@@ -1077,10 +1078,29 @@ In parts, each complete for what it covers:
             lowering failed is `PatKind::Error`, and its body's matches
             are not checked further. E0029 stays in type checking, as
             rustc's `check_pat_range`.
-         2. **Constants as valtrees**: rustc's `const_to_pat` for scalars
-            and `&str` whose values the interpreter computes (`COMPUTED`,
-            `i8::MIN`), E0080 when evaluating fails, cycles as E0391.
-         3. **Structured constants**: tuples, arrays, references and ADTs,
+         2. *(done)* **Constants as valtrees.** A literal or constant in a
+            pattern is a valtree (`interpret/valtrees.rs`, rustc's
+            `const_to_valtree`: a leaf per scalar, a branch per string,
+            slice, array, tuple or struct, an enum's starting with its
+            variant's index; a reference is its pointee's), which
+            `thir/build/const_to_pat.rs` turns into the pattern, as
+            rustc's `lit_to_const`, `unevaluated_to_pat` and
+            `valtree_to_pat`. THIR building evaluates the constant
+            (`Evaluator::eval_const_valtree`, in the body's environment),
+            so a constant whose pattern needs itself is a cycle through
+            `thir_body` (E0391, "building THIR for" where rustc says
+            "checking if `A` is a trivial const", at the initializer
+            where rustc points at the item). Supported: integers, `bool`,
+            `char`, floats (NaN is an error), `&str`, arrays, slices and
+            references to them; a constant of a trait for a known type; a
+            constant of a generic impl whose value does not depend on the
+            parameters. One that does is E0158 (`EvalError::TooGeneric`,
+            which `eval_const` passes on unreported, as rustc's); one
+            that fails to evaluate is reported once, at the constant.
+            THIR's `ConstValue::Float` holds the type's bits. `i8::MIN`
+            waits for the standard library (milestone 6).
+         3. **Structured constants**: tuples and ADTs (and references and
+            arrays holding them),
             with rustc's structural match check, which needs
             `StructuralPartialEq` (unstable to scripts) in `std` and
             implemented by `derive(PartialEq)`.

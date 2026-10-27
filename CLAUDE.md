@@ -30,8 +30,9 @@ runtime MIR with drop elaboration, in `transform/runtime/` and
 `transform/elaborate/`; the known-panics lint, in `known_panics/`), and
 steps 7.1 and 7.2, on-demand evaluation of anonymous constants (array
 lengths, const arguments, repeat counts) and of enum discriminants, with
-discriminant casts, and step 7.3.1, exhaustiveness checking moved to THIR;
-**next is step 7.3.2, constants in patterns as valtrees** ("Milestone
+discriminant casts, and steps 7.3.1 and 7.3.2, exhaustiveness checking
+on THIR and constants in patterns evaluated to valtrees; **next is step
+7.3.3, constants of structs and tuples in patterns** ("Milestone
 4" in DESIGN.md). Until then those are not supported yet; DESIGN.md lists
 them. Lints are diagnostics with a `bluing_base::lint::Lint`, whose levels
 `bluing_hir::lint` applies last ("Lints and attributes" in DESIGN.md);
@@ -95,19 +96,16 @@ generate impl source in
   constant not supported yet) is `PatKind::Error`, reported when THIR is
   built. Range patterns follow rustc's `lower_pattern_range`
   (`thir/build/range.rs`); E0029 stays in type checking (`pat/range.rs`).
-- What 7.3.2 and 7.3.3 replace is reported as not supported yet today:
-  constants in patterns whose value is not a literal, or whose type is not
-  a primitive or `&str` (`Builder::const_value` in
-  `bluing-mir/src/thir/build/pat.rs`, which reads a literal from the
-  constant's body). `subset_patterns_later` holds the cases (`COMPUTED`,
-  `ORIGIN: Point`, `PAIR: (u8, u8)`, `i8::MIN` from `std`); they move to
-  `accept_*`/`reject_*` as they land.
-- For 7.3.2, port `rustc_mir_build/src/thir/pattern/const_to_pat.rs`:
-  evaluate the constant to a valtree (through `Queries`, from THIR
-  building, so cycles go through `thir_body` as rustc's), then build the
-  pattern from it. 7.3.3's structural-match checks need `PartialEq`
-  derived and its `StructuralPartialEq`, which Bluing's derives and `std`
-  do not have yet.
+- Constants in patterns (7.3.2) are rustc's `const_to_pat`
+  (`bluing-mir/src/thir/build/const_to_pat.rs`): a literal or evaluated
+  constant becomes a valtree (`interpret/valtrees.rs`), then a pattern.
+  THIR building evaluates through `Queries`, so cycles go through
+  `thir_body`. `valtree_to_pat` reports structs and tuples as not
+  supported yet: that is 7.3.3, which ports rustc's structural match
+  checks (`type_marked_structural`, `type_has_partial_eq_impl`; they need
+  `PartialEq` derived and its `StructuralPartialEq`, which Bluing's
+  derives and `std` do not have yet). `subset_patterns_later` holds the
+  cases (`ORIGIN: Point`, `PAIR: (u8, u8)`; `i8::MIN` waits for `std`).
 - Known differences left by 7.1 and 7.2, in DESIGN.md: trivial constants
   get MIR in Bluing (rustc's `trivial_const` gives none), E0732 is
   "unsupported", and E0282 points at the initializer where rustc points at

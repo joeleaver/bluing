@@ -156,19 +156,8 @@ impl Queries {
             return Err(NoMir::Erroneous);
         }
         self.thir.insert(owner, Progress::InProgress);
-        let body = &cx.bodies[&owner];
-        let scopes = crate::scope::scope_tree(body);
-        let env = BodyEnv::new(cx, owner);
-        let (thir, root, errors) = crate::thir::build_thir(
-            cx,
-            cx.bodies,
-            body,
-            &results,
-            &scopes,
-            &self.lints.scopes,
-            env.generics(),
-        );
-        self.diagnostics.extend(errors);
+        let scopes = crate::scope::scope_tree(&cx.bodies[&owner]);
+        let (thir, root) = crate::thir::build_thir(cx, self, owner, &results, &scopes);
         Ok(Rc::new(ThirBody { thir, root, scopes }))
     }
 

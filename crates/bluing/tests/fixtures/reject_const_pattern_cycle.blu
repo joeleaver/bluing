@@ -1,0 +1,8 @@
+// bluing: cycle
+// rustc: error
+// A constant whose own pattern is itself needs its value to build its
+// THIR (E0391).
+pub const A: u8 = match 3u8 {
+    A => 1,
+    _ => 2,
+};

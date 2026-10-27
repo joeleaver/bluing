@@ -266,12 +266,10 @@ fn ordered(value: &ConstValue, ty: &TyKind) -> Ordered {
         (ConstValue::Int(bits), _) => Ordered::Uint(*bits),
         (ConstValue::Char(c), _) => Ordered::Uint(u128::from(u32::from(*c))),
         (ConstValue::Bool(b), _) => Ordered::Uint(u128::from(*b)),
-        (ConstValue::Float(text), TyKind::Float(FloatTy::F32)) => {
-            Ordered::Float(f64::from(text.parse::<f32>().expect("a checked literal")))
+        (&ConstValue::Float(bits), TyKind::Float(FloatTy::F32)) => {
+            Ordered::Float(f32::from_bits(bits as u32).into())
         }
-        (ConstValue::Float(text), _) => {
-            Ordered::Float(text.parse::<f64>().expect("a checked literal"))
-        }
+        (&ConstValue::Float(bits), _) => Ordered::Float(f64::from_bits(bits as u64)),
         (other, _) => unreachable!("an ordered constant {other:?}"),
     }
 }

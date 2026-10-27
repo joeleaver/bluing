@@ -1,0 +1,87 @@
+// bluing: ok
+// rustc: ok
+// Constants in patterns are evaluated: computed values, strings, floats,
+// arrays and byte strings, range bounds, constants of traits for a known
+// type, and of generic impls whose value does not depend on the
+// parameters. Exhaustiveness sees their values.
+pub trait Tr {
+    const X: u8;
+}
+impl Tr for u8 {
+    const X: u8 = 1 + 2;
+}
+pub struct S<T>(pub T);
+impl<T> S<T> {
+    pub const C: u8 = 3 * 2;
+    pub fn f(x: u8) -> u8 {
+        match x {
+            Self::C => 1,
+            _ => 0,
+        }
+    }
+}
+pub const COMPUTED: u8 = 1 + 1;
+pub const LO: u8 = 2 + 3;
+pub const MAX: u8 = 254 + 1;
+pub const NEG: i8 = -100 - 28;
+pub const F: f64 = 1.0 / 4.0;
+pub const STR: &str = {
+    let s = "ab";
+    s
+};
+pub const ARR: [u8; 2] = [1, 2];
+pub const BYTES: &[u8] = b"hi";
+pub const YES: bool = !false;
+pub const LETTER: char = 'a';
+
+pub fn computed(x: u8) -> u8 {
+    match x {
+        COMPUTED => 1,
+        <u8 as Tr>::X => 2,
+        _ => 0,
+    }
+}
+
+// `0..MAX` and `MAX` cover every `u8`, so no `_` is needed.
+pub fn bounds(x: u8, y: i8) -> u8 {
+    let a = match x {
+        0..MAX => 1,
+        MAX => 2,
+    };
+    let b = match y {
+        NEG..=-1 => 1,
+        0.. => 2,
+    };
+    a + b
+}
+
+pub fn others(s: &str, f: f64, a: [u8; 2], b: &[u8], c: bool, d: char) -> u8 {
+    let mut n = 0;
+    if let STR = s {
+        n += 1;
+    }
+    if let F = f {
+        n += 1;
+    }
+    if let ARR = a {
+        n += 1;
+    }
+    if let BYTES = b {
+        n += 1;
+    }
+    match c {
+        YES => n += 1,
+        false => {}
+    }
+    if let LETTER | 'b'..='z' = d {
+        n += 1;
+    }
+    n
+}
+
+pub fn ranged(x: u8) -> u8 {
+    match x {
+        LO..=10 => 1,
+        _ => 0,
+    }
+}
