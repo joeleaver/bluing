@@ -38,7 +38,7 @@ impl Collector<'_> {
             items: Vec::new(),
             is_unsafe: it.unsafe_token().is_some(),
         });
-        self.lang(ctx, it, Some(DefId::Trait(id)));
+        self.library_attrs(ctx, it, Some(DefId::Trait(id)));
         let items = self.assoc_items(
             ctx,
             it.assoc_item_list(),
@@ -87,7 +87,7 @@ impl Collector<'_> {
             items: Vec::new(),
             is_unsafe: it.unsafe_token().is_some(),
         });
-        self.lang(ctx, it, None);
+        self.library_attrs(ctx, it, None);
         // Trait impl items take the trait's visibility. The parser reports a
         // qualifier on them itself, except in impls with attributes.
         let item_rule = if !is_trait_impl {
@@ -199,7 +199,7 @@ impl Collector<'_> {
             bounds,
             ty,
         });
-        self.lang(ctx, it, Some(DefId::TypeAlias(id)));
+        self.library_attrs(ctx, it, Some(DefId::TypeAlias(id)));
         Some(id)
     }
 
@@ -244,7 +244,7 @@ impl Collector<'_> {
             ty,
             body,
         });
-        self.lang(ctx, it, Some(DefId::Const(id)));
+        self.library_attrs(ctx, it, Some(DefId::Const(id)));
         Some(id)
     }
 
@@ -276,7 +276,7 @@ impl Collector<'_> {
             ty,
             body,
         });
-        self.lang(ctx, it, Some(DefId::Static(id)));
+        self.library_attrs(ctx, it, Some(DefId::Static(id)));
         Some(id)
     }
 }

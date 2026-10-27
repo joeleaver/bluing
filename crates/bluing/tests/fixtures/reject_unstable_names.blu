@@ -1,0 +1,7 @@
+// bluing: unsupported, unsupported
+// rustc: error
+// `StructuralPartialEq` is unstable (E0658): only `#[derive(PartialEq)]`
+// may name it.
+use std::marker::StructuralPartialEq as Structural;
+pub struct S;
+impl std::marker::StructuralPartialEq for S {}

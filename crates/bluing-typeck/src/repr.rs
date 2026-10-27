@@ -12,7 +12,8 @@ use bluing_hir::{CrateId, GenericOwner, ModuleId};
 use bluing_ty::ty::{AdtId, Ty, TyKind};
 use bluing_ty::{ConstEval, TyCx};
 
-use crate::facts::{BodyEnv, adt_field_owners, field_count};
+use crate::body_env::BodyEnv;
+use crate::facts::{adt_field_owners, field_count};
 
 pub fn check(cx: &mut TyCx<'_>, consts: &mut dyn ConstEval, crates: &[CrateId]) {
     let hir = cx.hir;

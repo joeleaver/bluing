@@ -130,6 +130,42 @@ impl Solver<'_, '_> {
         matches!(self.evaluate(predicate, 0), Eval::Holds)
     }
 
+    /// Whether `predicate` holds, as [`Solver::holds`]; `None` when it does
+    /// not only because the standard library does not implement its traits
+    /// for `str`, slices and function pointers yet (milestone 6), so
+    /// whether it holds in Rust is not known.
+    pub fn holds_unless_std_pending(&mut self, predicate: Predicate) -> Option<bool> {
+        self.evaluate_unless_std_pending(predicate, 0)
+    }
+
+    fn evaluate_unless_std_pending(&mut self, predicate: Predicate, depth: u32) -> Option<bool> {
+        let snapshot = self.infer.snapshot();
+        let predicate = self.resolve_predicate(predicate);
+        let holds = match self.select_predicate(predicate, depth) {
+            Selection::Selected(nested) => {
+                let mut holds = Some(true);
+                for nested in nested {
+                    match self.evaluate_unless_std_pending(nested, depth + 1) {
+                        Some(true) => {}
+                        Some(false) => {
+                            holds = Some(false);
+                            break;
+                        }
+                        None => holds = None,
+                    }
+                }
+                holds
+            }
+            Selection::Unsatisfied => match predicate {
+                Predicate::Trait(trait_ref) if self.std_impls_pending(trait_ref) => None,
+                _ => Some(false),
+            },
+            Selection::Ambiguous | Selection::Overflow => Some(false),
+        };
+        self.infer.rollback_to(snapshot);
+        holds
+    }
+
     /// Whether `predicate` could hold, changing nothing.
     fn evaluate(&mut self, predicate: Predicate, depth: u32) -> Eval {
         let snapshot = self.infer.snapshot();

@@ -188,8 +188,13 @@ source ─ parse ─ name resolution ─ type check (with region variables) ─ 
 - Until the standard library of milestone 6, a method or associated item not
   found on a primitive type or one of `std`'s types, and an unsatisfied
   bound of a `std` trait on `str`, a slice or a function pointer (which
-  `std` cannot implement traits for yet), are reported as not supported
-  yet, since the real library may have them.
+  `std` does not implement its traits for yet), are reported as not
+  supported yet, since the real library may have them. The exceptions,
+  brought forward for constants in patterns (milestone 4, step 7.3.3),
+  are `PartialEq` and `Eq` for `str` and slices (`cmp/slices.blu`, as
+  core writes them: slices element by element, `str` as its bytes); the
+  other comparisons (`PartialEq` between arrays and slices, `PartialOrd`,
+  `Ord`) and the rest of `str` and slices still wait for milestone 6.
 - Impls that Rust's core writes with macros (operators and comparisons for
   primitives, tuples, arrays, references) are generated as Bluing source by
   `bluing-std`'s build script, until Bluing has `macro_rules!`.
@@ -414,9 +419,7 @@ yet" rather than accepted unchecked.
     dereferences implicitly, and the struct or variant each pattern and
     struct literal names, for MIR building.
   - Not supported yet: patterns of generic types such as `Option` (3c);
-    constants of structs and tuples in patterns (milestone 4, step 7.3.3,
-    which checks their `PartialEq` impls; constants are evaluated since
-    step 7.3.2); associated constants of primitive types such as
+    associated constants of primitive types such as
     `i8::MIN` (the standard library, milestone 6). rustc's warnings
     (`unreachable_patterns`, `irrefutable_let_patterns`) are not reported.
 - **3c: generics and traits.** *(done)* Instantiating generic items with inference,
@@ -620,8 +623,7 @@ interpreting their MIR, and reports these from MIR passes. Constants and
 statics are evaluated now, and the known-panics lints run (steps 3 to 6
 of milestone 4, part 3). Constants in types and discriminants are
 evaluated when needed (step 7); constants in patterns that are not
-literals are evaluated (step 7.3.2); those of struct and tuple types are
-reported as not supported yet until step 7.3.3. Until code generation (its
+literals are evaluated (steps 7.3.2 and 7.3.3). Until code generation (its
 part 4), programs that rustc rejects only because code generation lays
 out a value too big for wasm32 (`let x: [u8; 1 << 31];` in a public
 function) are accepted.
@@ -1099,11 +1101,26 @@ In parts, each complete for what it covers:
             that fails to evaluate is reported once, at the constant.
             THIR's `ConstValue::Float` holds the type's bits. `i8::MIN`
             waits for the standard library (milestone 6).
-         3. **Structured constants**: tuples and ADTs (and references and
-            arrays holding them),
-            with rustc's structural match check, which needs
-            `StructuralPartialEq` (unstable to scripts) in `std` and
-            implemented by `derive(PartialEq)`.
+         3. *(done)* **Structured constants.** Structs, enums and tuples
+            match field by field (an enum's valtree starts with its
+            variant's index), with rustc's checks: a struct or enum must
+            implement `StructuralPartialEq` (`type_marked_structural`,
+            with no where clauses), which `#[derive(PartialEq)]` writes
+            before `PartialEq` (and `std` for `Option`, `Result` and
+            `Ordering`, which Rust derives); and the constant's type must
+            implement `PartialEq` (`type_has_partial_eq_impl`), both
+            "constant of non-structural type" errors. For that bound,
+            `std` now implements `PartialEq` and `Eq` for `str` and
+            slices (see "Files, crates and the standard library"); the
+            solver's `holds_unless_std_pending` tells when it waits for
+            impls `std` still lacks (function pointers), reported as not
+            supported yet.
+            `StructuralPartialEq` is unstable, rustc's stability check
+            ported for it: `std` marks items `#[unstable(feature =
+            "...")]` (`Hir::unstable`), and name resolution reports a
+            script's path or import naming one (E0658, `unsupported`),
+            except in a derive's expansion whose macro allows the feature
+            (`Hir::internal_unstable`, rustc's `allow_internal_unstable`).
 4. **Wasm codegen** for integer and struct code: layout, a stackifier for
    the control-flow graph, and the module writer.
 5. **Running scripts**: the host interface for running a script's `main`,

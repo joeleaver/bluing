@@ -9,6 +9,7 @@ mod paths;
 mod res;
 mod scope;
 mod signatures;
+mod stability;
 mod types;
 mod visibility;
 

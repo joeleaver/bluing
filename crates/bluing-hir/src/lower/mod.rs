@@ -33,6 +33,7 @@ pub const EXTENSION: &str = "blu";
 const LANG_ITEMS: &[&str] = &[
     "sized",
     "copy",
+    "structural_peq",
     "clone",
     "Option",
     "Some",
@@ -294,7 +295,7 @@ impl Collector<'_> {
             items: Vec::new(),
         });
         self.hir.modules[ctx.module].children.push(id);
-        self.lang(ctx, module, Some(DefId::Module(id)));
+        self.library_attrs(ctx, module, Some(DefId::Module(id)));
         if let Some(items) = items {
             let child = ModCtx {
                 module: id,
@@ -347,8 +348,10 @@ impl Collector<'_> {
         }
     }
 
-    /// Records the `#[lang = "..."]` attributes on an item.
-    fn lang(&mut self, ctx: &ModCtx<'_>, node: &impl HasAttrs, def: Option<DefId>) {
+    /// Records the attributes of library crates on an item: its
+    /// `#[lang = "..."]` and `#[unstable(...)]`.
+    fn library_attrs(&mut self, ctx: &ModCtx<'_>, node: &impl HasAttrs, def: Option<DefId>) {
+        self.stability(ctx, node, def);
         for attr in attrs::lang(node) {
             let (name, range) = match attr {
                 Ok(found) => found,
@@ -379,6 +382,32 @@ impl Collector<'_> {
                 Entry::Occupied(entry) => {
                     let message = format!("lang item `{}` is defined more than once", entry.key());
                     self.error(ctx.file, range, Code::Duplicate, message);
+                }
+            }
+        }
+    }
+}
+
+impl Collector<'_> {
+    /// Records the feature of an item marked `#[unstable(feature = "...")]`
+    /// (outside library crates the syntax check rejected the attribute).
+    fn stability(&mut self, ctx: &ModCtx<'_>, node: &impl HasAttrs, def: Option<DefId>) {
+        if !ctx.library {
+            return;
+        }
+        for feature in attrs::unstable(node) {
+            match (feature, def) {
+                (Ok(feature), Some(def)) => {
+                    self.hir.unstable.insert(def, feature);
+                }
+                (Ok(_), None) => {
+                    let range = range_of(node);
+                    let message = "`#[unstable]` is not allowed on this item";
+                    self.error(ctx.file, range, Code::Attribute, message);
+                }
+                (Err(range), _) => {
+                    let message = "`#[unstable]` needs a `feature = \"...\"`";
+                    self.error(ctx.file, range, Code::Attribute, message);
                 }
             }
         }

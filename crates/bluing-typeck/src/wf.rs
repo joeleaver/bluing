@@ -135,7 +135,7 @@ pub fn check_items(cx: &mut TyCx<'_>, consts: &mut dyn ConstEval, crates: &[blui
         }
         // Nothing could initialize it, nor be read from it (rustc's
         // `uninhabited_static`).
-        let mut env = crate::facts::BodyEnv::for_module(cx, s.module);
+        let mut env = crate::body_env::BodyEnv::for_module(cx, s.module);
         if env
             .layout_of(cx, consts, ty)
             .is_ok_and(|layout| layout.uninhabited)

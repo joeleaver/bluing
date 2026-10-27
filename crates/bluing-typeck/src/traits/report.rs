@@ -112,7 +112,7 @@ impl Solver<'_, '_> {
     /// Whether `trait_ref` is a trait of the standard library on a type the
     /// library cannot implement traits for yet: `str`, slices and function
     /// pointers (behind references), which need the library of milestone 6.
-    fn std_impls_pending(&mut self, trait_ref: TraitRef) -> bool {
+    pub(super) fn std_impls_pending(&mut self, trait_ref: TraitRef) -> bool {
         let hir = self.cx.hir;
         let krate = hir.modules[hir.traits[trait_ref.trait_id].module].krate;
         // `Sized`, `Copy` and `Clone` are complete for every type.

@@ -28,6 +28,13 @@ pub struct Hir {
     pub imports: Arena<Import>,
     /// Items marked `#[lang = "..."]` in library crates, by lang item name.
     pub lang_items: BTreeMap<Name, DefId>,
+    /// Items marked `#[unstable(feature = "...")]` in library crates, with
+    /// their feature: scripts may not name them (rustc's stability).
+    pub unstable: BTreeMap<DefId, Name>,
+    /// The unstable features the code of a generated file may use, as
+    /// rustc's `allow_internal_unstable` on the macro that wrote it:
+    /// `derive(PartialEq)` names `StructuralPartialEq`.
+    pub internal_unstable: BTreeMap<FileId, Vec<Name>>,
     /// The number of paths and lifetimes written in signatures; ids below
     /// these are valid.
     pub path_count: u32,

@@ -253,6 +253,7 @@ fn the_standard_library_is_clean_and_registers_lang_items() {
             "shr",
             "shr_assign",
             "sized",
+            "structural_peq",
             "sub",
             "sub_assign",
         ]

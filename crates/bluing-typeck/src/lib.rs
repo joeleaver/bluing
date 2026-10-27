@@ -13,6 +13,7 @@ mod adt;
 mod assoc;
 mod assoc_trait;
 mod autoderef;
+mod body_env;
 mod call;
 mod cast;
 mod coerce;
@@ -42,12 +43,14 @@ mod traits;
 mod unsafety;
 mod wf;
 
-pub use facts::{BodyEnv, adt_field_owners, body_context, container_module, field_count};
+pub use body_env::BodyEnv;
+pub use facts::{adt_field_owners, body_context, container_module, field_count};
 pub use infer::visit as visit_ty;
 pub use results::{
     Adjustment, AssocValue, AutoBorrow, AutoDeref, BindingMode, CastKind, DerefStep,
     PointerCoercion, Safety, TypeckResults,
 };
+pub use traits::lang_predicate;
 
 use bluing_hir::CrateId;
 use bluing_hir::body::{Body, BodyOwner};

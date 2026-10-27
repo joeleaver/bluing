@@ -227,7 +227,7 @@ impl MatchVisitor<'_, '_, '_> {
 }
 
 /// Whether `pat` or a pattern in it is [`PatKind::Error`].
-fn has_error(pat: &Pat) -> bool {
+pub(crate) fn has_error(pat: &Pat) -> bool {
     let mut found = matches!(pat.kind, PatKind::Error);
     for_each_subpattern(pat, |sub| found |= has_error(sub));
     found

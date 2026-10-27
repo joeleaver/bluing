@@ -27,6 +27,9 @@ impl<T: Copy> Copy for Option<T> {}
 
 use crate::cmp::{Eq, Ord, Ordering, PartialEq, PartialOrd};
 
+// What `#[derive(PartialEq)]` writes, as Rust's `Option` derives it.
+impl<T> crate::marker::StructuralPartialEq for Option<T> {}
+
 impl<T: PartialEq> PartialEq for Option<T> {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {

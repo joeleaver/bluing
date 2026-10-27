@@ -52,7 +52,12 @@ impl Generator<'_> {
         self.impl_(&copy, Some(&copy), "")
     }
 
+    /// `StructuralPartialEq`, which marks the type's equality as its
+    /// fields' (for constants in patterns), then `PartialEq`, as rustc's
+    /// derive writes them.
     pub fn partial_eq(&self) -> String {
+        let structural = format!("{}::marker::StructuralPartialEq", self.std);
+        let structural = self.impl_(&structural, None, "");
         let trait_path = format!("{}::cmp::PartialEq", self.std);
         let body = match &self.input.data {
             Data::Struct(fields) => {
@@ -71,7 +76,7 @@ impl Generator<'_> {
             }),
         };
         let method = format!("fn eq(&self, other: &Self) -> bool {{\n{body}\n}}");
-        self.impl_(&trait_path, Some(&trait_path), &method)
+        structural + &self.impl_(&trait_path, Some(&trait_path), &method)
     }
 
     pub fn eq(&self) -> String {

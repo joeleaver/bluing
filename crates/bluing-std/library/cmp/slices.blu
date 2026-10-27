@@ -1,0 +1,44 @@
+//! Equality of slices and strings, as Rust's core writes it in
+//! `slice/cmp.rs` and `str/traits.rs`: elements compared in order, and a
+//! string as its UTF-8 bytes.
+
+use crate::cmp::{Eq, PartialEq};
+
+impl<T, U> PartialEq<[U]> for [T]
+where
+    T: PartialEq<U>,
+{
+    fn eq(&self, other: &[U]) -> bool {
+        let mut a = self;
+        let mut b = other;
+        loop {
+            match (a, b) {
+                ([], []) => return true,
+                ([x, rest_a @ ..], [y, rest_b @ ..]) => {
+                    if *x != *y {
+                        return false;
+                    }
+                    a = rest_a;
+                    b = rest_b;
+                }
+                _ => return false,
+            }
+        }
+    }
+}
+
+impl<T: Eq> Eq for [T] {}
+
+impl PartialEq for str {
+    fn eq(&self, other: &str) -> bool {
+        as_bytes(self) == as_bytes(other)
+    }
+}
+
+impl Eq for str {}
+
+/// The UTF-8 bytes of `s` (core's `str::as_bytes`): a `str` is laid out
+/// as its bytes.
+fn as_bytes(s: &str) -> &[u8] {
+    unsafe { &*(s as *const str as *const [u8]) }
+}

@@ -80,7 +80,7 @@ impl Collector<'_> {
             fields,
             repr: super::attrs::repr(it),
         });
-        self.lang(ctx, it, Some(DefId::Struct(id)));
+        self.library_attrs(ctx, it, Some(DefId::Struct(id)));
         Some(id)
     }
 
@@ -144,7 +144,7 @@ impl Collector<'_> {
             variants: Vec::new(),
             repr: super::attrs::repr(it),
         });
-        self.lang(ctx, it, Some(DefId::Enum(id)));
+        self.library_attrs(ctx, it, Some(DefId::Enum(id)));
         for variant in it
             .variant_list()
             .into_iter()
@@ -172,7 +172,7 @@ impl Collector<'_> {
                 discriminant,
             });
             self.hir.enums[id].variants.push(variant_id);
-            self.lang(ctx, &variant, Some(DefId::Variant(variant_id)));
+            self.library_attrs(ctx, &variant, Some(DefId::Variant(variant_id)));
         }
         Some(id)
     }
@@ -256,7 +256,7 @@ impl Collector<'_> {
                 value: AstPtr::new(&body),
             }),
         });
-        self.lang(ctx, it, Some(DefId::Fn(id)));
+        self.library_attrs(ctx, it, Some(DefId::Fn(id)));
         Some(id)
     }
 

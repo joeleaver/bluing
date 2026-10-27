@@ -1,9 +1,10 @@
 // bluing: ok
 // rustc: ok
-// Constants in patterns are evaluated: computed values, strings, floats,
-// arrays and byte strings, range bounds, constants of traits for a known
-// type, and of generic impls whose value does not depend on the
-// parameters. Exhaustiveness sees their values.
+// Constants in patterns are evaluated: computed values, floats, strings,
+// arrays and slices, range bounds, constants of traits for a known type,
+// and of generic impls whose value does not depend on the parameters;
+// structs, enums and tuples whose `PartialEq` is derived match field by
+// field. Exhaustiveness sees their values.
 pub trait Tr {
     const X: u8;
 }
@@ -25,12 +26,7 @@ pub const LO: u8 = 2 + 3;
 pub const MAX: u8 = 254 + 1;
 pub const NEG: i8 = -100 - 28;
 pub const F: f64 = 1.0 / 4.0;
-pub const STR: &str = {
-    let s = "ab";
-    s
-};
 pub const ARR: [u8; 2] = [1, 2];
-pub const BYTES: &[u8] = b"hi";
 pub const YES: bool = !false;
 pub const LETTER: char = 'a';
 
@@ -55,18 +51,12 @@ pub fn bounds(x: u8, y: i8) -> u8 {
     a + b
 }
 
-pub fn others(s: &str, f: f64, a: [u8; 2], b: &[u8], c: bool, d: char) -> u8 {
+pub fn others(f: f64, a: [u8; 2], c: bool, d: char) -> u8 {
     let mut n = 0;
-    if let STR = s {
-        n += 1;
-    }
     if let F = f {
         n += 1;
     }
     if let ARR = a {
-        n += 1;
-    }
-    if let BYTES = b {
         n += 1;
     }
     match c {
@@ -84,4 +74,77 @@ pub fn ranged(x: u8) -> u8 {
         LO..=10 => 1,
         _ => 0,
     }
+}
+
+#[derive(PartialEq, Eq, Clone, Copy)]
+pub struct Point(pub u8, pub u8);
+pub const ORIGIN: Point = Point(0, 0);
+pub const PAIR: (u8, u8) = (1, 2);
+#[derive(PartialEq)]
+pub enum Shape {
+    Dot,
+    Line(u8),
+    Rect { w: u8, h: u8 },
+}
+pub const RECT: Shape = Shape::Rect { w: 1, h: 2 };
+pub const SOME: Option<u8> = Some(3);
+pub const NESTED: (Point, [Point; 1]) = (Point(1, 1), [Point(2, 2)]);
+#[derive(PartialEq)]
+pub struct Wrap<T>(pub T);
+pub const WRAPPED: Wrap<u8> = Wrap(7);
+
+pub fn structured(p: Point, t: (u8, u8), s: Shape, o: Option<u8>, n: (Point, [Point; 1])) -> u8 {
+    let a = match p {
+        ORIGIN => 1,
+        Point(_, _) => 2,
+    };
+    let b = match t {
+        PAIR => 1,
+        _ => 2,
+    };
+    let c = match s {
+        RECT => 1,
+        Shape::Dot | Shape::Line(_) | Shape::Rect { .. } => 2,
+    };
+    let d = match o {
+        SOME => 1,
+        None => 2,
+        Some(_) => 3,
+    };
+    let e = match n {
+        NESTED => 1,
+        _ => 2,
+    };
+    a + b + c + d + e
+}
+
+// `false` and `true` as constants cover `bool`.
+pub const NO: bool = false;
+pub fn covered(x: bool, w: Wrap<u8>) -> u8 {
+    let a = match x {
+        NO => 1,
+        YES => 2,
+    };
+    let b = match w {
+        WRAPPED => 1,
+        _ => 2,
+    };
+    a + b
+}
+
+pub const STR: &str = {
+    let s = "ab";
+    s
+};
+pub const BYTES: &[u8] = b"hi";
+pub fn unsized_constants(s: &str, b: &[u8]) -> u8 {
+    let a = match s {
+        STR => 1,
+        _ => 2,
+    };
+    let c = match b {
+        BYTES => 1,
+        _ => 2,
+    };
+    a + c
 }

@@ -1,27 +1,10 @@
-// bluing: not-yet-supported, not-yet-supported, not-yet-supported, macro-rules, not-yet-supported
+// bluing: not-yet-supported, macro-rules, not-yet-supported
 // rustc: ok
-// Constants of structs and tuples in patterns (milestone 4, step 7.3.3,
-// with rustc's structural match checks), `std`'s associated constants
-// (milestone 6) or macros are reported rather than checked.
+// `std`'s associated constants (milestone 6) or macros in patterns are
+// reported rather than checked.
 pub fn primitive_constant(x: i8) {
     match x {
         i8::MIN => {}
-        _ => {}
-    }
-}
-#[derive(PartialEq, Eq)]
-pub struct Point(pub u8);
-pub const ORIGIN: Point = Point(0);
-pub fn struct_constant(p: Point) {
-    match p {
-        ORIGIN => {}
-        _ => {}
-    }
-}
-pub const PAIR: (u8, u8) = (1, 2);
-pub fn tuple_constant(p: (u8, u8)) {
-    match p {
-        PAIR => {}
         _ => {}
     }
 }

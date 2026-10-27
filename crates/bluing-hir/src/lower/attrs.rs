@@ -2,7 +2,7 @@
 //! validated every attribute, so this only extracts their contents.
 
 use bluing_syntax::ra_ap_syntax::{
-    AstNode, NodeOrToken, SyntaxKind, TextRange,
+    AstNode, AstToken, NodeOrToken, SyntaxKind, TextRange,
     ast::{self, HasAttrs},
 };
 
@@ -69,6 +69,41 @@ pub(crate) fn lang(node: &impl HasAttrs) -> Vec<Result<(Name, TextRange), TextRa
             Some(value.map(|value| (Name::new(&value), range)).ok_or(range))
         })
         .collect()
+}
+
+/// The feature of every `#[unstable(feature = "...", ...)]` on `node`, or
+/// the range of one without a `feature = "..."`.
+pub(crate) fn unstable(node: &impl HasAttrs) -> Vec<Result<Name, TextRange>> {
+    let mut features = Vec::new();
+    for attr in node.attrs() {
+        let Some(ast::Meta::TokenTreeMeta(meta)) = attr.meta() else {
+            continue;
+        };
+        let is_unstable = meta
+            .path()
+            .and_then(|path| path.as_single_name_ref())
+            .is_some_and(|name| name.text() == "unstable");
+        let Some(tree) = meta.token_tree().filter(|_| is_unstable) else {
+            continue;
+        };
+        // `feature`, `=`, then the string.
+        let tokens: Vec<_> = (tree.syntax().children_with_tokens())
+            .filter_map(NodeOrToken::into_token)
+            .filter(|token| !token.kind().is_trivia())
+            .collect();
+        let feature = tokens.windows(3).find_map(|window| {
+            let [name, eq, value] = window else {
+                return None;
+            };
+            let found = name.text() == "feature"
+                && eq.kind() == SyntaxKind::EQ
+                && value.kind() == SyntaxKind::STRING;
+            found.then(|| ast::String::cast(value.clone()))?
+        });
+        let feature = feature.and_then(|string| string.value().ok().map(|v| Name::new(&v)));
+        features.push(feature.ok_or(attr.syntax().text_range()));
+    }
+    features
 }
 
 /// The `repr` hints on `node`.

@@ -5,15 +5,18 @@
 
 use bluing_base::{Code, Diagnostic, TextRange};
 use bluing_hir::body::{Expr as HirExpr, ExprId as HirExprId, Literal, PathExpr, UnaryOp};
+use bluing_hir::resolve::FieldOwner;
 use bluing_hir::resolve::Res;
 use bluing_hir::{ConstId, DefId};
+use bluing_ty::TraitRef;
 use bluing_ty::layout;
-use bluing_ty::ty::{FloatTy, Substs, Ty, TyKind};
+use bluing_ty::predicates::Predicate;
+use bluing_ty::ty::{AdtId, FloatTy, GenericArg, Substs, Ty, TyKind};
 use bluing_typeck::{AssocValue, BodyEnv};
 
 use super::Builder;
 use crate::interpret::{EvalError, Evaluator, ValTree};
-use crate::thir::{ConstValue, Pat, PatKind};
+use crate::thir::{ConstValue, FieldPat, Pat, PatKind};
 
 impl Builder<'_, '_> {
     /// The pattern a literal (or negated one) or path to a constant
@@ -46,9 +49,7 @@ impl Builder<'_, '_> {
     }
 
     /// Constant `id` for `substs`, evaluated (rustc's
-    /// `unevaluated_to_pat`). rustc then checks that its type implements
-    /// `PartialEq`, which only a struct or enum may not: those are not
-    /// supported yet ([`Builder::valtree_to_pat`]).
+    /// `unevaluated_to_pat`); then its type must implement `PartialEq`.
     fn unevaluated_to_pat(
         &mut self,
         id: ConstId,
@@ -60,7 +61,30 @@ impl Builder<'_, '_> {
         let at = (self.body.file, range);
         let valtree = Evaluator::with_env(self.cx, self.q, env).eval_const_valtree(id, substs, at);
         match valtree {
-            Ok(Ok(valtree)) => self.valtree_to_pat(ty, &valtree, range),
+            Ok(Ok(valtree)) => {
+                let kind = self.valtree_to_pat(ty, &valtree, range);
+                let pat = Pat { ty, range, kind };
+                if crate::thir::check_match::has_error(&pat) {
+                    return pat.kind;
+                }
+                match self.partial_eq_holds(ty) {
+                    Some(true) => pat.kind,
+                    Some(false) => {
+                        let message = format!(
+                            "constant of non-structural type `{}` in a pattern",
+                            self.display(ty)
+                        );
+                        self.error(range, Code::Pattern, message)
+                    }
+                    None => {
+                        let message = format!(
+                            "constants of type `{}` in patterns need its `PartialEq`, which the standard library of milestone 6 brings",
+                            self.display(ty)
+                        );
+                        self.error(range, Code::NotYetSupported, message)
+                    }
+                }
+            }
             Err(EvalError::TooGeneric) => {
                 let message = "constant pattern cannot depend on generic parameters";
                 self.error(range, Code::Pattern, message)
@@ -87,14 +111,41 @@ impl Builder<'_, '_> {
                 .map(|valtree| this.valtree_subpattern(element, valtree, range))
                 .collect()
         };
-        match *self.cx.interner.kind(ty) {
-            // Step 7.3.3 brings rustc's structural match checks.
-            TyKind::Adt(..) | TyKind::Tuple(_) => {
+        match self.cx.interner.kind(ty).clone() {
+            // Only a type whose `PartialEq` is derived compares as its
+            // fields do.
+            TyKind::Adt(..) if !self.type_marked_structural(ty) => {
                 let message = format!(
-                    "constants of type `{}` in patterns are not supported yet",
+                    "constant of non-structural type `{}` in a pattern",
                     self.display(ty)
                 );
-                self.error(range, Code::NotYetSupported, message)
+                self.error(range, Code::Pattern, message)
+            }
+            TyKind::Adt(AdtId::Enum(id), substs) => {
+                let (index, fields) = valtree.to_branch().split_first().expect("a variant index");
+                let variant = self.cx.hir.enums[id].variants[index.to_leaf() as usize];
+                let owner = FieldOwner::Variant(variant);
+                PatKind::Variant {
+                    variant,
+                    substs,
+                    subpatterns: self.field_pats(owner, substs, fields, range),
+                }
+            }
+            TyKind::Adt(AdtId::Struct(id), substs) => {
+                let owner = FieldOwner::Struct(id);
+                PatKind::Leaf {
+                    subpatterns: self.field_pats(owner, substs, valtree.to_branch(), range),
+                }
+            }
+            TyKind::Tuple(list) => {
+                let tys = self.cx.interner.tys(list).to_vec();
+                let subpatterns = (tys.into_iter().zip(valtree.to_branch()).enumerate())
+                    .map(|(field, (ty, valtree))| FieldPat {
+                        field,
+                        pattern: self.valtree_subpattern(ty, valtree, range),
+                    })
+                    .collect();
+                PatKind::Leaf { subpatterns }
             }
             TyKind::Slice(element) => PatKind::Slice {
                 prefix: elements(self, element),
@@ -153,6 +204,52 @@ impl Builder<'_, '_> {
                 self.error(range, Code::Pattern, message)
             }
         }
+    }
+
+    /// The patterns of the fields of `owner` for `substs`, whose values
+    /// are `fields`.
+    fn field_pats(
+        &mut self,
+        owner: FieldOwner,
+        substs: Substs,
+        fields: &[ValTree],
+        range: TextRange,
+    ) -> Vec<FieldPat> {
+        let mut env = BodyEnv::new(self.cx, self.owner);
+        (fields.iter().enumerate())
+            .map(|(field, valtree)| {
+                let ty = env.field_ty(self.cx, self.q, owner, field, substs);
+                FieldPat {
+                    field,
+                    pattern: self.valtree_subpattern(ty, valtree, range),
+                }
+            })
+            .collect()
+    }
+
+    /// Whether the struct or enum `ty` implements `StructuralPartialEq`,
+    /// which `#[derive(PartialEq)]` writes (rustc's
+    /// `has_structural_eq_impl`, with no where clauses).
+    fn type_marked_structural(&mut self, ty: Ty) -> bool {
+        let lang = bluing_typeck::lang_predicate(self.cx, ty, "structural_peq");
+        let predicate = lang.expect("the standard library defines `StructuralPartialEq`");
+        let module = BodyEnv::new(self.cx, self.owner).module();
+        BodyEnv::for_module(self.cx, module).holds(self.cx, self.q, predicate)
+    }
+
+    /// Whether `ty: PartialEq<ty>` holds with the body's where clauses
+    /// (rustc's `type_has_partial_eq_impl`); `None` when that waits for
+    /// the standard library's impls (for function pointers).
+    fn partial_eq_holds(&mut self, ty: Ty) -> Option<bool> {
+        let trait_id =
+            (self.cx.lang_trait("eq")).expect("the standard library defines `PartialEq`");
+        let substs = self
+            .cx
+            .interner
+            .substs(vec![GenericArg::Ty(ty), GenericArg::Ty(ty)]);
+        let predicate = Predicate::Trait(TraitRef { trait_id, substs });
+        let mut env = BodyEnv::new(self.cx, self.owner);
+        env.holds_unless_std_pending(self.cx, self.q, predicate)
     }
 
     fn valtree_subpattern(&mut self, ty: Ty, valtree: &ValTree, range: TextRange) -> Pat {

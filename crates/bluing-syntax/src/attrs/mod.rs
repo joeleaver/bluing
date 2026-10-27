@@ -152,6 +152,8 @@ fn check_meta(
         }
         "repr" => &[Shape::List],
         "lang" if options.library => &[Shape::KeyValue],
+        // rustc's stability attribute, for items scripts may not name.
+        "unstable" if options.library => &[Shape::List],
         "path" => {
             return sink.error(
                 range,

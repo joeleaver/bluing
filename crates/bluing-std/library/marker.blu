@@ -32,3 +32,10 @@ impl Copy for f64 {}
 impl<T: ?Sized> Copy for &T {}
 impl<T: ?Sized> Copy for *const T {}
 impl<T: ?Sized> Copy for *mut T {}
+
+/// Types whose `PartialEq` compares their fields, as `#[derive(PartialEq)]`
+/// writes it, so a constant of the type can be a pattern. The derive
+/// implements it; scripts cannot name it.
+#[lang = "structural_peq"]
+#[unstable(feature = "structural_match", issue = "31434")]
+pub trait StructuralPartialEq {}

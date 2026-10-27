@@ -1,7 +1,8 @@
 // Constants in patterns are matched by their evaluated values: integers,
-// floats, strings, arrays and byte strings, also as range bounds and
-// through traits.
-// mir: f, g, h
+// floats, strings, arrays and slices, also as range bounds and through
+// traits, and structs, enums and tuples (with derived `PartialEq`) field
+// by field.
+// mir: f, g, h, i
 pub trait Tr {
     const X: u8;
 }
@@ -10,12 +11,18 @@ impl Tr for u8 {
 }
 pub const LO: u8 = 2 + 3;
 pub const F: f64 = 1.0 / 4.0;
-pub const STR: &str = {
-    let s = "ab";
-    s
-};
 pub const ARR: [u8; 2] = [1, 2];
-pub const BYTES: &[u8] = b"hi";
+#[derive(PartialEq)]
+pub struct Point(pub u8, pub u8);
+pub const ORIGIN: Point = Point(0, 0);
+#[derive(PartialEq)]
+pub enum Shape {
+    Dot,
+    Line(u8),
+    Rect { w: u8, h: u8 },
+}
+pub const RECT: Shape = Shape::Rect { w: 1, h: 2 };
+pub const PAIR: (u8, Option<u8>) = (1, Some(2));
 pub fn f(x: u8, y: f64) -> u8 {
     match x {
         <u8 as Tr>::X => 1,
@@ -26,18 +33,33 @@ pub fn f(x: u8, y: f64) -> u8 {
         },
     }
 }
-pub fn g(s: &str, a: [u8; 2]) -> u8 {
-    match s {
-        STR => 1,
-        _ => match a {
-            ARR => 2,
-            _ => 3,
+pub fn g(a: [u8; 2], p: Point) -> u8 {
+    match a {
+        ARR => 1,
+        _ => match p {
+            ORIGIN => 2,
+            Point(..) => 3,
         },
     }
 }
-pub fn h(b: &[u8]) -> u8 {
-    match b {
-        BYTES => 1,
-        _ => 0,
+pub fn h(s: Shape, t: (u8, Option<u8>)) -> u8 {
+    match s {
+        RECT => 1,
+        Shape::Line(_) => 2,
+        _ => match t {
+            PAIR => 3,
+            _ => 4,
+        },
+    }
+}
+pub const STR: &str = "ab";
+pub const BYTES: &[u8] = b"hi";
+pub fn i(s: &str, b: &[u8]) -> u8 {
+    match s {
+        STR => 1,
+        _ => match b {
+            BYTES => 2,
+            _ => 3,
+        },
     }
 }

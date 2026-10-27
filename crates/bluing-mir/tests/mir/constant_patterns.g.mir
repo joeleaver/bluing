@@ -1,23 +1,20 @@
-fn g(_1: &str, _2: [u8; 2]) -> u8 {
-    debug s => _1;
-    debug a => _2;
+fn g(_1: [u8; 2], _2: Point) -> u8 {
+    debug a => _1;
+    debug p => _2;
     let mut _0: u8;
-    let mut _3: &str;
-    let mut _4: bool;
 
     bb0: {
         PlaceMention(_1);
-        _3 = &(*_1);
-        _4 = <str as PartialEq>::eq(copy _3, const "ab") -> [return: bb4, unwind: bb16];
+        switchInt(copy _1[0 of 2]) -> [1: bb2, otherwise: bb1];
     }
 
     bb1: {
         PlaceMention(_2);
-        switchInt(copy _2[0 of 2]) -> [1: bb8, otherwise: bb7];
+        switchInt(copy (_2.0: u8)) -> [0: bb9, otherwise: bb8];
     }
 
     bb2: {
-        falseEdge -> [real: bb6, imaginary: bb1];
+        switchInt(copy _1[1 of 2]) -> [2: bb4, otherwise: bb3];
     }
 
     bb3: {
@@ -25,59 +22,59 @@ fn g(_1: &str, _2: [u8; 2]) -> u8 {
     }
 
     bb4: {
-        switchInt(move _4) -> [0: bb1, otherwise: bb2];
+        falseEdge -> [real: bb7, imaginary: bb1];
     }
 
     bb5: {
+        goto -> bb3;
+    }
+
+    bb6: {
         FakeRead(ForMatchedPlace(None), _1);
         unreachable;
     }
 
-    bb6: {
-        _0 = const 1_u8;
-        goto -> bb15;
-    }
-
     bb7: {
-        _0 = const 3_u8;
-        goto -> bb14;
+        _0 = const 1_u8;
+        goto -> bb16;
     }
 
     bb8: {
-        switchInt(copy _2[1 of 2]) -> [2: bb10, otherwise: bb9];
+        _0 = const 3_u8;
+        goto -> bb15;
     }
 
     bb9: {
-        goto -> bb7;
+        switchInt(copy (_2.1: u8)) -> [0: bb11, otherwise: bb10];
     }
 
     bb10: {
-        falseEdge -> [real: bb13, imaginary: bb7];
+        goto -> bb8;
     }
 
     bb11: {
-        goto -> bb9;
+        falseEdge -> [real: bb14, imaginary: bb8];
     }
 
     bb12: {
+        goto -> bb10;
+    }
+
+    bb13: {
         FakeRead(ForMatchedPlace(None), _2);
         unreachable;
     }
 
-    bb13: {
-        _0 = const 2_u8;
-        goto -> bb14;
-    }
-
     bb14: {
+        _0 = const 2_u8;
         goto -> bb15;
     }
 
     bb15: {
-        return;
+        goto -> bb16;
     }
 
-    bb16 (cleanup): {
-        resume;
+    bb16: {
+        return;
     }
 }

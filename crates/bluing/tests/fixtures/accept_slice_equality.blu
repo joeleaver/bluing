@@ -1,0 +1,18 @@
+// bluing: ok
+// rustc: ok
+// `str` and slices implement `PartialEq` and `Eq`: strings compare as
+// their bytes, slices element by element, also of different element
+// types that compare.
+#[derive(PartialEq, Eq)]
+pub struct Id(pub u8);
+pub fn strings(a: &str, b: &str) -> bool {
+    a == b && a != "x"
+}
+pub fn slices(a: &[u8], b: &[u8], c: &[Id], d: &[Id]) -> bool {
+    a == b && c != d
+}
+pub fn total<T: Eq + ?Sized>(_: &T) {}
+pub fn bounds(s: &str, b: &[Id]) {
+    total(s);
+    total(b);
+}

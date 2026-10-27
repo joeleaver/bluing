@@ -187,6 +187,11 @@ impl Collector<'_> {
             let path = self.files.get(ctx.file).path.clone();
             let path = crate::VfsPath::new(format!("{path}#derive({name})"));
             let file = self.load_with_origin(path, text, ctx.options, Some(origin));
+            let features = internal_unstable(name.as_str());
+            if !features.is_empty() {
+                let features = features.iter().map(|&feature| Name::new(feature)).collect();
+                self.hir.internal_unstable.insert(file, features);
+            }
             let expansion = ModCtx {
                 module: ctx.module,
                 file,
@@ -284,5 +289,15 @@ impl Collector<'_> {
             let message = "`#[default]` may only be used in an enum that derives `Default`";
             self.error(ctx.file, *range, Code::Attribute, message);
         }
+    }
+}
+
+/// The unstable features the code a derive writes uses (rustc's
+/// `allow_internal_unstable` on the derive): `derive(PartialEq)` names
+/// `StructuralPartialEq`.
+fn internal_unstable(derive: &str) -> &'static [&'static str] {
+    match derive {
+        "PartialEq" => &["structural_match"],
+        _ => &[],
     }
 }

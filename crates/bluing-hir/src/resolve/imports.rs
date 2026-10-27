@@ -180,6 +180,14 @@ impl Resolver<'_> {
             self.error(import.file, *target_range, Code::Private, message);
             return Step::Failed;
         }
+        for (_, binding) in &accessible {
+            if let ScopeDef::Def(def) = binding.def
+                && let Some(error) =
+                    (self.env()).check_stability(import.module, import.file, *target_range, def)
+            {
+                self.diagnostics.push(error);
+            }
+        }
         Step::Found(accessible)
     }
 
@@ -289,6 +297,11 @@ impl Resolver<'_> {
                 let message = format!("`{name}` is private");
                 self.error(import.file, *range, Code::Private, message);
                 return Step::Failed;
+            }
+            if let ScopeDef::Def(def) = binding.def
+                && let Some(error) = self.env().check_stability(module, import.file, *range, def)
+            {
+                self.diagnostics.push(error);
             }
             current = match binding.def {
                 ScopeDef::Def(def) => def,

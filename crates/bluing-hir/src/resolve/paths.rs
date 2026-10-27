@@ -93,6 +93,7 @@ impl TypeResolver<'_, '_> {
                                 let message = format!("`{}` is private", segment.name);
                                 self.error(scope.file, segment.range, Code::Private, message);
                             }
+                            self.check_stability(scope, segment.range, binding.def.res());
                             binding.def.res()
                         }
                         Lookup::NotFound => {
@@ -152,6 +153,19 @@ impl TypeResolver<'_, '_> {
 
     /// Resolves the first segment of a plain path. Returns `None` after
     /// reporting an error.
+    /// Reports naming an unstable item ([`NameEnv::check_stability`]).
+    ///
+    /// [`NameEnv::check_stability`]: super::NameEnv::check_stability
+    fn check_stability(&mut self, scope: &LexScope<'_>, range: bluing_base::TextRange, res: Res) {
+        if let Res::Def(def) = res
+            && let Some(error) = self
+                .env
+                .check_stability(scope.module, scope.file, range, def)
+        {
+            self.diagnostics.push(error);
+        }
+    }
+
     fn first_segment(&mut self, scope: &LexScope<'_>, path: &Path, expect: Expect) -> Option<Res> {
         let segment = &path.segments[0];
         let single = path.segments.len() == 1;
@@ -163,7 +177,10 @@ impl TypeResolver<'_, '_> {
             Namespace::Types
         };
         match self.lexical(scope, &segment.name, ns) {
-            Lookup::Found(res) => Some(self.in_anon_const(scope, segment, res)),
+            Lookup::Found(res) => {
+                self.check_stability(scope, segment.range, res);
+                Some(self.in_anon_const(scope, segment, res))
+            }
             Lookup::NotFound => {
                 let fallback = match (single, expect, ns) {
                     // A single name can also be a constant argument: any
