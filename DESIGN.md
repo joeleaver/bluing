@@ -1127,24 +1127,75 @@ In parts, each complete for what it covers:
    are ports of rustc, checked against rustc's output; steps 3 to 5 are
    Bluing's own (rustc lowers through LLVM) and are checked by running.
    1. **Reachability and the collector**, rustc's analyses before code
-      generation:
-      - Which items a crate exports (`rustc_passes/src/reachable.rs`), and
-        the monomorphization collector (`rustc_monomorphize/src/collector.rs`,
-        lazy strategy): roots are the reachable non-generic functions and
-        statics (a library, as the oracle compiles) or the entry function;
-        from them every function instance used (resolved with
-        `Instance::resolve` at concrete types), static and constant
-        allocation it points to, and the items only mentioned, as rustc
-        walks them.
-      - Mono-time constant evaluation: each collected instance's required
-        and mentioned constants with its generic arguments ("erroneous
-        constant encountered" where they fail), and the known-panics lint
-        on the promoted constants of reachable generic and `#[inline]`
-        functions, which replaces today's "not supported yet" for them.
-      - Types too big for wasm32, reported where rustc's code generation
-        lays out each instance's locals.
-      - `crates/bluing-mir/tests/mono` compares the collected items with
-        rustc's `-Zprint-mono-items=yes`.
+      generation, in three parts, each a commit (decided on 2026-10-27):
+      1. *(done)* **Effective visibilities and the reachable set.**
+         Which items other crates can name or reach, and from them the
+         items a library exports, as rustc computes them when it compiles
+         a library (Bluing compiles a script as one, as the oracle does):
+         - Effective visibilities (`bluing_hir::effective_vis`, rustc's
+           `middle::privacy` table): each definition's visibility at the
+           `Direct`, `Reexported`, `Reachable` and
+           `ReachableThroughImplTrait` levels, for definitions, fields,
+           constructors, impls and imports (`VisDef`). Name resolution's
+           part (`effective_vis/resolve.rs`, rustc_resolve's
+           `effective_visibilities.rs`) walks the module tree, enums and
+           traits to a fixed point, following each binding's re-export
+           chain, for which the resolver now records what each single
+           import resolved to and what each glob imports from. The type
+           level (`bluing_ty::privacy`, rustc_privacy's `EmbargoVisitor`)
+           raises what reachable items' interfaces name (generics,
+           bounds, types, an impl's trait, signatures of function item
+           types, the traits of projections) to `Reachable`, as far as
+           its own visibility allows, makes an impl as visible as the
+           outermost definitions of its type and trait, and checks
+           again, through a queue, what a change affects. Two
+           differences, which only change the effective visibilities of
+           imports themselves (no exported item): a re-export chain
+           through a single-segment `use name;` found lexically ends
+           there, and of ambiguous glob imports of a name only the first
+           is followed (rustc also raises the most visible one).
+           `crates/bluing-typeck/tests/effective_vis` compares them with
+           rustc's `#[rustc_effective_visibility]`
+           (`rustc-effective-vis.py`).
+         - The reachable set (`bluing-mir/src/mono/reachable.rs`, rustc's
+           `reachable.rs`): what is public at
+           `ReachableThroughImplTrait`, the items of trait impls other
+           crates cannot see and a local trait's provided methods, then
+           what the bodies of generic, `#[inline]` and `const` functions,
+           provided methods and associated constants name (paths, method
+           calls, the anonymous constants in them), and what constants'
+           and statics' values point to. `cross_crate_inlinable` is
+           rustc's without optimizations: constructors and functions
+           marked `#[inline]` or `#[inline(always)]` (the HIR records the
+           first well-formed `#[inline]`, which rustc keeps).
+           `Reachability` answers `is_reachable_non_generic` (the
+           collector's roots) and `should_encode_mir`.
+         - The known-panics lint on the constants promoted out of a
+           function whose MIR rustc encodes (reachable and generic or
+           `#[inline]`) is reported as rustc reports it
+           (`reject_known_panics_promoted_reachable`); where only code
+           generation's evaluation decides, it stays not supported yet
+           until the collector (`subset_known_panics_promoted`).
+      2. **Instances and the collector**
+         (`rustc_monomorphize/src/collector.rs`, lazy strategy): roots are
+         the reachable non-generic functions and statics (a library, as
+         the oracle compiles); from them every function instance used
+         (resolved with `Instance::resolve` at concrete types: impl
+         methods and trait defaults), static and constant allocation it
+         points to, as rustc walks them (blocks reachable once
+         monomorphized, `mono_reachable`), and the items only mentioned
+         (rustc's `MentionedItems` pass). `std` is compiled with the
+         script, so its functions are collected like the script's, and
+         their bodies (trusted, as now) are type checked and built when
+         first needed. Mono-time constant evaluation: each collected
+         instance's required and mentioned constants with its generic
+         arguments ("erroneous constant encountered" where they fail),
+         and the known-panics lint on the promoted constants they make.
+         `crates/bluing-mir/tests/mono` compares the script's collected
+         items with rustc's `-Zprint-mono-items=yes` (`std`'s are
+         rustc's upstream crate, which shares its own instances).
+      3. **Types too big for wasm32**, reported where rustc's code
+         generation lays out each collected instance's locals.
    2. **Function ABI and the module writer**:
       - rustc's `FnAbi` for the Rust ABI on wasm32
         (`rustc_target/src/callconv/`): scalars and scalar pairs passed

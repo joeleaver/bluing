@@ -18,6 +18,7 @@ pub mod layout;
 pub mod lower;
 mod params;
 pub mod predicates;
+pub mod privacy;
 pub mod ty;
 pub mod variance;
 

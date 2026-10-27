@@ -82,6 +82,7 @@ impl Resolver<'_> {
                         }
                     };
                     let vis = self.import_vis[id];
+                    self.out.glob_sources.insert(id, source);
                     self.glob_links.push(GlobLink {
                         importing: import.module,
                         source,
@@ -361,6 +362,7 @@ impl Resolver<'_> {
         let mut duplicate = false;
         for (ns, target) in found {
             too_wide |= !target.vis.is_at_least(vis, self.hir);
+            self.out.import_sources.insert((id, ns), target);
             let binding = Binding {
                 def: target.def,
                 vis,

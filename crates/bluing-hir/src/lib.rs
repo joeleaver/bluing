@@ -7,6 +7,7 @@
 
 pub mod body;
 mod crate_graph;
+pub mod effective_vis;
 mod files;
 pub mod hir;
 mod ids;

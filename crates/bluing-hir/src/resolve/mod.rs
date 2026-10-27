@@ -18,6 +18,7 @@ pub use scope::{Binding, BindingSource, ModuleScope, NameBindings, Namespace, Sc
 pub use visibility::Visibility;
 
 pub(crate) use env::{Lookup, NameEnv};
+pub(crate) use imports::GlobSource;
 pub use signatures::SigScope;
 pub(crate) use signatures::{container_scope, scope, sig_scope};
 pub use types::{AnonConstRules, ScopeOrigin};
@@ -52,6 +53,13 @@ pub struct Resolutions {
     pub field_visibilities: BTreeMap<FieldOwner, Vec<Visibility>>,
     /// The standard prelude module of each script crate.
     pub preludes: ArenaMap<CrateId, ModuleId>,
+    /// The visibility of each import.
+    pub import_visibilities: ArenaMap<ImportId, Visibility>,
+    /// The binding each single import re-exports, in each namespace it
+    /// binds: the next link of a re-export chain.
+    pub(crate) import_sources: BTreeMap<(ImportId, Namespace), Binding>,
+    /// What each resolved glob import imports from.
+    pub(crate) glob_sources: BTreeMap<ImportId, imports::GlobSource>,
     paths: Vec<Option<PathRes>>,
     lifetimes: Vec<Option<LifetimeRes>>,
     /// The anonymous constants in signatures, for body lowering.
@@ -95,6 +103,7 @@ pub(crate) fn resolve(
     resolver.check_duplicates();
     resolver.resolve_imports();
     resolver.resolve_signatures();
+    resolver.out.import_visibilities = std::mem::take(&mut resolver.import_vis);
     (resolver.out, resolver.diagnostics)
 }
 

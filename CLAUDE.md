@@ -28,8 +28,9 @@ the interpreter (`bluing-mir/src/interpret/`); promotion
 (`transform/`); runtime MIR with drop elaboration (`transform/runtime/`,
 `transform/elaborate/`); the known-panics lint (`known_panics/`); and
 step 7, constants evaluated where types, discriminants and patterns need
-them. **Next is part 4, wasm codegen** (see "Starting part 4" below and
-"Milestone 4" in DESIGN.md). What is not supported yet is listed in
+them. Part 4, wasm codegen, is split into five steps in DESIGN.md; step
+1.1 (effective visibilities and the reachable set) is done. **Next is step
+1.2, instances and the collector** (see "Part 4 (wasm codegen)" below). What is not supported yet is listed in
 DESIGN.md and pinned by `subset_*` fixtures. Lints are diagnostics with a `bluing_base::lint::Lint`, whose levels
 `bluing_hir::lint` applies last ("Lints and attributes" in DESIGN.md);
 attribute checks are `bluing-syntax/src/attrs/`. The trait solver is `crates/bluing-typeck/src/traits/`; operators
@@ -112,35 +113,41 @@ generate impl source in
   `let` binding, and a constant whose pattern needs itself is E0391
   "building THIR for" (rustc: "checking if `A` is a trivial const").
 
-### Starting part 4 (wasm codegen)
+### Part 4 (wasm codegen)
 
-- DESIGN.md gives part 4 two lines ("layout, a stackifier for the
-  control-flow graph, and the module writer") and part 5 the running of
-  scripts. Before writing code, propose how part 4 splits into steps
-  (as part 3 and step 7.3 were split), record it in DESIGN.md and wait
-  for the user's go-ahead: it is a roadmap-level decision.
+- The split is decided (DESIGN.md, "Milestone 4", part 4): 1. the
+  analyses before codegen, in three commits (1.1 effective visibilities
+  and the reachable set, done; 1.2 instances and the collector; 1.3 types
+  too big for wasm32); 2. ABI and the module writer; 3. the stackifier;
+  4. lowering scalars, calls and control flow, with a run harness; 5.
+  lowering memory and aggregates. `wasmparser` (validation) and `wasmi`
+  (running) may be added as dev-dependencies only; the compiler writes
+  modules itself. Drop glue waits for `Drop` (milestone 6).
+- Effective visibilities are `bluing_hir::effective_vis` (resolution's
+  part) and `bluing_ty::privacy` (rustc_privacy's `EmbargoVisitor`),
+  keyed by `VisDef` (definitions, fields, constructors, impls, imports);
+  `crates/bluing-typeck/tests/effective_vis` compares them with rustc's
+  `#[rustc_effective_visibility]` (`rustc-effective-vis.py`). The
+  reachable set and `Reachability` (`is_reachable_non_generic`,
+  `encodes_mir`) are `bluing-mir/src/mono/`; the driver computes them
+  after evaluation, before the promoted-constant lint.
+- Step 1.2 ports `rustc_monomorphize/src/collector.rs`; the rustc source
+  is at the commit below, with `-Zprint-mono-items=yes` (with
+  `--emit=obj`) as the oracle for which items are collected (compare the
+  script's items only: `std` is rustc's upstream crate). `std`'s bodies
+  are not type checked or built today (`Queries` only builds the checked
+  crates'); the collector needs them, trusted. Once it knows what code
+  generation evaluates, `subset_known_panics_promoted` can move.
 - Codegen starts from runtime MIR: what `transform/runtime_mir` gives
   after the known-panics lint (the driver, `crates/bluing/src/lib.rs`,
   builds it for a crate without errors). Under `panic=abort` it has no
   unwind edges in functions (`AbortUnwindingCalls`). Values live in wasm
   linear memory; layouts are `bluing-ty/src/layout/` (wasm32's, as
-  `rustc_abi`).
-- What part 3 left for code generation, each written in DESIGN.md:
-  knowing which functions are reachable (rustc's monomorphization
-  collector, `rustc_monomorphize/src/collector.rs`), which decides types
-  too big for wasm32 (reported where codegen lays out places; Bluing
-  accepts them until then) and the known-panics lint on promoted constants
-  of reachable generic and `#[inline]` functions (reported as not
-  supported yet until then); drop glue (the drop of an array's elements
-  through a slice loop is ported but unreachable); and intrinsics, `std`
-  functions marked `#[lang]` without a body (so far `panic`).
-- The analyses before codegen (the collector, mono-time constant
-  evaluation of required constants) are ports of rustc, like part 3.
-  Lowering MIR to wasm is Bluing's own (rustc lowers through LLVM), so
-  its correctness is checked by running: part 5's fixtures run under both
-  compilers and compare output. DESIGN.md says the compiler writes the
-  module itself, with no linker step; ask before adding crates (an
-  encoder, a validator or a runtime for tests).
+  `rustc_abi`). A panic (the `panic` intrinsic, a failed assertion)
+  aborts with wasm's `unreachable`, as rustc's `panic=abort` does there;
+  `std` has none of rustc's panic lang items for assertions.
+- Lowering MIR to wasm is Bluing's own (rustc lowers through LLVM), so
+  its correctness is checked by running, from step 4 on.
 
 ## How the compiler fits together
 

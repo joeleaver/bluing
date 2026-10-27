@@ -10,11 +10,13 @@
 //! The standard library is embedded; hosts only supply the script's files.
 
 use bluing_base::Diagnostic;
+use bluing_hir::BodyOwner;
 use bluing_hir::hir::Loc;
 use bluing_hir::{CrateData, CrateGraph, CrateKind, Files, Layered, Name};
 use bluing_mir::Queries;
 use bluing_mir::interpret::Evaluator;
 use bluing_mir::mir::assert_valid;
+use bluing_mir::mono::Reachability;
 
 pub use bluing_hir::{MemoryProvider, MissingCrateRoot, SourceProvider, VfsPath};
 
@@ -107,13 +109,22 @@ pub fn check(
             runtime.push((*owner, body, promoted));
         }
         // The known-panics lint on every body, then on the constants
-        // promoted out of them, which may need what it evaluated.
+        // promoted out of them, which may need what it evaluated, and
+        // depends on which functions' MIR is encoded for other crates.
         for (owner, body, _) in &runtime {
             let found = bluing_mir::known_panics::lint_body(&mut evaluator, *owner, body);
             evaluator.q.diagnostics.extend(found);
         }
+        let reachability: Vec<Reachability> = (crates.iter())
+            .map(|&krate| Reachability::compute(&mut evaluator, krate))
+            .collect();
         for (owner, _, promoted) in &runtime {
-            let found = bluing_mir::known_panics::lint_promoted(&mut evaluator, *owner, promoted);
+            let encoded = match *owner {
+                BodyOwner::Fn(id) => reachability.iter().any(|r| r.encodes_mir(evaluator.cx, id)),
+                _ => false,
+            };
+            let found =
+                bluing_mir::known_panics::lint_promoted(&mut evaluator, *owner, promoted, encoded);
             evaluator.q.diagnostics.extend(found);
         }
         for ((owner, mir), (_, body, runtime_promoted)) in promoted.iter().zip(&runtime) {

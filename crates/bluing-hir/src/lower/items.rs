@@ -251,6 +251,7 @@ impl Collector<'_> {
             is_const: it.const_token().is_some(),
             is_async: it.async_token().is_some(),
             is_unsafe: it.unsafe_token().is_some(),
+            inline: super::attrs::inline(it),
             body: body.map(|body| InFile {
                 file,
                 value: AstPtr::new(&body),

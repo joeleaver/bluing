@@ -66,16 +66,20 @@ pub fn lint_body(ev: &mut Evaluator<'_, '_>, owner: BodyOwner, body: &Body) -> V
 /// `owner`'s body. rustc makes it (and lints it) where something
 /// evaluated one of them (a constant's evaluation, the lint on the body
 /// itself, code generation) or where it encodes the owner's MIR for other
-/// crates (a constant's, a `const fn`'s, a reachable generic or `inline`
-/// function's). Bluing knows the first two and `const fn`s; where it
-/// cannot tell, a lint the promoted body would get is not supported yet.
+/// crates (a constant's, a `const fn`'s, and, `encoded`, a reachable
+/// generic or `#[inline]` function's). Bluing does not know yet what code
+/// generation evaluates; where that decides, a lint the promoted body
+/// would get is not supported yet.
 pub fn lint_promoted(
     ev: &mut Evaluator<'_, '_>,
     owner: BodyOwner,
     promoted: &[Body],
+    encoded: bool,
 ) -> Vec<Diagnostic> {
     let made = match owner {
-        BodyOwner::Fn(id) => ev.cx.hir.functions[id].is_const || ev.promoted_evaluated(owner),
+        BodyOwner::Fn(id) => {
+            ev.cx.hir.functions[id].is_const || encoded || ev.promoted_evaluated(owner)
+        }
         BodyOwner::Const(_) | BodyOwner::Static(_) | BodyOwner::AnonConst(_) => true,
     };
     let mut diagnostics = Vec::new();

@@ -186,7 +186,22 @@ pub struct Function {
     pub is_const: bool,
     pub is_async: bool,
     pub is_unsafe: bool,
+    /// The first well-formed `#[inline]` attribute, which rustc keeps.
+    pub inline: InlineAttr,
     pub body: Option<InFile<AstPtr<ast::BlockExpr>>>,
+}
+
+/// What `#[inline]` asks of a function.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum InlineAttr {
+    #[default]
+    None,
+    /// `#[inline]`
+    Hint,
+    /// `#[inline(always)]`
+    Always,
+    /// `#[inline(never)]`
+    Never,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

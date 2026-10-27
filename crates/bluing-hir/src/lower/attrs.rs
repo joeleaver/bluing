@@ -7,7 +7,7 @@ use bluing_syntax::ra_ap_syntax::{
 };
 
 use crate::Name;
-use crate::hir::Repr;
+use crate::hir::{InlineAttr, Repr};
 
 /// The names inside every `#[derive(...)]` on `node`, with their ranges.
 pub(crate) fn derives(node: &impl HasAttrs) -> Vec<(Name, TextRange)> {
@@ -44,6 +44,37 @@ pub(crate) fn defaults(node: &impl HasAttrs) -> Vec<TextRange> {
         })
         .map(|attr| attr.syntax().text_range())
         .collect()
+}
+
+/// The first `#[inline]` on `node` of a form rustc reads (`#[inline]`,
+/// `#[inline(always)]`, `#[inline(never)]`): rustc keeps the outermost.
+pub(crate) fn inline(node: &impl HasAttrs) -> InlineAttr {
+    node.attrs()
+        .find_map(|attr| match attr.meta()? {
+            ast::Meta::PathMeta(meta) => {
+                let name = meta.path()?.as_single_name_ref()?;
+                (name.text() == "inline").then_some(InlineAttr::Hint)
+            }
+            ast::Meta::TokenTreeMeta(meta) => {
+                let name = meta.path()?.as_single_name_ref()?;
+                if name.text() != "inline" {
+                    return None;
+                }
+                let words: Vec<String> = (meta.token_tree()?.syntax().children_with_tokens())
+                    .filter_map(|element| element.into_token())
+                    .filter(|token| token.kind() == SyntaxKind::IDENT)
+                    .map(|token| token.text().to_owned())
+                    .collect();
+                match words.as_slice() {
+                    [word] if word == "always" => Some(InlineAttr::Always),
+                    [word] if word == "never" => Some(InlineAttr::Never),
+                    _ => None,
+                }
+            }
+            // `#[inline = ...]` is ill-formed, and ignored.
+            _ => None,
+        })
+        .unwrap_or_default()
 }
 
 /// Every `#[lang = ...]` attribute on `node`: the item name, or the range of
