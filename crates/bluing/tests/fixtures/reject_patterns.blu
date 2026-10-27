@@ -1,4 +1,4 @@
-// bluing: pattern, pattern, pattern, pattern, pattern, pattern, pattern, type-mismatch, pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern, syntax, wrong-kind, wrong-kind, wrong-kind, wrong-kind, wrong-kind, private, duplicate, duplicate, type-mismatch, type-mismatch, type-mismatch, type-mismatch, type-mismatch, inference, inference
+// bluing: pattern, pattern, pattern, pattern, pattern, pattern, pattern, type-mismatch, pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern, syntax, wrong-kind, wrong-kind, wrong-kind, wrong-kind, wrong-kind, private, duplicate, duplicate, type-mismatch, type-mismatch, type-mismatch, type-mismatch, type-mismatch, inference
 // rustc: error
 pub enum E {
     A,

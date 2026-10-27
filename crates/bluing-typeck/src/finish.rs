@@ -54,8 +54,10 @@ impl FnCtxt<'_, '_> {
         self.check_casts();
         self.select_obligations();
 
-        // Any type variable left could not be inferred. Report it once, where
-        // it first appears.
+        // Any type variable left could not be inferred. Report the first,
+        // where it first appears, unless the body has errors already, as
+        // rustc's writeback does (its report taints the body, so one per
+        // body).
         let mut reported: BTreeSet<Var> = BTreeSet::new();
         let exprs: Vec<_> = self.results.expr_tys.iter().map(|(e, &t)| (e, t)).collect();
         let mut by_position: Vec<_> = exprs
@@ -68,6 +70,7 @@ impl FnCtxt<'_, '_> {
             let unknown = unknown_vars(&self.cx.interner, resolved);
             if let Some(&var) = unknown.first()
                 && reported.insert(var)
+                && !self.has_errors()
             {
                 let message = match var {
                     Var::Ty(_) => format!(
@@ -103,6 +106,7 @@ impl FnCtxt<'_, '_> {
             let unknown = unknown_vars(&self.cx.interner, resolved);
             if let Some(&var) = unknown.first()
                 && reported.insert(var)
+                && !self.has_errors()
             {
                 let message = match var {
                     Var::Ty(_) => format!(
