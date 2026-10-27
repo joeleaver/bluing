@@ -727,7 +727,7 @@ In parts, each complete for what it covers:
      whether it is `unsafe`, and an unsizing autoref its pointer coercion.
    - Still to come: user type annotations (milestone 5); source scopes and lint levels, which
      part 3's MIR lints need. String patterns call `<str as
-     PartialEq>::eq`, which `std` has to implement before codegen.
+     PartialEq>::eq`, which `std` implements since part 3's step 7.3.3.
 3. **Constant evaluation**, interpreting MIR: constants, statics, the
    constants types and patterns need (array lengths, const arguments,
    discriminants), the final value checks, and the lints rustc reports from

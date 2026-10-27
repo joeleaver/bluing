@@ -22,18 +22,15 @@ decisions and the roadmap; update it when a decision changes.
 ## Where things stand
 
 The roadmap in DESIGN.md marks what is done. As of 2026-10-27: milestones 1
-to 3 and parts 1 and 2 of milestone 4 (THIR, region scopes and MIR
-building, in `bluing-mir`) are done, and steps 1 to 6 of part 3 (lint
-levels, attributes and MIR source scopes; layout; the interpreter, in
-`bluing-mir/src/interpret/`; promotion, in `bluing-mir/src/transform/`;
-runtime MIR with drop elaboration, in `transform/runtime/` and
-`transform/elaborate/`; the known-panics lint, in `known_panics/`), and
-steps 7.1 and 7.2, on-demand evaluation of anonymous constants (array
-lengths, const arguments, repeat counts) and of enum discriminants, with
-discriminant casts, and step 7.3, constants in patterns (exhaustiveness on
-THIR, valtrees, structural match); **next is part 4, wasm codegen** ("Milestone
-4" in DESIGN.md). Until then those are not supported yet; DESIGN.md lists
-them. Lints are diagnostics with a `bluing_base::lint::Lint`, whose levels
+to 3 and parts 1 to 3 of milestone 4 are done: THIR, region scopes and
+MIR building (`bluing-mir`); lint levels and MIR source scopes; layout;
+the interpreter (`bluing-mir/src/interpret/`); promotion
+(`transform/`); runtime MIR with drop elaboration (`transform/runtime/`,
+`transform/elaborate/`); the known-panics lint (`known_panics/`); and
+step 7, constants evaluated where types, discriminants and patterns need
+them. **Next is part 4, wasm codegen** (see "Starting part 4" below and
+"Milestone 4" in DESIGN.md). What is not supported yet is listed in
+DESIGN.md and pinned by `subset_*` fixtures. Lints are diagnostics with a `bluing_base::lint::Lint`, whose levels
 `bluing_hir::lint` applies last ("Lints and attributes" in DESIGN.md);
 attribute checks are `bluing-syntax/src/attrs/`. The trait solver is `crates/bluing-typeck/src/traits/`; operators
 are `ops.rs` and `ops_overloaded.rs` there, coercions `coerce/`, casts
@@ -109,10 +106,41 @@ generate impl source in
   resolution reports scripts naming them
   (`bluing-hir/src/resolve/stability.rs`), but in derive expansions that
   allow the feature (`Hir::internal_unstable`).
-- Known differences left by 7.1 and 7.2, in DESIGN.md: trivial constants
-  get MIR in Bluing (rustc's `trivial_const` gives none), E0732 is
-  "unsupported", and E0282 points at the initializer where rustc points at
-  the `let` binding.
+- Known differences left by step 7, in DESIGN.md: trivial constants get
+  MIR in Bluing (rustc's `trivial_const` gives none), E0732 is
+  "unsupported", E0282 points at the initializer where rustc points at the
+  `let` binding, and a constant whose pattern needs itself is E0391
+  "building THIR for" (rustc: "checking if `A` is a trivial const").
+
+### Starting part 4 (wasm codegen)
+
+- DESIGN.md gives part 4 two lines ("layout, a stackifier for the
+  control-flow graph, and the module writer") and part 5 the running of
+  scripts. Before writing code, propose how part 4 splits into steps
+  (as part 3 and step 7.3 were split), record it in DESIGN.md and wait
+  for the user's go-ahead: it is a roadmap-level decision.
+- Codegen starts from runtime MIR: what `transform/runtime_mir` gives
+  after the known-panics lint (the driver, `crates/bluing/src/lib.rs`,
+  builds it for a crate without errors). Under `panic=abort` it has no
+  unwind edges in functions (`AbortUnwindingCalls`). Values live in wasm
+  linear memory; layouts are `bluing-ty/src/layout/` (wasm32's, as
+  `rustc_abi`).
+- What part 3 left for code generation, each written in DESIGN.md:
+  knowing which functions are reachable (rustc's monomorphization
+  collector, `rustc_monomorphize/src/collector.rs`), which decides types
+  too big for wasm32 (reported where codegen lays out places; Bluing
+  accepts them until then) and the known-panics lint on promoted constants
+  of reachable generic and `#[inline]` functions (reported as not
+  supported yet until then); drop glue (the drop of an array's elements
+  through a slice loop is ported but unreachable); and intrinsics, `std`
+  functions marked `#[lang]` without a body (so far `panic`).
+- The analyses before codegen (the collector, mono-time constant
+  evaluation of required constants) are ports of rustc, like part 3.
+  Lowering MIR to wasm is Bluing's own (rustc lowers through LLVM), so
+  its correctness is checked by running: part 5's fixtures run under both
+  compilers and compare output. DESIGN.md says the compiler writes the
+  module itself, with no linker step; ask before adding crates (an
+  encoder, a validator or a runtime for tests).
 
 ## How the compiler fits together
 
