@@ -3,15 +3,16 @@
 
 use std::collections::HashSet;
 
-use bluing_base::TextRange;
+use bluing_base::{Code, Diagnostic, TextRange};
 use bluing_hir::DefId;
 use bluing_hir::body::{
     BodyOwner, Expr as HirExpr, ExprId as HirExprId, Literal, LocalId, Pat as HirPat, PatId,
     PathExpr, UnaryOp,
 };
+use bluing_hir::hir::Container;
 use bluing_hir::resolve::{FieldOwner, Res};
 use bluing_ty::layout;
-use bluing_ty::ty::{Ty, TyKind, UintTy};
+use bluing_ty::ty::{Mutability, Ty, TyKind, UintTy};
 use bluing_typeck::AssocValue;
 
 use super::Builder;
@@ -88,24 +89,20 @@ impl Builder<'_, '_> {
             }
             HirPat::Path(expr) => match self.results.pat_owners.get(pat) {
                 Some(&owner) => self.owner_pat(owner, ty, Vec::new()),
-                None => {
-                    let value = self.const_value(*expr, ty);
-                    self.const_pat(value, ty, range)
-                }
+                None => match self.const_value(*expr, ty) {
+                    Some(value) => self.const_pat(value, ty, range),
+                    None => PatKind::Error,
+                },
             },
             HirPat::Lit(expr) => {
-                let value = self.const_value(*expr, ty);
+                let value = literal_value(body, *expr, ty, &self.cx.interner);
                 self.const_pat(value, ty, range)
             }
             HirPat::Range {
                 start,
                 end,
                 inclusive,
-            } => PatKind::Range {
-                lo: start.map(|e| self.const_value(e, ty)),
-                hi: end.map(|e| self.const_value(e, ty)),
-                inclusive: *inclusive,
-            },
+            } => self.range_pat(range, ty, *start, *end, *inclusive),
             HirPat::Ref { pat: inner, .. } => PatKind::Deref {
                 subpattern: Box::new(self.pat(*inner, seen)),
             },
@@ -223,24 +220,77 @@ impl Builder<'_, '_> {
         }
     }
 
-    /// The value of a literal, negated literal or constant (whose
-    /// initializer type checking made sure is a literal) in a pattern.
-    fn const_value(&self, expr: HirExprId, ty: Ty) -> ConstValue {
+    /// The value of a literal, negated literal or constant in a pattern, of
+    /// type `ty`; `None` after reporting a constant whose value is not
+    /// supported yet.
+    pub(super) fn const_value(&mut self, expr: HirExprId, ty: Ty) -> Option<ConstValue> {
         let body = self.body;
-        match &body.exprs[expr] {
-            HirExpr::Path(PathExpr::Item(path)) => {
-                let id = match self.results.assoc_values.get(expr) {
-                    Some(AssocValue::Const(id)) => *id,
-                    _ => match body.path_res(path).map(|res| res.base) {
-                        Some(Res::Def(DefId::Const(id))) => id,
-                        other => unreachable!("a constant pattern resolved to {other:?}"),
-                    },
-                };
-                let const_body = &self.bodies[&BodyOwner::Const(id)];
-                literal_value(const_body, const_body.root, ty, &self.cx.interner)
-            }
-            _ => literal_value(body, expr, ty, &self.cx.interner),
+        let HirExpr::Path(PathExpr::Item(path)) = &body.exprs[expr] else {
+            return Some(literal_value(body, expr, ty, &self.cx.interner));
+        };
+        let id = match self.results.assoc_values.get(expr) {
+            Some(AssocValue::Const(id)) => *id,
+            _ => match body.path_res(path).map(|res| res.base) {
+                Some(Res::Def(DefId::Const(id))) => id,
+                other => unreachable!("a constant pattern resolved to {other:?}"),
+            },
+        };
+        let range = body.expr_ranges[expr];
+        if let Container::Trait(_) = self.cx.hir.consts[id].container {
+            let message = "constants of traits in patterns are not supported yet";
+            self.error(range, Code::NotYetSupported, message);
+            return None;
         }
+        let supported = match self.cx.interner.kind(ty) {
+            TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Uint(_) | TyKind::Float(_) => {
+                true
+            }
+            &TyKind::Ref(_, pointee, Mutability::Not) => {
+                matches!(self.cx.interner.kind(pointee), TyKind::Str)
+            }
+            _ => false,
+        };
+        if !supported {
+            let message = format!(
+                "constants of type `{}` in patterns are not supported yet",
+                self.cx.display(ty, Some(self.generics))
+            );
+            self.error(range, Code::NotYetSupported, message);
+            return None;
+        }
+        let const_body = &self.bodies[&BodyOwner::Const(id)];
+        if !is_literal(const_body, const_body.root) {
+            let message = "constants in patterns whose value is not a literal need constant evaluation, which is not supported yet";
+            self.error(range, Code::NotYetSupported, message);
+            return None;
+        }
+        Some(literal_value(
+            const_body,
+            const_body.root,
+            ty,
+            &self.cx.interner,
+        ))
+    }
+
+    pub(super) fn error(&mut self, range: TextRange, code: Code, message: impl Into<String>) {
+        let diagnostic = Diagnostic::new(self.body.file, range, code, message);
+        self.diagnostics.push(diagnostic);
+    }
+}
+
+/// Whether `expr` is a literal or negated literal, in blocks or
+/// parentheses without statements.
+fn is_literal(body: &bluing_hir::body::Body, expr: HirExprId) -> bool {
+    match &body.exprs[expr] {
+        HirExpr::Literal(_) => true,
+        HirExpr::Unary {
+            op: UnaryOp::Neg,
+            expr: inner,
+        } => matches!(body.exprs[*inner], HirExpr::Literal(_)),
+        HirExpr::Block(block) if block.stmts.is_empty() => {
+            block.tail.is_some_and(|tail| is_literal(body, tail))
+        }
+        _ => false,
     }
 }
 

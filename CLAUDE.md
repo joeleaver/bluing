@@ -30,7 +30,8 @@ runtime MIR with drop elaboration, in `transform/runtime/` and
 `transform/elaborate/`; the known-panics lint, in `known_panics/`), and
 steps 7.1 and 7.2, on-demand evaluation of anonymous constants (array
 lengths, const arguments, repeat counts) and of enum discriminants, with
-discriminant casts; **next is step 7.3, constants in patterns** ("Milestone
+discriminant casts, and step 7.3.1, exhaustiveness checking moved to THIR;
+**next is step 7.3.2, constants in patterns as valtrees** ("Milestone
 4" in DESIGN.md). Until then those are not supported yet; DESIGN.md lists
 them. Lints are diagnostics with a `bluing_base::lint::Lint`, whose levels
 `bluing_hir::lint` applies last ("Lints and attributes" in DESIGN.md);
@@ -84,24 +85,29 @@ generate impl source in
   provider, never cache them elsewhere. Their item checks (E0370, E0081)
   are `bluing-typeck/src/enums.rs`; a cast of a variant names the written
   discriminant as a MIR constant (`ConstDef::Anon`).
-- What step 7.3 replaces is reported as not supported yet today: constants
-  in patterns whose value is not a literal, or whose type is not a
-  primitive or `&str` (`bluing-typeck/src/exhaustive/lower.rs`
-  `const_value`, and THIR's `bluing-mir/src/thir/build/pat.rs`, which reads
-  a literal from the constant's body). `subset_patterns_later` holds the
-  cases (`COMPUTED`, `ORIGIN: Point`, `PAIR: (u8, u8)`, `i8::MIN` from
-  `std`); they move to `accept_*`/`reject_*` as it lands.
-- Starting 7.3: rustc lowers a constant pattern in THIR
-  (`rustc_mir_build/src/thir/pattern/const_to_pat.rs`: evaluate to a
-  valtree, then a pattern; structural-match checks need `PartialEq`
-  derived, its `StructuralPartialEq`, which Bluing's derives and `std` do
-  not have yet) and checks exhaustiveness there (`check_match`). Bluing
-  checks exhaustiveness in type checking (`FnCtxt::check_matches`), so a
-  body's type checking would evaluate the constants in its patterns: with
-  `Queries` that works, but cycles then go through type checking rather
-  than rustc's `check_match`/`mir_built`. Settle where evaluation happens
-  (and whether exhaustiveness moves to THIR, as rustc's) before writing
-  code, and propose it if it changes the pipeline or the roadmap.
+- Exhaustiveness (7.3.1) is rustc's `check_match`, on THIR:
+  `Queries::thir_body` builds THIR once for a body whose type checking
+  found no errors, `Queries::check_match` checks it
+  (`bluing-mir/src/thir/check_match.rs`, with the usefulness algorithm in
+  `bluing-mir/src/pattern_analysis/`), and `mir_built` needs both to
+  succeed. The driver runs `check_match` on every body after type checking
+  them all. A pattern THIR could not lower (an empty range, E0030, or a
+  constant not supported yet) is `PatKind::Error`, reported when THIR is
+  built. Range patterns follow rustc's `lower_pattern_range`
+  (`thir/build/range.rs`); E0029 stays in type checking (`pat/range.rs`).
+- What 7.3.2 and 7.3.3 replace is reported as not supported yet today:
+  constants in patterns whose value is not a literal, or whose type is not
+  a primitive or `&str` (`Builder::const_value` in
+  `bluing-mir/src/thir/build/pat.rs`, which reads a literal from the
+  constant's body). `subset_patterns_later` holds the cases (`COMPUTED`,
+  `ORIGIN: Point`, `PAIR: (u8, u8)`, `i8::MIN` from `std`); they move to
+  `accept_*`/`reject_*` as they land.
+- For 7.3.2, port `rustc_mir_build/src/thir/pattern/const_to_pat.rs`:
+  evaluate the constant to a valtree (through `Queries`, from THIR
+  building, so cycles go through `thir_body` as rustc's), then build the
+  pattern from it. 7.3.3's structural-match checks need `PartialEq`
+  derived and its `StructuralPartialEq`, which Bluing's derives and `std`
+  do not have yet.
 - Known differences left by 7.1 and 7.2, in DESIGN.md: trivial constants
   get MIR in Bluing (rustc's `trivial_const` gives none), E0732 is
   "unsupported", and E0282 points at the initializer where rustc points at
@@ -118,13 +124,14 @@ generate impl source in
 3. `bluing-ty`: types, generics and every item's signature, impl checks.
 4. `bluing-typeck`: well-formedness of items (`wf.rs`), then inference and
    checking of bodies (`pat/` for patterns, `traits/` for the trait
-   solver), then exhaustiveness and refutability on the final types
-   (`exhaustive/`). The driver checks each body through `Queries`, since
+   solver). The driver checks each body through `Queries`, since
    evaluating a constant a type needs may check and build other bodies
    first (step 5's code, on demand).
-5. `bluing-mir`: region scopes (`scope/`), THIR (`thir/`) and MIR
-   (`build/`, `mir/`) of each body without errors, validated and
-   simplified (`Queries::mir_built`); for a crate without errors, the
+5. `bluing-mir`: region scopes (`scope/`) and THIR (`thir/`) of each body
+   whose type checking found no errors, then exhaustiveness and
+   refutability on THIR (`thir/check_match.rs`, `pattern_analysis/`) for
+   every body; MIR (`build/`, `mir/`) of each body without errors,
+   validated and simplified (`Queries::mir_built`); for a crate without errors, the
    evaluator const checks (`check_consts/`) and promotes (`transform/`)
    every body and evaluates constants and statics (`interpret/`); then
    each body is lowered to runtime MIR (`transform/runtime_mir`), where the

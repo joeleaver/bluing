@@ -10,6 +10,7 @@ pub mod check_consts;
 pub mod interpret;
 pub mod known_panics;
 pub mod mir;
+mod pattern_analysis;
 mod queries;
 pub mod scope;
 pub mod thir;

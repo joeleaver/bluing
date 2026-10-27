@@ -436,6 +436,30 @@ impl BodyEnv {
         self.solver(cx, consts).is_uninhabited_from(ty, module)
     }
 
+    /// Whether some field of `owner` has no values, as seen from the
+    /// body's module.
+    pub fn fields_uninhabited(
+        &mut self,
+        cx: &mut TyCx<'_>,
+        consts: &mut dyn ConstEval,
+        owner: FieldOwner,
+        substs: Substs,
+    ) -> bool {
+        let module = self.module;
+        (self.solver(cx, consts)).fields_uninhabited_from(owner, substs, module)
+    }
+
+    /// See [`Solver::field_tys`].
+    pub fn field_tys(
+        &mut self,
+        cx: &mut TyCx<'_>,
+        consts: &mut dyn ConstEval,
+        owner: FieldOwner,
+        substs: Substs,
+    ) -> Vec<Ty> {
+        self.solver(cx, consts).field_tys(owner, substs)
+    }
+
     /// See [`Solver::field_ty`].
     pub fn field_ty(
         &mut self,

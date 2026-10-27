@@ -4,6 +4,7 @@
 //! and the bindings below it then bind by reference.
 
 mod adt;
+mod range;
 mod slice;
 
 use bluing_base::{Code, TextRange};
@@ -116,7 +117,13 @@ impl FnCtxt<'_, '_> {
                 }
             }
         }
-        self.results.pat_tys.insert(pat, expected);
+        // A pattern the parser could not read has the error type, as
+        // rustc's `PatKind::Err`, so its body is tainted.
+        let ty = match body.pats[pat] {
+            Pat::Missing => self.cx.interner.error(),
+            _ => expected,
+        };
+        self.results.pat_tys.insert(pat, ty);
     }
 
     /// Dereferences the references `expected` is, updating the default

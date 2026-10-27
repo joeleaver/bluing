@@ -7,10 +7,12 @@
 //! scope (and its destruction scope, when it has one), and knows where its
 //! temporaries live.
 //!
-//! THIR is built only for bodies without errors.
+//! THIR is built only for bodies whose type checking found no errors.
 
 mod build;
+pub(crate) mod check_match;
 mod print;
+pub mod visit;
 
 use bluing_base::TextRange;
 use bluing_hir::body::{ArithOp, CmpOp, Literal, LocalId, LogicOp};
@@ -25,12 +27,21 @@ pub use build::build_thir;
 pub use print::print;
 
 use crate::mir::ConstDef;
-use crate::scope::Scope;
+use crate::scope::{Scope, ScopeTree};
 
 pub type ExprId = Idx<Expr>;
 pub type StmtId = Idx<Stmt>;
 pub type BlockId = Idx<Block>;
 pub type ArmId = Idx<Arm>;
+
+/// A body's THIR with its root expression, and the region scopes it was
+/// built with, which MIR building needs too.
+#[derive(Debug)]
+pub struct ThirBody {
+    pub thir: Thir,
+    pub root: ExprId,
+    pub scopes: ScopeTree,
+}
 
 /// The THIR of one body.
 #[derive(Debug, Default)]
@@ -393,6 +404,9 @@ pub enum PatKind {
     Or {
         pats: Vec<Pat>,
     },
+    /// A pattern whose lowering reported an error; `check_match` then
+    /// fails, so MIR is not built.
+    Error,
 }
 
 #[derive(Debug)]

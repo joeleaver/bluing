@@ -20,7 +20,6 @@ mod coherence;
 mod const_check;
 mod control;
 mod enums;
-mod exhaustive;
 mod expr;
 mod facts;
 mod finish;
@@ -49,8 +48,6 @@ pub use results::{
     Adjustment, AssocValue, AutoBorrow, AutoDeref, BindingMode, CastKind, DerefStep,
     PointerCoercion, Safety, TypeckResults,
 };
-
-use std::collections::BTreeMap;
 
 use bluing_hir::CrateId;
 use bluing_hir::body::{Body, BodyOwner};
@@ -81,12 +78,7 @@ pub fn body_crate(cx: &TyCx<'_>, owner: BodyOwner) -> CrateId {
 
 /// Type checks `body`, reporting errors to `cx.diagnostics`. Evaluating the
 /// constants in its types may type check other bodies, through `consts`.
-pub fn check_body(
-    cx: &mut TyCx<'_>,
-    consts: &mut dyn ConstEval,
-    body: &Body,
-    bodies: &BTreeMap<BodyOwner, Body>,
-) -> TypeckResults {
+pub fn check_body(cx: &mut TyCx<'_>, consts: &mut dyn ConstEval, body: &Body) -> TypeckResults {
     let mut fcx = FnCtxt::new(cx, consts, body);
     match body.owner {
         BodyOwner::Fn(id) => {
@@ -141,7 +133,7 @@ pub fn check_body(
         }
     }
     fcx.finish();
-    fcx.check_matches(bodies);
+    fcx.check_range_pats();
     fcx.check_const_context();
     fcx.check_late_lints();
     fcx.results.tainted_by_errors = fcx.has_errors();

@@ -1,7 +1,8 @@
 //! The Bluing compiler driver. [`check`] runs every phase on a script crate:
 //! loading and parsing, name resolution, body lowering, signature types,
 //! type checking of items and bodies (which evaluates the constants types
-//! need, building their MIR when first needed), and, for a crate without
+//! need, building their MIR when first needed), exhaustiveness checking on
+//! the THIR of each body, and, for a crate without
 //! errors, building the MIR of every body, promoting its constant
 //! expressions behind references, evaluating its constants and statics,
 //! and lowering it to runtime MIR, where the known-panics lint runs.
@@ -71,6 +72,11 @@ pub fn check(
     bluing_typeck::check_items(&mut types, &mut queries, &crates);
     for &owner in analysis.bodies.keys() {
         let _ = queries.typeck(&mut types, owner);
+    }
+    // Then exhaustiveness and refutability, on the THIR of each body that
+    // type checked, as rustc's `check_match` before building MIR.
+    for &owner in analysis.bodies.keys() {
+        let _ = queries.check_match(&mut types, owner);
     }
     let mut diagnostics = analysis.diagnostics.clone();
     diagnostics.extend(std::mem::take(&mut types.diagnostics));

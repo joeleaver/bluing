@@ -3,7 +3,7 @@
 use bluing_hir::hir::Fields;
 use bluing_ty::ty::{AdtId, Ty, TyKind};
 
-use super::MatchCx;
+use super::PatCx;
 use super::ctor::{Bound, Ctor, IntRange, SliceKind};
 use super::lower::{int_bits, mask};
 use super::usefulness::DeconPat;
@@ -12,7 +12,7 @@ use super::usefulness::DeconPat;
 /// are.
 const SHOWN: usize = 3;
 
-impl MatchCx<'_, '_, '_> {
+impl PatCx<'_, '_> {
     /// "`A`, `B` and 2 more" for a list of witnesses.
     pub fn witness_list(&mut self, witnesses: &[DeconPat]) -> String {
         let shown: Vec<String> = witnesses
@@ -58,8 +58,8 @@ impl MatchCx<'_, '_, '_> {
 
     fn print_adt(&mut self, pat: &DeconPat) -> String {
         let fields: Vec<String> = pat.fields.iter().map(|f| self.print(f)).collect();
-        let hir = self.fcx.cx.hir;
-        let (name, shape) = match (&pat.ctor, self.fcx.kind(pat.ty)) {
+        let hir = self.cx.hir;
+        let (name, shape) = match (&pat.ctor, self.kind(pat.ty)) {
             (Ctor::Struct, TyKind::Tuple(_)) => {
                 return match fields.as_slice() {
                     [only] => format!("({only},)"),
@@ -96,7 +96,7 @@ impl MatchCx<'_, '_, '_> {
     }
 
     fn print_range(&mut self, range: &IntRange, ty: Ty) -> String {
-        let kind = self.fcx.kind(ty);
+        let kind = self.kind(ty);
         if let Bound::Finite(lo) = range.lo
             && range.hi == Bound::Finite(lo).plus_one()
         {
@@ -106,7 +106,7 @@ impl MatchCx<'_, '_, '_> {
             Bound::Finite(lo) if lo > mask(int_bits(&kind)) => {
                 // Past the maximum of `usize`: the values that may not be
                 // observed.
-                return format!("{}::MAX..", self.fcx.display(ty));
+                return format!("{}::MAX..", self.display(ty));
             }
             Bound::Finite(lo) => self.print_value(&kind, ty, lo),
             _ => String::new(),
@@ -129,7 +129,7 @@ impl MatchCx<'_, '_, '_> {
                 None => format!("'\\u{{{value:x}}}'"),
             };
         }
-        let name = self.fcx.display(ty);
+        let name = self.display(ty);
         let bits = int_bits(kind);
         let max = mask(bits);
         match kind {

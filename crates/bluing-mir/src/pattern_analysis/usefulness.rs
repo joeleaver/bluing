@@ -5,7 +5,7 @@
 use bluing_hir::resolve::FieldOwner;
 use bluing_ty::ty::{AdtId, Const, Ty, TyKind};
 
-use super::MatchCx;
+use super::PatCx;
 use super::ctor::{Bound, Ctor, CtorSet, IntRange, SliceKind};
 
 /// A pattern taken apart for the analysis, or a witness built by it.
@@ -55,7 +55,7 @@ pub struct Place {
     pub is_scrutinee: bool,
 }
 
-impl MatchCx<'_, '_, '_> {
+impl PatCx<'_, '_> {
     /// The values of `place` that none of `rows` matches.
     pub fn witnesses(&mut self, rows: &[&DeconPat], place: Place) -> Vec<DeconPat> {
         let rows: Vec<Vec<Cell<'_>>> = rows.iter().map(|&pat| vec![Cell::Pat(pat)]).collect();
@@ -168,7 +168,7 @@ impl MatchCx<'_, '_, '_> {
     /// Every constructor of `ty`.
     fn ctor_set(&mut self, ty: Ty) -> CtorSet {
         use bluing_ty::ty::{IntTy, UintTy};
-        match self.fcx.kind(ty) {
+        match self.kind(ty) {
             TyKind::Bool => CtorSet::Bool,
             TyKind::Char => CtorSet::Integers(vec![
                 IntRange {
@@ -207,7 +207,7 @@ impl MatchCx<'_, '_, '_> {
                 element_is_empty: self.is_uninhabited(element),
             },
             TyKind::Adt(AdtId::Enum(id), substs) => {
-                let variants = self.fcx.cx.hir.enums[id].variants.clone();
+                let variants = self.cx.hir.enums[id].variants.clone();
                 if variants.is_empty() {
                     return CtorSet::NoConstructors;
                 }
@@ -231,8 +231,8 @@ impl MatchCx<'_, '_, '_> {
 
     /// The types of the fields of `ctor` as a constructor of `ty`.
     pub fn field_tys(&mut self, ctor: &Ctor, ty: Ty) -> Vec<Ty> {
-        match (ctor, self.fcx.kind(ty)) {
-            (Ctor::Struct, TyKind::Tuple(list)) => self.fcx.cx.interner.tys(list).to_vec(),
+        match (ctor, self.kind(ty)) {
+            (Ctor::Struct, TyKind::Tuple(list)) => self.cx.interner.tys(list).to_vec(),
             (Ctor::Struct, TyKind::Adt(AdtId::Struct(id), substs)) => {
                 self.owner_field_tys(FieldOwner::Struct(id), substs)
             }

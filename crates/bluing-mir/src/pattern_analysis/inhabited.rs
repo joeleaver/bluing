@@ -5,23 +5,20 @@
 use bluing_hir::resolve::FieldOwner;
 use bluing_ty::ty::{Substs, Ty};
 
-use super::MatchCx;
+use super::PatCx;
 
-impl MatchCx<'_, '_, '_> {
+impl PatCx<'_, '_> {
     pub fn is_uninhabited(&mut self, ty: Ty) -> bool {
-        let module = self.fcx.module;
-        self.fcx.solver().is_uninhabited_from(ty, module)
+        self.env.is_uninhabited(self.cx, self.consts, ty)
     }
 
     /// Whether some field of the variant `owner` has no values.
     pub fn variant_uninhabited(&mut self, owner: FieldOwner, substs: Substs) -> bool {
-        let module = self.fcx.module;
-        self.fcx
-            .solver()
-            .fields_uninhabited_from(owner, substs, module)
+        self.env
+            .fields_uninhabited(self.cx, self.consts, owner, substs)
     }
 
     pub fn owner_field_tys(&mut self, owner: FieldOwner, substs: Substs) -> Vec<Ty> {
-        self.fcx.solver().field_tys(owner, substs)
+        self.env.field_tys(self.cx, self.consts, owner, substs)
     }
 }

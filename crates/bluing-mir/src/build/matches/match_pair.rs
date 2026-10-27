@@ -92,6 +92,7 @@ impl MatchPairTree {
         let mut subpairs = Vec::new();
         let testable_case = match &pattern.kind {
             PatKind::Wild => None,
+            PatKind::Error => unreachable!("MIR is built only when patterns have no errors"),
             PatKind::Or { pats } => {
                 let pats: Vec<FlatPat> = pats
                     .iter()

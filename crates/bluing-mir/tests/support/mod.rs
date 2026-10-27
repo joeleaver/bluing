@@ -34,8 +34,8 @@ pub fn analyze(text: &str) -> (Analysis, CrateGraph, bluing_hir::CrateId) {
     (analysis, graph, script)
 }
 
-/// Type checks every body of `script` (evaluating the constants in types),
-/// which must have no errors.
+/// Type checks every body of `script` (evaluating the constants in types)
+/// and checks its matches, which must find no errors.
 pub fn check(
     cx: &mut bluing_ty::TyCx<'_>,
     lints: bluing_hir::lint::LintLevels,
@@ -46,6 +46,9 @@ pub fn check(
     bluing_typeck::check_items(cx, &mut queries, &[script]);
     for &owner in analysis.bodies.keys() {
         let _ = queries.typeck(cx, owner);
+    }
+    for &owner in analysis.bodies.keys() {
+        let _ = queries.check_match(cx, owner);
     }
     assert!(cx.diagnostics.is_empty(), "{:?}", cx.diagnostics);
     assert!(queries.diagnostics.is_empty(), "{:?}", queries.diagnostics);
@@ -66,20 +69,10 @@ pub fn thir_of(text: &str, name: &str, scopes: bool) -> String {
         .find(|(_, f)| f.name.as_str() == name)
         .expect("the function exists");
     let owner = BodyOwner::Fn(id);
-    let results = queries
-        .typeck(&mut cx, owner)
+    let thir = queries
+        .thir_body(&mut cx, owner)
         .expect("the function is the script's");
-    let body = &analysis.bodies[&owner];
-    let tree = bluing_mir::scope::scope_tree(body);
-    let (thir, root) = bluing_mir::thir::build_thir(
-        &mut cx,
-        &analysis.bodies,
-        body,
-        &results,
-        &tree,
-        &queries.lints.scopes,
-    );
-    bluing_mir::thir::print(&thir, root, &cx, scopes)
+    bluing_mir::thir::print(&thir.thir, thir.root, &cx, scopes)
 }
 
 /// The MIR of function `name` in `text`, validated and printed.
@@ -109,21 +102,21 @@ pub fn with_mir<R>(
     let mut cx = bluing_ty::collect(&analysis, &graph);
     let mut queries = check(&mut cx, lints, &analysis, script);
     let owner = body_owner(&cx, &analysis, name);
-    let results = queries
-        .typeck(&mut cx, owner)
+    let thir = queries
+        .thir_body(&mut cx, owner)
         .expect("the item is the script's");
     let body = &analysis.bodies[&owner];
-    let tree = bluing_mir::scope::scope_tree(body);
-    let (thir, root) = bluing_mir::thir::build_thir(
-        &mut cx,
-        &analysis.bodies,
-        body,
-        &results,
-        &tree,
-        &queries.lints.scopes,
-    );
     let mut env = bluing_typeck::BodyEnv::new(&mut cx, owner);
-    let mir = bluing_mir::build_mir(&mut cx, &mut queries, &mut env, body, &thir, root, &tree);
+    let (tree, root) = (&thir.scopes, thir.root);
+    let mir = bluing_mir::build_mir(
+        &mut cx,
+        &mut queries,
+        &mut env,
+        body,
+        &thir.thir,
+        root,
+        tree,
+    );
     f(&mut cx, &mut queries, &mut env, &mir)
 }
 

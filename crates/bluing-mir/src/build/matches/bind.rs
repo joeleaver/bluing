@@ -430,6 +430,7 @@ impl Builder<'_, '_> {
                 }
             }
             PatKind::Wild | PatKind::Constant { .. } | PatKind::Range { .. } => {}
+            PatKind::Error => unreachable!("MIR is built only when patterns have no errors"),
             PatKind::Deref { subpattern } => self.visit_primary_bindings(subpattern, f),
             PatKind::Leaf { subpatterns } | PatKind::Variant { subpatterns, .. } => {
                 for field in subpatterns {

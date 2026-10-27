@@ -6,16 +6,18 @@ mod adjust;
 mod block;
 mod expr;
 mod pat;
+mod range;
 
 use std::collections::{BTreeMap, HashSet};
 
-use bluing_base::TextRange;
+use bluing_base::{Diagnostic, TextRange};
 use bluing_hir::body::{Body, BodyOwner, ExprId as HirExprId};
 use bluing_hir::hir::{AssocItem, Fields};
 use bluing_hir::lint::{LintScopeId, LintScopes};
 use bluing_hir::resolve::FieldOwner;
 use bluing_hir::{FnId, Name};
 use bluing_ty::TyCx;
+use bluing_ty::generics::Generics;
 use bluing_ty::ty::{CallableId, Substs, Ty, TyKind};
 use bluing_typeck::TypeckResults;
 
@@ -23,8 +25,12 @@ use super::{Expr, ExprId, ExprKind, LintLevel, Param, Thir};
 use crate::scope::{Scope, ScopeNode, ScopeTree};
 
 /// Builds the THIR of `body`, which type checked without errors, and
-/// returns it with its root expression. `bodies` are every body, for the
-/// values of constants in patterns.
+/// returns it with its root expression and the errors found in its
+/// patterns (whose patterns are then [`PatKind::Error`]). `bodies` are
+/// every body, for the values of constants in patterns; `generics` the
+/// body's, for printing types.
+///
+/// [`PatKind::Error`]: super::PatKind::Error
 pub fn build_thir(
     cx: &mut TyCx<'_>,
     bodies: &BTreeMap<BodyOwner, Body>,
@@ -32,7 +38,8 @@ pub fn build_thir(
     results: &TypeckResults,
     scopes: &ScopeTree,
     lints: &LintScopes,
-) -> (Thir, ExprId) {
+    generics: &Generics,
+) -> (Thir, ExprId, Vec<Diagnostic>) {
     let cast_operands = body
         .exprs
         .iter()
@@ -48,13 +55,15 @@ pub fn build_thir(
         results,
         scopes,
         lints,
+        generics,
         cast_operands,
         thir: Thir::default(),
+        diagnostics: Vec::new(),
     };
     builder.thir.lint_root = builder.lint_root(body.expr_ranges[body.root]);
     builder.params();
     let root = builder.mirror_expr(body.root);
-    (builder.thir, root)
+    (builder.thir, root, builder.diagnostics)
 }
 
 struct Builder<'a, 'cx> {
@@ -64,9 +73,12 @@ struct Builder<'a, 'cx> {
     results: &'a TypeckResults,
     scopes: &'a ScopeTree,
     lints: &'a LintScopes,
+    generics: &'a Generics,
     /// The operands of `as` casts, whose pointer coercions the code wrote.
     cast_operands: HashSet<HirExprId>,
     thir: Thir,
+    /// The errors found in patterns.
+    diagnostics: Vec<Diagnostic>,
 }
 
 impl Builder<'_, '_> {

@@ -19,6 +19,9 @@ use bluing_typeck::{BodyEnv, TypeckResults};
 use crate::check_consts::{QualifState, owner_loc, owner_name};
 use crate::interpret::{EvalState, Evaluator};
 use crate::mir::Body;
+use crate::pattern_analysis::PatCx;
+use crate::thir::ThirBody;
+use crate::thir::check_match::check_match;
 
 /// How far computing something got.
 enum Progress<T> {
@@ -43,6 +46,8 @@ pub struct Queries {
     /// library's) are trusted, as rustc trusts its precompiled one.
     crates: Vec<CrateId>,
     typeck: FxHashMap<BodyOwner, Progress<Option<Rc<TypeckResults>>>>,
+    thir: FxHashMap<BodyOwner, Progress<Result<Rc<ThirBody>, NoMir>>>,
+    matches_checked: FxHashMap<BodyOwner, Progress<Result<(), NoMir>>>,
     built: FxHashMap<BodyOwner, Progress<Result<Rc<Body>, NoMir>>>,
     pub(crate) qualifs: QualifState,
     pub eval: EvalState,
@@ -56,6 +61,8 @@ impl Queries {
             lints,
             crates: crates.to_vec(),
             typeck: FxHashMap::default(),
+            thir: FxHashMap::default(),
+            matches_checked: FxHashMap::default(),
             built: FxHashMap::default(),
             qualifs: QualifState::default(),
             eval: EvalState::default(),
@@ -81,7 +88,7 @@ impl Queries {
         let bodies = cx.bodies;
         self.typeck.insert(owner, Progress::InProgress);
         let errors_before = self.error_count();
-        let mut results = bluing_typeck::check_body(cx, self, &bodies[&owner], bodies);
+        let mut results = bluing_typeck::check_body(cx, self, &bodies[&owner]);
         // Errors evaluating the constants its types need (a cycle through
         // the body itself among them) taint it too, as rustc's
         // `tainted_by_errors` counts every error reported while checking.
@@ -108,6 +115,39 @@ impl Queries {
     }
 
     fn build(&mut self, cx: &mut TyCx<'_>, owner: BodyOwner) -> Result<Rc<Body>, NoMir> {
+        self.check_match(cx, owner)?;
+        let thir = self.thir_body(cx, owner)?;
+        self.built.insert(owner, Progress::InProgress);
+        let body = &cx.bodies[&owner];
+        let mut env = BodyEnv::new(cx, owner);
+        let ThirBody { thir, root, scopes } = &*thir;
+        let mut mir = crate::build_mir(cx, self, &mut env, body, thir, *root, scopes);
+        crate::mir::assert_valid(cx, self, &mut env, owner, &mir);
+        crate::transform::simplify_cfg(&mut mir);
+        Ok(Rc::new(mir))
+    }
+
+    /// `owner`'s THIR, built once from a body that type checked without
+    /// errors (rustc's `thir_body`).
+    pub fn thir_body(
+        &mut self,
+        cx: &mut TyCx<'_>,
+        owner: BodyOwner,
+    ) -> Result<Rc<ThirBody>, NoMir> {
+        match self.thir.get(&owner) {
+            Some(Progress::Done(thir)) => return thir.clone(),
+            Some(Progress::InProgress) => {
+                self.cycle(cx, owner, "building THIR for");
+                return Err(NoMir::Erroneous);
+            }
+            None => {}
+        }
+        let thir = self.build_thir(cx, owner);
+        self.thir.insert(owner, Progress::Done(thir.clone()));
+        thir
+    }
+
+    fn build_thir(&mut self, cx: &mut TyCx<'_>, owner: BodyOwner) -> Result<Rc<ThirBody>, NoMir> {
         if !self.crates.contains(&bluing_typeck::body_crate(cx, owner)) {
             return Err(NoMir::OtherCrate);
         }
@@ -115,17 +155,51 @@ impl Queries {
         if results.tainted_by_errors {
             return Err(NoMir::Erroneous);
         }
-        self.built.insert(owner, Progress::InProgress);
-        let bodies = cx.bodies;
-        let body = &bodies[&owner];
+        self.thir.insert(owner, Progress::InProgress);
+        let body = &cx.bodies[&owner];
         let scopes = crate::scope::scope_tree(body);
-        let (thir, root) =
-            crate::thir::build_thir(cx, bodies, body, &results, &scopes, &self.lints.scopes);
-        let mut env = BodyEnv::new(cx, owner);
-        let mut mir = crate::build_mir(cx, self, &mut env, body, &thir, root, &scopes);
-        crate::mir::assert_valid(cx, self, &mut env, owner, &mir);
-        crate::transform::simplify_cfg(&mut mir);
-        Ok(Rc::new(mir))
+        let env = BodyEnv::new(cx, owner);
+        let (thir, root, errors) = crate::thir::build_thir(
+            cx,
+            cx.bodies,
+            body,
+            &results,
+            &scopes,
+            &self.lints.scopes,
+            env.generics(),
+        );
+        self.diagnostics.extend(errors);
+        Ok(Rc::new(ThirBody { thir, root, scopes }))
+    }
+
+    /// Checks `owner`'s matches and patterns once, on its THIR (rustc's
+    /// `check_match`); an error means MIR is not built.
+    pub fn check_match(&mut self, cx: &mut TyCx<'_>, owner: BodyOwner) -> Result<(), NoMir> {
+        match self.matches_checked.get(&owner) {
+            Some(Progress::Done(checked)) => return *checked,
+            Some(Progress::InProgress) => {
+                self.cycle(cx, owner, "match-checking");
+                return Err(NoMir::Erroneous);
+            }
+            None => {}
+        }
+        let thir = self.thir_body(cx, owner);
+        self.matches_checked.insert(owner, Progress::InProgress);
+        let checked = thir.and_then(|thir| {
+            let body = &cx.bodies[&owner];
+            let mut env = BodyEnv::new(cx, owner);
+            let mut diagnostics = Vec::new();
+            let mut pcx = PatCx {
+                cx,
+                consts: self,
+                env: &mut env,
+            };
+            let ok = check_match(&mut pcx, body, &thir.thir, thir.root, &mut diagnostics);
+            self.diagnostics.extend(diagnostics);
+            if ok { Ok(()) } else { Err(NoMir::Erroneous) }
+        });
+        self.matches_checked.insert(owner, Progress::Done(checked));
+        checked
     }
 
     /// How many errors (but lints) constant evaluation and const checking

@@ -403,7 +403,8 @@ yet" rather than accepted unchecked.
   - Type-relative variant paths (`Self::Variant`, `Alias::Variant`) in
     expressions, struct literals and patterns.
   - Exhaustiveness of `match` and refutability of `let`, parameters and
-    destructuring assignments, with rustc's usefulness algorithm and
+    destructuring assignments (on THIR since milestone 4, step 7.3.1, as
+    rustc's `check_match`), with rustc's usefulness algorithm and
     witnesses in its messages: integer and `char` ranges (`usize` and
     `isize` count as unbounded, so only `0..` covers `usize`), slices of
     every length, and empty types (`!`, enums without variants, structs with
@@ -619,7 +620,7 @@ interpreting their MIR, and reports these from MIR passes. Constants and
 statics are evaluated now, and the known-panics lints run (steps 3 to 6
 of milestone 4, part 3). Constants in types and discriminants are
 evaluated when needed (step 7); constants in patterns that are not
-literals are reported as not supported yet until step 7.3. Until code generation (its
+literals are reported as not supported yet until step 7.3.2. Until code generation (its
 part 4), programs that rustc rejects only because code generation lays
 out a value too big for wasm32 (`let x: [u8; 1 << 31];` in a public
 function) are accepted.
@@ -1052,8 +1053,37 @@ In parts, each complete for what it covers:
            rustc's `mirror_expr_cast`; so a discriminant naming another
            variant's needs no layout. Cycles are E0391 ("simplifying
            constant for the type system").
-      3. **Constants in patterns**: valtrees and rustc's `const_to_pat`,
-         with its structural equality check, and exhaustiveness over them.
+      3. **Constants in patterns**, in three parts, so that patterns are
+         taken apart once, in THIR, and constants in them are evaluated
+         where rustc evaluates them (with its cycles):
+         1. *(done)* **Exhaustiveness on THIR.** rustc builds THIR only for a body
+            whose type checking found no errors (`thir_body`) and checks
+            exhaustiveness, refutability, range patterns and the lints of
+            patterns (`bindings_with_variant_name`) on THIR patterns
+            (`check_match`), which `mir_built` runs first. Bluing did
+            this in type checking, on HIR patterns, so it also reported
+            non-exhaustive matches in bodies with type errors, which rustc
+            does not. The check moves to `bluing-mir` as rustc's: a THIR
+            query and a `check_match` query in `Queries`, run by the
+            driver on every body after type checking it, with the
+            usefulness algorithm reading THIR patterns and places. No new
+            language features. Pattern lowering follows rustc's where
+            THIR now reports: a pattern the parser could not read has the
+            error type (rustc's `PatKind::Err`), so its body gets no THIR;
+            ranges are rustc's `lower_pattern_range` (missing bounds are
+            the type's extremes, `x..` includes the maximum, `x..=x` is the
+            constant `x`, `..MIN` is E0579, and an overflowing literal
+            bound is reported instead of an empty range); a pattern whose
+            lowering failed is `PatKind::Error`, and its body's matches
+            are not checked further. E0029 stays in type checking, as
+            rustc's `check_pat_range`.
+         2. **Constants as valtrees**: rustc's `const_to_pat` for scalars
+            and `&str` whose values the interpreter computes (`COMPUTED`,
+            `i8::MIN`), E0080 when evaluating fails, cycles as E0391.
+         3. **Structured constants**: tuples, arrays, references and ADTs,
+            with rustc's structural match check, which needs
+            `StructuralPartialEq` (unstable to scripts) in `std` and
+            implemented by `derive(PartialEq)`.
 4. **Wasm codegen** for integer and struct code: layout, a stackifier for
    the control-flow graph, and the module writer.
 5. **Running scripts**: the host interface for running a script's `main`,

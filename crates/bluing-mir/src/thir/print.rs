@@ -222,6 +222,7 @@ impl Printer<'_> {
                     self.pat(p, depth + 1);
                 }
             }
+            PatKind::Error => self.line(depth, &format!("PatError: {ty}")),
         }
     }
 }

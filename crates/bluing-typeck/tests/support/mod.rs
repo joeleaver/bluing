@@ -33,7 +33,7 @@ fn typeck(
     let mut results = BTreeMap::new();
     for (&owner, body) in bodies {
         if body_crate(cx, owner) == script {
-            results.insert(owner, check_body(cx, &mut NoConstants, body, bodies));
+            results.insert(owner, check_body(cx, &mut NoConstants, body));
         }
     }
     results
