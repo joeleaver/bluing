@@ -47,8 +47,12 @@ use crate::check_consts::QualifCx;
 use crate::mir::{Body, ConstantValue, Promoted};
 pub use bodies::MirUnavailable;
 pub use error::{EvalError, EvalResult};
+pub(crate) use frame::Interp;
 pub use memory::{Allocation, GlobalAlloc, Globals};
+pub(crate) use operand::Op;
+pub(crate) use operator::int_text;
 pub use util::mask as size_mask;
+pub(crate) use value::Immediate;
 pub use value::{AllocId, Pointer, Provenance, Scalar};
 
 /// The value of a constant: global memory holding a value of `ty`.
@@ -247,6 +251,19 @@ impl<'e, 'cx> Evaluator<'e, 'cx> {
         value.ok_or(EvalError::ErroneousConstant)
     }
 
+    /// Whether const checking found errors in `owner`'s body.
+    pub(crate) fn is_tainted(&self, owner: BodyOwner) -> bool {
+        self.qualifs.tainted.contains(&owner)
+    }
+
+    /// Whether some constant promoted out of `owner`'s body was evaluated
+    /// (so rustc made the promoted bodies' runtime MIR).
+    pub(crate) fn promoted_evaluated(&self, owner: BodyOwner) -> bool {
+        self.promoteds
+            .keys()
+            .any(|&(promoted_owner, ..)| promoted_owner == owner)
+    }
+
     /// The bits of the scalar constant `value`, if it can be known without
     /// generic arguments: a value, or a constant item's evaluated (which
     /// reports its errors). Promotion asks this of an index or divisor.
@@ -314,6 +331,20 @@ impl<'e, 'cx> Evaluator<'e, 'cx> {
             .entry((owner, body.promoted))
             .or_insert_with(|| Rc::new(counter::counter_blocks(body)))
             .clone()
+    }
+}
+
+/// The global memory `alloc` as a place of type `ty`, to read.
+pub(crate) fn place_in_global(
+    alloc: AllocId,
+    ty: Ty,
+    layout: Rc<bluing_ty::layout::Layout>,
+) -> place::Place {
+    place::Place {
+        ptr: Pointer::new(Provenance::new(alloc).as_immutable(), 0),
+        meta: None,
+        ty,
+        layout,
     }
 }
 

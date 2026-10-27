@@ -2,7 +2,8 @@
 //! loading and parsing, name resolution, body lowering, signature types,
 //! type checking of bodies, and, for a crate without errors, building the
 //! MIR of every body, promoting its constant expressions behind references,
-//! evaluating its constants and statics, and lowering it to runtime MIR.
+//! evaluating its constants and statics, and lowering it to runtime MIR,
+//! where the known-panics lint runs.
 //!
 //! The standard library is embedded; hosts only supply the script's files.
 
@@ -79,21 +80,42 @@ pub fn check(
         let mut evaluator = bluing_mir::interpret::Evaluator::new(&mut types, &mir, &lint_levels);
         evaluator.promote_all();
         evaluator.evaluate_crates(&crates);
+        let mut promoted: Vec<_> = evaluator.promoted_mir().collect();
+        promoted.sort_by_key(|&(owner, _)| owner);
+        // As rustc lowers each body and its promoted constants after
+        // borrow checking.
+        let mut runtime = Vec::new();
+        for (owner, mir) in &promoted {
+            let mut lower = |body: &bluing_mir::mir::Body| {
+                let mut body = body.clone();
+                let mut env = bluing_typeck::BodyEnv::new(evaluator.cx, *owner);
+                bluing_mir::transform::runtime_mir(evaluator.cx, &mut env, &mut body);
+                body
+            };
+            let body = lower(&mir.body);
+            let promoted: Vec<_> = mir.promoted.iter().map(|body| lower(body)).collect();
+            runtime.push((*owner, body, promoted));
+        }
+        // The known-panics lint on every body, then on the constants
+        // promoted out of them, which may need what it evaluated.
+        for (owner, body, _) in &runtime {
+            let found = bluing_mir::known_panics::lint_body(&mut evaluator, *owner, body);
+            evaluator.diagnostics.extend(found);
+        }
+        for (owner, _, promoted) in &runtime {
+            let found = bluing_mir::known_panics::lint_promoted(&mut evaluator, *owner, promoted);
+            evaluator.diagnostics.extend(found);
+        }
         let evaluated = std::mem::take(&mut evaluator.diagnostics);
-        let promoted: Vec<_> = evaluator.promoted_mir().collect();
         diagnostics.extend(lint_levels.apply(evaluated));
-        for (owner, mir) in promoted {
-            validate_mir(&mut types, owner, &mir.body);
+        for ((owner, mir), (_, body, runtime_promoted)) in promoted.iter().zip(&runtime) {
+            validate_mir(&mut types, *owner, &mir.body);
             for body in &mir.promoted {
-                validate_mir(&mut types, owner, body);
+                validate_mir(&mut types, *owner, body);
             }
-            // As rustc lowers each body and its promoted constants after
-            // borrow checking.
-            for body in std::iter::once(&mir.body).chain(&mir.promoted) {
-                let mut body = (**body).clone();
-                let mut env = bluing_typeck::BodyEnv::new(&mut types, owner);
-                bluing_mir::transform::runtime_mir(&mut types, &mut env, &mut body);
-                validate_mir(&mut types, owner, &body);
+            validate_mir(&mut types, *owner, body);
+            for body in runtime_promoted {
+                validate_mir(&mut types, *owner, body);
             }
         }
         diagnostics.extend(lint_levels.unfulfilled_expectations());

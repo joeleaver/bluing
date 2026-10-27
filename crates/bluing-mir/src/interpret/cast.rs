@@ -22,21 +22,11 @@ impl Interp<'_, '_, '_> {
     pub fn cast(&mut self, src: &Op, kind: CastKind, ty: Ty, dest: &Place) -> EvalResult<()> {
         match kind {
             CastKind::PointerCoercion(PointerCoercion::Unsize, _) => self.unsize(src, ty, dest),
-            CastKind::IntToInt | CastKind::IntToFloat => {
-                let scalar = self.read_scalar(src)?;
-                let value = self.int_like_value(scalar, src.ty())?;
-                let result = self.int_to(value, src.ty(), ty)?;
-                self.write_scalar(result, dest)
-            }
-            CastKind::FloatToInt | CastKind::FloatToFloat => {
-                let scalar = self.read_scalar(src)?;
-                let bits = self.scalar_to_bits(scalar)?;
-                let value = match self.ev.cx.interner.kind(src.ty()) {
-                    TyKind::Float(FloatTy::F32) => f64::from(f32::from_bits(bits as u32)),
-                    TyKind::Float(FloatTy::F64) => f64::from_bits(bits as u64),
-                    other => unreachable!("a float cast from {other:?}"),
-                };
-                let result = self.float_to(value, ty)?;
+            CastKind::IntToInt
+            | CastKind::IntToFloat
+            | CastKind::FloatToInt
+            | CastKind::FloatToFloat => {
+                let result = self.numeric_cast(src, kind, ty)?;
                 self.write_scalar(result, dest)
             }
             CastKind::PtrToPtr
@@ -86,6 +76,28 @@ impl Interp<'_, '_, '_> {
                 let ptr = Pointer::new(Provenance::new(alloc), 0);
                 self.write_scalar(Scalar::Ptr(ptr), dest)
             }
+        }
+    }
+
+    /// `src`, an integer, `bool`, `char` or float, cast to the number type
+    /// `ty` (by `kind`, one of the numeric casts).
+    pub fn numeric_cast(&mut self, src: &Op, kind: CastKind, ty: Ty) -> EvalResult<Scalar> {
+        let scalar = self.read_scalar(src)?;
+        match kind {
+            CastKind::IntToInt | CastKind::IntToFloat => {
+                let value = self.int_like_value(scalar, src.ty())?;
+                self.int_to(value, src.ty(), ty)
+            }
+            CastKind::FloatToInt | CastKind::FloatToFloat => {
+                let bits = self.scalar_to_bits(scalar)?;
+                let value = match self.ev.cx.interner.kind(src.ty()) {
+                    TyKind::Float(FloatTy::F32) => f64::from(f32::from_bits(bits as u32)),
+                    TyKind::Float(FloatTy::F64) => f64::from_bits(bits as u64),
+                    other => unreachable!("a float cast from {other:?}"),
+                };
+                self.float_to(value, ty)
+            }
+            other => unreachable!("{other:?} is not a numeric cast"),
         }
     }
 

@@ -616,12 +616,8 @@ too, in its borrow checker.
 Until milestone 4, programs that rustc rejects only because of constant
 evaluation are accepted, for the same reason: rustc evaluates constants by
 interpreting their MIR, and reports these from MIR passes. Constants and
-statics are evaluated now (steps 3 and 4 of milestone 4, part 3); still accepted
-are programs rejected only by the deny-by-default lints
-`arithmetic_overflow` and `unconditional_panic`, which rustc reports from
-constant propagation in every body (`let x: u8 = 255; x + 1`, and so also
-an unused associated constant `const C: u8 = 255 + 1;`), until step 6.
-Constants whose value Bluing needs (array lengths, discriminants and
+statics are evaluated now, and the known-panics lints run (steps 3 to 6
+of milestone 4, part 3). Constants whose value Bluing needs (array lengths, discriminants and
 constants in patterns that are not literals, constant items as generic
 arguments) are reported as not supported yet until step 7. Until code generation (its
 part 4), programs that rustc rejects only because code generation lays
@@ -925,9 +921,39 @@ In parts, each complete for what it covers:
         function pointer types have no binders yet, so it does not run
         and such MIR lacks those casts until milestone 5 brings
         higher-ranked types for region checking.
-   6. **The known-panics lint** (`arithmetic_overflow`,
-      `unconditional_panic`), rustc's constant propagation over every
-      body's runtime MIR.
+   6. *(done)* **The known-panics lint** (`arithmetic_overflow`,
+      `unconditional_panic`), rustc's `KnownPanicsLint`
+      (`bluing-mir/src/known_panics/`), run by the driver on each body's
+      runtime MIR once constants are evaluated:
+      - Constant propagation as rustc's: each block visited once, depth
+        first from the start, what is known carried from block to block
+        (a `switchInt` on a known value goes only to its target); locals
+        borrowed, dropped or too big (1024 bytes) are not propagated, and
+        those assigned more than once only within their block
+        (`CanConstProp`). Values are immediates, aggregates by field, or
+        unknown; operators, numeric casts and discriminants are the
+        interpreter's, and constants are evaluated (those of a scalar
+        layout give immediates, as rustc's), unless they or the rvalue
+        mention generic parameters. It reports shifts by at least the
+        width, overflowing additions, subtractions, multiplications and
+        negations, and assertions known to fail (indexes, divisions and
+        remainders by zero, `MIN / -1`), with rustc's messages, where
+        rustc reports them (`tests/oracle.rs` compares positions).
+      - Which bodies: functions and associated constants (rustc evaluates
+        free constants and statics instead), and their promoted constants
+        where rustc makes the promoted constants' runtime MIR: when one of
+        them was evaluated (by constant evaluation, or by the lint on the
+        owner's body), or the owner is a `const fn` or constant, whose MIR
+        rustc encodes for other crates. rustc also encodes (and so lints
+        the promoted constants of) reachable generic and `#[inline]`
+        functions, and lints those code generation evaluates; until Bluing
+        knows what is reachable and what code generation compiles (part
+        4), a lint that only such a promoted constant would get (negating
+        a minimum or an overlong shift behind `&` in a generic function)
+        is reported as not supported yet.
+      - With it, `overflowing_literals` counts negations as rustc's lint
+        does: a literal under an even chain of negations is not negated
+        (`-(-128i8)` is out of range).
    7. **Constants in types and patterns**: array lengths, const arguments
       and discriminants that are not literals, discriminant casts, and
       constants in patterns (which need rustc's structural equality),

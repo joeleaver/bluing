@@ -133,7 +133,7 @@ impl Interp<'_, '_, '_> {
     }
 
     /// Bytes in new immutable global memory.
-    fn global_bytes(&mut self, bytes: Vec<u8>) -> Pointer {
+    pub(crate) fn global_bytes(&mut self, bytes: Vec<u8>) -> Pointer {
         let alloc = self.ev.globals.insert(Allocation::from_bytes(bytes, 1));
         Pointer::new(Provenance::new(alloc), 0)
     }

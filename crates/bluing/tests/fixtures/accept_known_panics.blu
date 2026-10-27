@@ -1,0 +1,48 @@
+// bluing: ok
+// rustc: ok
+// What rustc's known-panics lint does not find: code in a branch it
+// knows is not taken, operations on values it does not know (arguments,
+// borrowed locals, locals assigned in more than one block), and lints
+// allowed where they are.
+pub fn dead(x: i32) -> i32 {
+    let mut v = x;
+    if false {
+        v = 1 << 40;
+    }
+    v
+}
+pub fn unknown(a: u8, i: usize) -> u8 {
+    let arr = [1u8, 2, 3];
+    a + 255 + arr[i]
+}
+pub fn borrowed() -> u8 {
+    let mut x = 255u8;
+    let r = &mut x;
+    *r = 0;
+    x + 1
+}
+pub fn reassigned(c: bool) -> u8 {
+    let mut x = 0u8;
+    if c {
+        x = 255;
+    }
+    x + 1
+}
+pub fn looped(n: u8) -> u8 {
+    let mut x = 250u8;
+    let mut i = 0;
+    while i < n {
+        x = x + 1;
+        i += 1;
+    }
+    x
+}
+#[allow(arithmetic_overflow)]
+pub fn allowed() -> u8 {
+    255u8 + 1
+}
+pub fn allowed_panic() -> i32 {
+    #[allow(unconditional_panic)]
+    let x = [1, 2][5];
+    x
+}

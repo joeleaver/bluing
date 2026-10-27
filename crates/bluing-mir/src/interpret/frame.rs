@@ -60,7 +60,9 @@ pub struct Interp<'i, 'e, 'cx> {
 }
 
 impl<'i, 'e, 'cx> Interp<'i, 'e, 'cx> {
-    fn new(ev: &'i mut Evaluator<'e, 'cx>) -> Self {
+    /// An interpreter with no frame yet: for evaluating constants, or for
+    /// the operations on values the known-panics lint does.
+    pub(crate) fn new(ev: &'i mut Evaluator<'e, 'cx>) -> Self {
         Interp {
             ev,
             memory: Memory::default(),

@@ -85,11 +85,25 @@ impl FnCtxt<'_, '_> {
             }
             UnaryOp::Not | UnaryOp::Neg => {
                 let ty = self.check_expr_with(inner, expected);
-                if op == UnaryOp::Neg
-                    && let Expr::Literal(Literal::Int { .. }) = self.body.exprs[inner]
-                    && let Some(entry) = self.int_literals.iter_mut().find(|(e, ..)| *e == inner)
-                {
-                    entry.2 = true;
+                // A literal under a chain of negations counts as negated
+                // (for `overflowing_literals`) when the chain's length is
+                // odd: in rustc's lint, a negation that is itself negated
+                // does not negate its operand (`-(-128i8)` is out of range).
+                if op == UnaryOp::Neg {
+                    let mut operand = inner;
+                    while let Expr::Unary {
+                        op: UnaryOp::Neg,
+                        expr: next,
+                    } = self.body.exprs[operand]
+                    {
+                        operand = next;
+                    }
+                    if let Expr::Literal(Literal::Int { .. }) = self.body.exprs[operand]
+                        && let Some(entry) =
+                            self.int_literals.iter_mut().find(|(e, ..)| *e == operand)
+                    {
+                        entry.2 = !entry.2;
+                    }
                 }
                 let kind = self.kind(ty);
                 let ok = match (op, self.class(ty)) {

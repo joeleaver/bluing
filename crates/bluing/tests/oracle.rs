@@ -12,7 +12,6 @@ use std::{
     process::Command,
 };
 
-use bluing_base::lint::Lint;
 use bluing_base::{LineIndex, Severity};
 use support::{Fixture, check_files_with, expected, render};
 
@@ -133,33 +132,37 @@ fn run_rustc(name: &str, fixture: &Fixture) -> Result<RustcOutcome, String> {
     })
 }
 
-/// `long_running_const_eval` is reported where rustc reports it: where the
-/// innermost function being evaluated is (here a loop in a `const fn`),
-/// though at the level where the evaluated constant is.
+/// The lints MIR passes report are reported where rustc reports them:
+/// `long_running_const_eval` where the innermost function being evaluated
+/// is (here a loop in a `const fn`), though at the level where the
+/// evaluated constant is; the known-panics lint at each operation.
 #[test]
-fn long_running_const_eval_is_where_rustcs_is() {
-    let name = "reject_long_running_const_eval";
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/fixtures/{name}.blu"));
-    let text = fs::read_to_string(path).expect("read the fixture");
-    let fixture = Fixture::parse(&text).expect("a fixture");
-    let checked = check_files_with(&fixture.file_refs(), &fixture.options);
-    let lint = checked
-        .diagnostics
-        .iter()
-        .find(|d| d.lint == Some(Lint::LongRunningConstEval))
-        .expect("Bluing reports the lint");
-    let pos = LineIndex::new(&checked.files.get(lint.file).text).line_col(lint.range.start());
-    let bluing = format!("{}:{}", pos.line, pos.col);
-    let rustc = run_rustc(name, &fixture).expect("run rustc");
-    let mut lines = rustc.stderr.lines();
-    lines
-        .find(|line| line.ends_with("constant evaluation is taking a long time"))
-        .expect("rustc reports the lint");
-    let at = lines
-        .find_map(|line| line.trim().strip_prefix("--> "))
-        .expect("rustc says where");
-    let (_, rustc_pos) = at.split_once(':').expect("a position");
-    assert_eq!(bluing, rustc_pos);
+fn mir_lints_are_where_rustcs_are() {
+    for name in ["reject_long_running_const_eval", "reject_known_panics"] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/fixtures/{name}.blu"));
+        let text = fs::read_to_string(path).expect("read the fixture");
+        let fixture = Fixture::parse(&text).expect("a fixture");
+        let checked = check_files_with(&fixture.file_refs(), &fixture.options);
+        let bluing: Vec<String> = (checked.diagnostics.iter())
+            .filter(|d| d.lint.is_some())
+            .map(|d| {
+                let pos = LineIndex::new(&checked.files.get(d.file).text).line_col(d.range.start());
+                format!("{}:{}", pos.line, pos.col)
+            })
+            .collect();
+        let rustc = run_rustc(name, &fixture).expect("run rustc");
+        let mut lines = rustc.stderr.lines();
+        let mut rustcs = Vec::new();
+        while lines.any(|line| line.starts_with("error: ") && !line.starts_with("error: aborting"))
+        {
+            let at = lines
+                .find_map(|line| line.trim().strip_prefix("--> "))
+                .expect("rustc says where");
+            let (_, pos) = at.split_once(':').expect("a position");
+            rustcs.push(pos.to_owned());
+        }
+        assert_eq!(bluing, rustcs, "{name}");
+    }
 }
 
 /// Scripts trust the standard library; this checks it, items and bodies,

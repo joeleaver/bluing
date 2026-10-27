@@ -21,16 +21,16 @@ decisions and the roadmap; update it when a decision changes.
 
 ## Where things stand
 
-The roadmap in DESIGN.md marks what is done. As of 2026-10-26: milestones 1
+The roadmap in DESIGN.md marks what is done. As of 2026-10-27: milestones 1
 to 3 and parts 1 and 2 of milestone 4 (THIR, region scopes and MIR
-building, in `bluing-mir`) are done, and steps 1 to 5 of part 3 (lint
+building, in `bluing-mir`) are done, and steps 1 to 6 of part 3 (lint
 levels, attributes and MIR source scopes; layout; the interpreter, in
 `bluing-mir/src/interpret/`; promotion, in `bluing-mir/src/transform/`;
 runtime MIR with drop elaboration, in `transform/runtime/` and
-`transform/elaborate/`); **next is step 6 of part 3, the known-panics
-lint**, on runtime MIR ("Milestone 4" in DESIGN.md). Until part 3 is done
-Bluing accepts programs rustc rejects only through the known-panics lints;
-DESIGN.md lists them. Lints are diagnostics with a `bluing_base::lint::Lint`, whose levels
+`transform/elaborate/`; the known-panics lint, in `known_panics/`);
+**next is step 7 of part 3, constants in types and patterns** ("Milestone
+4" in DESIGN.md). Until then constants whose value type checking needs are
+not supported yet; DESIGN.md lists them. Lints are diagnostics with a `bluing_base::lint::Lint`, whose levels
 `bluing_hir::lint` applies last ("Lints and attributes" in DESIGN.md);
 attribute checks are `bluing-syntax/src/attrs/`. The trait solver is `crates/bluing-typeck/src/traits/`; operators
 are `ops.rs` and `ops_overloaded.rs` there, coercions `coerce/`, casts
@@ -84,7 +84,8 @@ generate impl source in
    every body's MIR and simplifies it, then the evaluator const checks
    (`check_consts/`) and promotes (`transform/`) every body and evaluates
    constants and statics (`interpret/`); then each body is lowered to
-   runtime MIR (`transform/runtime_mir`), all of it validated too.
+   runtime MIR (`transform/runtime_mir`), where the known-panics lint runs
+   (`known_panics/`), all of it validated too.
 
 `bluing-std` embeds the standard library's Bluing sources; `bluing-base`
 holds file ids and the one list of diagnostic codes.

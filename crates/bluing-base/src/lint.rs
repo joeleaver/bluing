@@ -52,6 +52,9 @@ pub enum Lint {
     /// `Self::Name` in a type, naming an associated type, where `Self` is
     /// an enum with a variant `Name`.
     AmbiguousAssociatedItems,
+    /// An arithmetic operation sure to overflow (`255u8 + 1`), as rustc's
+    /// constant propagation over runtime MIR finds it.
+    ArithmeticOverflow,
     /// A binding in a pattern named like a unit variant of the matched
     /// enum (`match e { A => ... }` without `E::`).
     BindingsWithVariantName,
@@ -79,6 +82,9 @@ pub enum Lint {
     /// A Unicode character that changes the direction of text, in a
     /// literal.
     TextDirectionCodepointInLiteral,
+    /// An operation sure to panic (an index out of bounds, a division by
+    /// zero), as rustc's constant propagation over runtime MIR finds it.
+    UnconditionalPanic,
     /// An `#[expect(lint)]` whose lint did not fire.
     UnfulfilledLintExpectations,
     /// A static whose type has no values.
@@ -86,8 +92,9 @@ pub enum Lint {
 }
 
 impl Lint {
-    pub const ALL: [Lint; 14] = [
+    pub const ALL: [Lint; 16] = [
         Lint::AmbiguousAssociatedItems,
+        Lint::ArithmeticOverflow,
         Lint::BindingsWithVariantName,
         Lint::DerefNullptr,
         Lint::IllFormedAttributeInput,
@@ -99,6 +106,7 @@ impl Lint {
         Lint::StaticMutRefs,
         Lint::TextDirectionCodepointInComment,
         Lint::TextDirectionCodepointInLiteral,
+        Lint::UnconditionalPanic,
         Lint::UnfulfilledLintExpectations,
         Lint::UninhabitedStatic,
     ];
@@ -106,6 +114,7 @@ impl Lint {
     pub fn name(self) -> &'static str {
         match self {
             Lint::AmbiguousAssociatedItems => "ambiguous_associated_items",
+            Lint::ArithmeticOverflow => "arithmetic_overflow",
             Lint::BindingsWithVariantName => "bindings_with_variant_name",
             Lint::DerefNullptr => "deref_nullptr",
             Lint::IllFormedAttributeInput => "ill_formed_attribute_input",
@@ -117,6 +126,7 @@ impl Lint {
             Lint::StaticMutRefs => "static_mut_refs",
             Lint::TextDirectionCodepointInComment => "text_direction_codepoint_in_comment",
             Lint::TextDirectionCodepointInLiteral => "text_direction_codepoint_in_literal",
+            Lint::UnconditionalPanic => "unconditional_panic",
             Lint::UnfulfilledLintExpectations => "unfulfilled_lint_expectations",
             Lint::UninhabitedStatic => "uninhabited_static",
         }
