@@ -34,10 +34,9 @@ for wasm32), step 2 (the ABI, the encoder, linear memory, in
 `bluing-codegen`) and step 3 (the stackifier) are done. Step 4,
 lowering scalars, calls and control flow, is five commits (DESIGN.md);
 4.4.1 (module assembly, locals, the run harness), 4.4.2 (integer
-operators and casts), 4.4.3 (floats, but `%`), 4.4.4.1 (inline 128-bit
-operations and shifts) and 4.4.4.2 (128-bit multiplication and
-division) are done. **Next is 4.4.4.3, casts between 128-bit integers
-and floats, and float `%`** (see "Part 4 (wasm codegen)" below). What is not supported yet is listed in
+operators and casts), 4.4.3 (floats) and 4.4.4 (128-bit integers and
+float `%`, three commits) are done. **Next is 4.4.5, function
+pointers** (see "Part 4 (wasm codegen)" below). What is not supported yet is listed in
 DESIGN.md and pinned by `subset_*` fixtures. Lints are diagnostics with a `bluing_base::lint::Lint`, whose levels
 `bluing_hir::lint` applies last ("Lints and attributes" in DESIGN.md);
 attribute checks are `bluing-syntax/src/attrs/`. The trait solver is `crates/bluing-typeck/src/traits/`; operators
@@ -126,9 +125,8 @@ generate impl source in
   analyses before codegen (done, three commits); 2. ABI and the module
   writer (done); 3. the stackifier (done); 4. lowering scalars, calls and
   control flow, with a run harness (4.4.1, 4.4.2 integer operators
-  and casts, 4.4.3 floats, 4.4.4.1 inline 128-bit operations, 4.4.4.2
-  128-bit multiplication and division, done; 4.4.4.3 casts between
-  128-bit integers and floats and float `%`, 4.4.5 function pointers);
+  and casts, 4.4.3 floats, 4.4.4 128-bit integers and float `%`, done;
+  4.4.5 function pointers);
   5. lowering memory and aggregates, with the frame.
   `wasmparser` (validation, already a dev-dependency of `bluing-codegen`)
   and `wasmi` (running, for step 4) may be dev-dependencies only, agreed
@@ -200,18 +198,17 @@ generate impl source in
   integers are kept extended to 32 bits in their `i32`.
 - `rvalue.rs` has the integer operators and casts (`Int`, `int_of`,
   `extend_narrow`) and sends floats to `float.rs` and 128-bit integers
-  (`Int::size == 16`) to `wide.rs`. Float `%` is "float remainders"
-  until 4.4.4.3: libm's generic `fmod` (the one at the pinned commit)
-  needs 128-bit division and multiplication for `f64`, which on wasm32
-  call compiler-builtins' `__udivti3`/`__multi3`, so it is ported with
-  them (decided with the user on 2026-10-28).
+  (`Int::size == 16`) to `wide.rs`. Float `%` calls libm's `fmod`
+  (`builtins/fmod.rs`), whose `f64` reduction calls the 128-bit
+  division and multiplication ports, as on wasm32.
 - `builtins/` holds the compiler's own functions: ports of the
   `compiler-builtins`/`libm` routines rustc's wasm32 code calls (find
   which with `rustc --emit=obj` and `wasm-tools print`, looking at the
   imports), one file per source file, written with `asm.rs`'s `Asm`
   (128-bit `Pair`s of locals: `add`, `sub`, `lt_u`, `leading_zeros`,
   and `lshr`/`shl`/`mul` calling the shift and `__multi3` ports, as the
-  compiled source does). A builtin may call others (`__divti3` calls
+  compiled source does; `ints.rs` gives `fmod`'s `U` and `D` at either
+  width). A builtin may call others (`__divti3` calls
   `__udivti3`, which calls `u128_div_rem`).
   `Functions::builtin` gives one's index (after the instances) and
   `push_builtins` writes those called. A port follows the source at
@@ -220,7 +217,9 @@ generate impl source in
   bytes) until step 5: the ABI returns it through a pointer. Run
   fixtures give one half (`tests/run/wide.blu`'s `half`). Mutate a
   port (break one branch) to check the fixture reaches it: the first
-  division fixture missed the trifecta's correction branch. A run that
+  division fixture missed the trifecta's correction branch, and the
+  first conversion fixture the sticky bits. A Python model of a port
+  finds the inputs that reach a branch. A run that
   exhausts its fuel fails the harness. Generic
   helpers in run fixtures that compare through `PartialOrd`/`PartialEq`
   take references, so they wait for step 5: write comparisons out.

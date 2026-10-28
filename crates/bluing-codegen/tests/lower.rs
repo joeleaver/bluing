@@ -32,14 +32,6 @@ fn codegen(text: &str) -> Result<Module, Unsupported> {
 fn what_is_not_lowered_yet_is_reported() {
     let cases = [
         (
-            "pub fn rem(a: f32, b: f32) -> f32 { a % b }",
-            "float remainders, in `rem`",
-        ),
-        (
-            "pub fn to_float(a: u128) -> f64 { a as f64 }",
-            "casts between 128-bit integers and floats, in `to_float`",
-        ),
-        (
             "pub fn borrowed(x: u32) -> u32 { let r = &x; *r }",
             "locals that need a place in memory, in `borrowed`",
         ),
@@ -100,6 +92,21 @@ fn builtins_are_added_once_when_called() {
             "__lshrti3",
             "__multi3",
             "__ashlti3"
+        ]
+    );
+    assert_eq!(
+        names("pub fn rem(a: f64, b: f64) -> f64 { a % b }"),
+        [
+            "rem",
+            "fmod",
+            "fmod::reduction::<f64>",
+            "__ashlti3",
+            "__udivti3",
+            "__umodti3",
+            "linear_mul_reduction::<u64>",
+            "u128_div_rem",
+            "__multi3",
+            "__lshrti3"
         ]
     );
 }

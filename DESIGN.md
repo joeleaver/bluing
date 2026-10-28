@@ -1404,7 +1404,7 @@ In parts, each complete for what it covers:
          subnormals, rounding and saturation; the harness compares
          floats by bits, NaNs alike (Rust leaves their sign and payload
          unspecified).
-      4. **128-bit integers and float `%`**, as two `i64`s, the low
+      4. *(done)* **128-bit integers and float `%`**, as two `i64`s, the low
          half first. rustc's wasm32 code computes some operations inline
          and calls `compiler-builtins` (or `libm`) for the rest; Bluing
          does the same, with ports of those routines at the pinned commit
@@ -1448,13 +1448,27 @@ In parts, each complete for what it covers:
             checksums over pseudo-random operands. The harness now fails
             a run that exhausts its fuel, which it had counted as a trap
             both sides share.
-         3. **Casts between 128-bit integers and floats, and float
-            `%`**: `__floattisf`, `__floattidf`, `__floatuntisf`,
-            `__floatuntidf`, `__fixsfti`, `__fixdfti`, `__fixunssfti`,
-            `__fixunsdfti`; `libm`'s generic `fmod` (`fmodf`, `fmod`),
-            whose `f64` reduction divides and multiplies 128-bit
-            integers through 2.'s routines, as on wasm32 (moved from
-            step 3 on 2026-10-28).
+         3. *(done)* **Casts between 128-bit integers and floats, and
+            float `%`**: `__floatuntisf`, `__floatuntidf`, `__floattisf`,
+            `__floattidf`, `__fixunssfti`, `__fixunsdfti`, `__fixsfti`,
+            `__fixdfti` (`builtins/conv.rs`, from `float/conv.rs`), a
+            float-to-integer cast wrapped in the selects LLVM saturates
+            with (`lower/float.rs`); `libm`'s generic `fmod` (`fmodf`,
+            `fmod`: `builtins/fmod.rs` from `math/generic/fmod.rs`, its
+            `reduction` a builtin of its own, and
+            `builtins/modular.rs`'s `linear_mul_reduction` from
+            `math/support/modular.rs`), over `builtins/ints.rs`'s `U`
+            and `D` (`u32`/`u64`, `u64`/`u128`), whose `u128` products
+            and divisions are 2.'s routines, as on wasm32 (moved from
+            step 3 on 2026-10-28). Runs: `tests/run/wide_floats.blu`
+            and `tests/run/float_rem.blu`, edges and rounding ties and
+            each reduction path, and checksums over pseudo-random
+            operands. Mutants that survive are unobservable: the
+            conversions' out-of-bounds results (LLVM's selects replace
+            them), `linear_mul_reduction`'s power-of-two branch below
+            `U::BITS` (`fmod` reaches it only where it gives 0), and
+            `shift_reduce`'s mask (a model of the algorithm finds no
+            input `fmod` gives where it matters).
       5. **Function pointers**: a function reified to a pointer is its
          table index; calls through pointers (`call_indirect`), and
          comparing them.

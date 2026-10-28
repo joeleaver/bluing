@@ -2,12 +2,15 @@
 //! IEEE 754 arithmetic rounding to nearest, comparisons false on NaN but
 //! for `!=`, negation flipping the sign. A cast to an integer saturates
 //! (NaN gives 0), as Rust's `as` does; one from an integer, or between
-//! floats, rounds to nearest.
+//! floats, rounds to nearest. `%`, and casts to and from 128-bit integers,
+//! call the builtins rustc's wasm32 code calls (`builtins/fmod.rs`,
+//! `builtins/conv.rs`).
 
 use bluing_mir::mir::{BinOp, CastKind, Operand};
 use bluing_ty::ty::{FloatTy, Ty, TyKind};
 
 use super::Unsupported;
+use super::builtins::Builtin;
 use super::function::FunctionCx;
 use crate::abi::ValType;
 use crate::wasm::instr::Instr;
@@ -48,7 +51,13 @@ impl FunctionCx<'_, '_, '_> {
             BinOp::Le => num(float, Num::F32Le, Num::F64Le),
             BinOp::Gt => num(float, Num::F32Gt, Num::F64Gt),
             BinOp::Ge => num(float, Num::F32Ge, Num::F64Ge),
-            BinOp::Rem => return Err(Unsupported::new("float remainders")),
+            BinOp::Rem => {
+                self.push_operand(lhs)?;
+                self.push_operand(rhs)?;
+                let index = self.functions.builtin(Builtin::Fmod(float));
+                self.code.push(Instr::Call(index));
+                return Ok(());
+            }
             BinOp::BitAnd
             | BinOp::BitOr
             | BinOp::BitXor
@@ -86,12 +95,18 @@ impl FunctionCx<'_, '_, '_> {
         match kind {
             CastKind::IntToFloat => {
                 let source = self.int_of(source_ty)?;
-                if source.size == 16 {
-                    return Err(Unsupported::new(
-                        "casts between 128-bit integers and floats",
-                    ));
-                }
                 let target = self.float_of(target).expect("a cast to a float");
+                if source.size == 16 {
+                    self.push_operand(operand)?;
+                    let builtin = if source.signed {
+                        Builtin::Floatti(target)
+                    } else {
+                        Builtin::Floatunti(target)
+                    };
+                    let index = self.functions.builtin(builtin);
+                    self.code.push(Instr::Call(index));
+                    return Ok(());
+                }
                 self.push_operand(operand)?;
                 // A narrow integer is extended in its `i32` already.
                 let instr = match (target, source.wide(), source.signed) {
@@ -110,9 +125,7 @@ impl FunctionCx<'_, '_, '_> {
                 let source = self.float_of(source_ty).expect("a cast from a float");
                 let target = self.int_of(target)?;
                 if target.size == 16 {
-                    return Err(Unsupported::new(
-                        "casts between 128-bit integers and floats",
-                    ));
+                    return self.push_float_to_wide(source, target.signed, operand);
                 }
                 self.push_operand(operand)?;
                 let f64 = source == FloatTy::F64;
@@ -155,6 +168,89 @@ impl FunctionCx<'_, '_, '_> {
                 }
             }
             _ => unreachable!("`{kind:?}` is not a float cast"),
+        }
+        Ok(())
+    }
+
+    /// A float `as` a 128-bit integer, as LLVM lowers the saturating cast
+    /// on wasm32: the builtin's result, chosen by selects that saturate
+    /// (the builtin saturates already, so they keep its result).
+    fn push_float_to_wide(
+        &mut self,
+        float: FloatTy,
+        signed: bool,
+        operand: &Operand,
+    ) -> Result<(), Unsupported> {
+        let f64 = float == FloatTy::F64;
+        let value = self.new_local(if f64 { ValType::F64 } else { ValType::F32 });
+        self.push_operand(operand)?;
+        self.code.push(Instr::LocalTee(value));
+        let builtin = if signed {
+            Builtin::Fixti(float)
+        } else {
+            Builtin::Fixunsti(float)
+        };
+        let index = self.functions.builtin(builtin);
+        self.code.push(Instr::Call(index));
+        let [lo, hi] = [(); 2].map(|()| self.new_local(ValType::I64));
+        self.code.extend([Instr::LocalSet(hi), Instr::LocalSet(lo)]);
+        // The bounds: below, `-2^127` (signed) or 0; above, the largest
+        // float below 2^127 (signed) or 2^128.
+        let (low, high) = match (f64, signed) {
+            (true, true) => (
+                Instr::F64Const((1 << 63) | ((1023 + 127) << 52)),
+                Instr::F64Const(((1023 + 126) << 52) | ((1 << 52) - 1)),
+            ),
+            (true, false) => (
+                Instr::F64Const(0),
+                Instr::F64Const(((1023 + 127) << 52) | ((1 << 52) - 1)),
+            ),
+            (false, true) => (
+                Instr::F32Const((1 << 31) | ((127 + 127) << 23)),
+                Instr::F32Const(((127 + 126) << 23) | ((1 << 23) - 1)),
+            ),
+            (false, false) => (
+                Instr::F32Const(0),
+                Instr::F32Const(((127 + 127) << 23) | ((1 << 23) - 1)),
+            ),
+        };
+        let (ge, gt, ne) = if f64 {
+            (Num::F64Ge, Num::F64Gt, Num::F64Ne)
+        } else {
+            (Num::F32Ge, Num::F32Gt, Num::F32Ne)
+        };
+        let (min_hi, max_hi) = if signed {
+            (i64::MIN, i64::MAX)
+        } else {
+            (0, -1)
+        };
+        for (half, min, max) in [(lo, 0, -1), (hi, min_hi, max_hi)] {
+            // Signed: `f != f ? 0 : (f > high ? MAX : (f >= low ? result :
+            // MIN))`; unsigned: `f > high ? MAX : (f >= 0 ? result : 0)`.
+            if signed {
+                self.code.push(Instr::I64Const(0));
+            }
+            self.code.extend([
+                Instr::I64Const(max),
+                Instr::LocalGet(half),
+                Instr::I64Const(min),
+                Instr::LocalGet(value),
+                low.clone(),
+                Instr::Num(ge),
+                Instr::Select,
+                Instr::LocalGet(value),
+                high.clone(),
+                Instr::Num(gt),
+                Instr::Select,
+            ]);
+            if signed {
+                self.code.extend([
+                    Instr::LocalGet(value),
+                    Instr::LocalGet(value),
+                    Instr::Num(ne),
+                    Instr::Select,
+                ]);
+            }
         }
         Ok(())
     }

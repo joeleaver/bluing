@@ -1,0 +1,139 @@
+// Casts between 128-bit integers and floats: `__floatuntisf`,
+// `__floatuntidf`, `__floattisf`, `__floattidf` (rounding to nearest,
+// ties to even) and `__fixunssfti`, `__fixunsdfti`, `__fixsfti`,
+// `__fixdfti` (saturating, NaN giving 0), then checksums over
+// pseudo-random values both ways.
+
+// A function cannot return a 128-bit integer before step 5, so each gives
+// a half of its result, the high one if `high`.
+fn half(r: u128, high: bool) -> u64 {
+    if high { (r >> 64) as u64 } else { r as u64 }
+}
+
+pub fn u_to_f32(a: u128) -> f32 { a as f32 }
+pub fn u_to_f64(a: u128) -> f64 { a as f64 }
+pub fn i_to_f32(a: i128) -> f32 { a as f32 }
+pub fn i_to_f64(a: i128) -> f64 { a as f64 }
+
+// run: u_to_f32(0)
+// run: u_to_f32(1)
+// run: u_to_f32(16777217)
+// run: u_to_f32(16777219)
+// run: u_to_f32(18446744073709551615)
+// run: u_to_f32(18446744073709551617)
+// run: u_to_f32(340282346638528859811704183484516925440)
+// run: u_to_f32(340282356779733661637539395458142568447)
+// run: u_to_f32(340282356779733661637539395458142568448)
+// run: u_to_f32(340282366920938463463374607431768211455)
+// run: u_to_f32(170141183460469231731687303715884105728)
+// run: u_to_f32(85070601871439417691875574796402098176)
+// run: u_to_f32(1267650675786093127411026624513)
+// run: u_to_f32(1267650675786093127411026624512)
+// run: i_to_f32(-1267650675786093127411026624513)
+// run: u_to_f64(0)
+// run: u_to_f64(9007199254740993)
+// run: u_to_f64(9007199254740995)
+// run: u_to_f64(18446744073709551617)
+// run: u_to_f64(36893488147419107328)
+// run: u_to_f64(36893488147419107329)
+// run: u_to_f64(340282366920938463463374607431768211455)
+// run: u_to_f64(170141183460469231731687303715884105729)
+// run: u_to_f64(1267650600228229542234191560705)
+// run: u_to_f64(1267650600228229542234191560704)
+// run: i_to_f64(-1267650600228229542234191560705)
+// run: u_to_f64(1329227995784916020477759649956757505)
+// run: i_to_f64(1329227995784916020477759649956757505)
+// run: i_to_f32(-1)
+// run: i_to_f32(-16777217)
+// run: i_to_f32(-170141183460469231731687303715884105728)
+// run: i_to_f32(170141183460469231731687303715884105727)
+// run: i_to_f32(-18446744073709551617)
+// run: i_to_f64(-9007199254740993)
+// run: i_to_f64(-170141183460469231731687303715884105728)
+// run: i_to_f64(170141183460469231731687303715884105727)
+// run: i_to_f64(-36893488147419107329)
+
+pub fn f32_to_u(a: f32, high: bool) -> u64 { half(a as u128, high) }
+pub fn f64_to_u(a: f64, high: bool) -> u64 { half(a as u128, high) }
+pub fn f32_to_i(a: f32, high: bool) -> u64 { half((a as i128) as u128, high) }
+pub fn f64_to_i(a: f64, high: bool) -> u64 { half((a as i128) as u128, high) }
+
+// run: f32_to_u(NaN, false)
+// run: f32_to_u(-1, false)
+// run: f32_to_u(-0.0, false)
+// run: f32_to_u(0.99, false)
+// run: f32_to_u(1, false)
+// run: f32_to_u(1.5e19, false)
+// run: f32_to_u(1.5e19, true)
+// run: f32_to_u(3.4028235e38, false)
+// run: f32_to_u(3.4028235e38, true)
+// run: f32_to_u(inf, false)
+// run: f32_to_u(inf, true)
+// run: f32_to_u(-inf, true)
+// run: f64_to_u(NaN, true)
+// run: f64_to_u(12345.678, false)
+// run: f64_to_u(1e30, false)
+// run: f64_to_u(1e30, true)
+// run: f64_to_u(3.402823669209384e38, false)
+// run: f64_to_u(3.402823669209384e38, true)
+// run: f64_to_u(3.4028236692093846e38, false)
+// run: f64_to_u(3.4028236692093846e38, true)
+// run: f64_to_u(1e300, true)
+// run: f64_to_u(-1e300, true)
+// run: f32_to_i(NaN, true)
+// run: f32_to_i(-1.5, false)
+// run: f32_to_i(-1.5, true)
+// run: f32_to_i(1.7014117e38, false)
+// run: f32_to_i(1.7014117e38, true)
+// run: f32_to_i(1.7014118e38, true)
+// run: f32_to_i(-1.7014118e38, false)
+// run: f32_to_i(-1.7014118e38, true)
+// run: f32_to_i(-1.7014119e38, true)
+// run: f32_to_i(-inf, false)
+// run: f32_to_i(inf, true)
+// run: f64_to_i(-0.5, true)
+// run: f64_to_i(-12345678901234567890.0, false)
+// run: f64_to_i(-12345678901234567890.0, true)
+// run: f64_to_i(1.7014118346046921e38, false)
+// run: f64_to_i(1.7014118346046921e38, true)
+// run: f64_to_i(1.7014118346046923e38, true)
+// run: f64_to_i(-1.7014118346046923e38, true)
+// run: f64_to_i(-1.7014118346046925e38, false)
+// run: f64_to_i(-1.7014118346046925e38, true)
+// run: f64_to_i(NaN, false)
+
+fn next(x: u64) -> u64 {
+    let x = x ^ (x << 13);
+    let x = x ^ (x >> 7);
+    x ^ (x << 17)
+}
+
+fn mix(sum: u64, value: u128, salt: u32) -> u64 {
+    sum ^ ((value as u64) << salt) ^ ((value >> 64) as u64) ^ (sum >> 3)
+}
+
+// Integers of every length to floats and back: the round trip's bits
+// depend on every rounding.
+pub fn round_trips(seed: u64, n: u32) -> u64 {
+    let mut x = seed;
+    let mut sum = 0;
+    let mut i = 0;
+    while i < n {
+        x = next(x);
+        let hi = x;
+        x = next(x);
+        let lo = x;
+        x = next(x);
+        let a = (((hi as u128) << 64) | lo as u128) >> ((x % 128) as u32);
+        sum = mix(sum, (a as f32) as u128, 1);
+        sum = mix(sum, (a as f64) as u128, 2);
+        let s = a as i128;
+        sum = mix(sum, ((s as f32) as i128) as u128, 3);
+        sum = mix(sum, ((-s as f64) as i128) as u128, 4);
+        i += 1;
+    }
+    sum
+}
+
+// run: round_trips(1, 300)
+// run: round_trips(88172645463325252, 300)
