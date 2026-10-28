@@ -8,8 +8,11 @@
 //!
 //! The two modules' ABIs agree only for scalars (rustc returns a pair
 //! through a pointer, Bluing as two results), so a function called from
-//! here takes and gives integers, `bool`s, `char`s or `()`; a program
-//! reduces anything else to those itself.
+//! here takes and gives integers, floats, `bool`s, `char`s or `()`; a
+//! program reduces anything else to those itself. A float argument is
+//! anything `str::parse` reads (`inf` and `NaN` among them); float results
+//! compare by their bits, but NaNs, whose sign and payload Rust leaves
+//! unspecified, are all alike.
 
 mod support;
 
@@ -23,7 +26,7 @@ use bluing_codegen::lower::{codegen_module, exported_functions};
 use bluing_mir::mono::Reachability;
 use bluing_mir::mono::collector::collect;
 use bluing_mir::mono::instance::InstanceDef;
-use wasmi::{Config, Engine, Linker, Module, Store, Val};
+use wasmi::{Config, Engine, F32, F64, Linker, Module, Store, Val};
 
 /// How much a call may run: far more than any program here needs.
 const FUEL: u64 = 10_000_000;
@@ -250,6 +253,8 @@ fn arg_vals(arg: &str, ty: &str) -> Vec<Val> {
             assert!(chars.next().is_none(), "one character");
             vec![Val::I32(c as i32)]
         }
+        "f32" => vec![Val::F32(F32::from(arg.parse::<f32>().expect("an f32")))],
+        "f64" => vec![Val::F64(F64::from(arg.parse::<f64>().expect("an f64")))],
         _ => {
             let digits = arg.replace('_', "");
             let value: i128 = match digits.strip_prefix('-') {
@@ -270,6 +275,11 @@ fn arg_vals(arg: &str, ty: &str) -> Vec<Val> {
 
 /// The value of type `ty` that `outputs` are.
 fn result_of(outputs: &[Val], ty: &str, extended: bool) -> String {
+    match (ty, outputs.first()) {
+        ("f32", Some(Val::F32(value))) => return float_result(f64::from(f32::from(*value))),
+        ("f64", Some(Val::F64(value))) => return float_result(f64::from(*value)),
+        _ => {}
+    }
     let raw = match outputs.first() {
         Some(Val::I32(value)) => i64::from(*value),
         Some(Val::I64(value)) => *value,
@@ -304,5 +314,15 @@ fn result_of(outputs: &[Val], ty: &str, extended: bool) -> String {
             char::from_u32(value as u32).map_or("an invalid char".to_owned(), |c| format!("{c:?}"))
         }
         _ => value.to_string(),
+    }
+}
+
+/// A float result: its value exactly, or `NaN` for any NaN.
+fn float_result(value: f64) -> String {
+    if value.is_nan() {
+        "NaN".to_owned()
+    } else {
+        // Debug formatting tells every other value apart, `-0.0` included.
+        format!("{value:?}")
     }
 }

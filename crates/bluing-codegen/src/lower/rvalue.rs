@@ -1,4 +1,5 @@
-//! Operators and casts on integers of up to 64 bits, `bool`s and `char`s,
+//! Operators and casts on integers of up to 64 bits, `bool`s and `char`s
+//! (those on floats are `float.rs`),
 //! as MIR means them (rustc's interpreter computes the same): arithmetic
 //! wraps, a `WithOverflow` form also gives whether it overflowed, a shift
 //! takes its amount modulo the width. Division by zero and overflowing
@@ -21,14 +22,14 @@ use crate::wasm::num::Num;
 
 /// An integer type (`bool` and `char` among them) as wasm holds it.
 #[derive(Clone, Copy, Debug)]
-struct Int {
+pub(super) struct Int {
     /// In bytes: 1, 2, 4 or 8.
-    size: u64,
-    signed: bool,
+    pub size: u64,
+    pub signed: bool,
 }
 
 impl Int {
-    fn wide(self) -> bool {
+    pub fn wide(self) -> bool {
         self.size == 8
     }
 
@@ -49,7 +50,7 @@ impl Int {
 
 impl FunctionCx<'_, '_, '_> {
     /// The integer type `ty` is, or what about it is not lowered yet.
-    fn int_of(&mut self, ty: Ty) -> Result<Int, Unsupported> {
+    pub(super) fn int_of(&mut self, ty: Ty) -> Result<Int, Unsupported> {
         let layout = layout_of(self.ev, ty, self.substs);
         let [scalar] = scalars_of(&layout)[..] else {
             unreachable!("an operator's operands are scalars")
@@ -60,12 +61,12 @@ impl FunctionCx<'_, '_, '_> {
                 size: integer.size(),
                 signed,
             }),
-            Primitive::Float(_) => Err(Unsupported::new("float operators")),
+            Primitive::Float(_) => unreachable!("floats are `float.rs`'s"),
             Primitive::Pointer => Err(Unsupported::new("pointer operators")),
         }
     }
 
-    fn operand_ty(&mut self, operand: &Operand) -> Ty {
+    pub(super) fn operand_ty(&mut self, operand: &Operand) -> Ty {
         let ty = operand.ty(&self.body.local_decls, &mut self.ev.cx.interner);
         bluing_mir::mono::instance::monomorphize(self.ev, ty, self.substs)
     }
@@ -92,6 +93,9 @@ impl FunctionCx<'_, '_, '_> {
         rhs: &Operand,
     ) -> Result<(), Unsupported> {
         let ty = self.operand_ty(lhs);
+        if let Some(float) = self.float_of(ty) {
+            return self.push_float_binary(op, float, lhs, rhs);
+        }
         let int = self.int_of(ty)?;
         match op {
             BinOp::AddWithOverflow | BinOp::SubWithOverflow | BinOp::MulWithOverflow => {
@@ -308,6 +312,10 @@ impl FunctionCx<'_, '_, '_> {
         if op == UnOp::PtrMetadata {
             return Err(Unsupported::new("pointer metadata"));
         }
+        if let Some(float) = self.float_of(ty) {
+            assert_eq!(op, UnOp::Neg, "`!` is not an operator on floats");
+            return self.push_float_neg(float, operand);
+        }
         let is_bool = matches!(self.ev.cx.interner.kind(ty), TyKind::Bool);
         let int = self.int_of(ty)?;
         match op {
@@ -341,7 +349,8 @@ impl FunctionCx<'_, '_, '_> {
         match kind {
             CastKind::IntToInt => {}
             CastKind::IntToFloat | CastKind::FloatToInt | CastKind::FloatToFloat => {
-                return Err(Unsupported::new("float casts"));
+                let target = bluing_mir::mono::instance::monomorphize(self.ev, target, self.substs);
+                return self.push_float_cast(kind, operand, target);
             }
             CastKind::PtrToPtr
             | CastKind::FnPtrToPtr

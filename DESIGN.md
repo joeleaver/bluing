@@ -1394,15 +1394,30 @@ In parts, each complete for what it covers:
          compares it as a `u128` first). Runs: `tests/run/integers.blu`,
          every operator at the edges of each width, the overflow traps
          included.
-      3. **Floats**: arithmetic, comparisons, negation, casts between
-         floats and integers (float to integer saturating) and between
-         floats; `%` by ports of `libm`'s `fmodf` and `fmod`, emitted as
-         functions when used.
-      4. **128-bit integers**: as two `i64`s; addition, subtraction,
-         comparisons and bitwise operations inline, multiplication,
-         division, remainder, shifts and their checked forms by ports of
-         `compiler-builtins` (`__multi3`, `__udivti3` and the others),
-         emitted when used.
+      3. *(done)* **Floats** (`lower/float.rs`): arithmetic,
+         comparisons and negation as wasm's instructions (IEEE 754,
+         rounding to nearest); casts to integers saturating (`trunc_sat`,
+         to `i32` then clamped for 8- and 16-bit targets), from integers
+         and between floats rounding to nearest. `%` moved to step 4
+         (2026-10-28, with the user): see there. Runs:
+         `tests/run/floats.blu`, at NaN, the infinities, `-0.0`,
+         subnormals, rounding and saturation; the harness compares
+         floats by bits, NaNs alike (Rust leaves their sign and payload
+         unspecified).
+      4. **128-bit integers and float `%`**: as two `i64`s; addition,
+         subtraction, comparisons and bitwise operations inline,
+         multiplication, division, remainder, shifts and their checked
+         forms by ports of `compiler-builtins` (`__multi3`, `__udivti3`
+         and the others), emitted when used, as are casts between them
+         and floats (`__floattisf`, `__fixunsdfti` and the others).
+         Float `%` is a port of
+         `libm`'s generic `fmod` at the pinned commit (`fmodf` and
+         `fmod`), emitted when used; for `f64` it divides and multiplies
+         128-bit integers, which on wasm32 are calls to those ports, so
+         it comes with them (moved from step 3 on 2026-10-28). The
+         ports are wasm functions written by the compiler: Bluing's
+         `std` has no intrinsics or primitive methods yet to write them
+         in Bluing.
       5. **Function pointers**: a function reified to a pointer is its
          table index; calls through pointers (`call_indirect`), and
          comparing them.

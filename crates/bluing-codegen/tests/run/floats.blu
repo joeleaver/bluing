@@ -1,0 +1,300 @@
+// Float arithmetic, comparisons, negation and casts, at the edges: NaN,
+// the infinities, `-0.0`, subnormals, rounding and saturation.
+
+pub fn add32(a: f32, b: f32) -> f32 { a + b }
+pub fn sub32(a: f32, b: f32) -> f32 { a - b }
+pub fn mul32(a: f32, b: f32) -> f32 { a * b }
+pub fn div32(a: f32, b: f32) -> f32 { a / b }
+pub fn neg32(a: f32) -> f32 { -a }
+
+pub fn add64(a: f64, b: f64) -> f64 { a + b }
+pub fn sub64(a: f64, b: f64) -> f64 { a - b }
+pub fn mul64(a: f64, b: f64) -> f64 { a * b }
+pub fn div64(a: f64, b: f64) -> f64 { a / b }
+pub fn neg64(a: f64) -> f64 { -a }
+
+// run: add32(0.1, 0.2)
+// run: add32(16777216, 1)
+// run: add32(inf, -inf)
+// run: add32(-0.0, 0.0)
+// run: add32(-0.0, -0.0)
+// run: add32(3.4028235e38, 3.4028235e38)
+// run: add32(NaN, 1)
+// run: sub32(1, 1)
+// run: sub32(-0.0, 0.0)
+// run: sub32(inf, inf)
+// run: sub32(1e-45, 1e-45)
+// run: mul32(1e-45, 0.5)
+// run: mul32(1e-45, 1.5)
+// run: mul32(-2, 0)
+// run: mul32(inf, 0)
+// run: mul32(1.1, 1.1)
+// run: div32(1, 3)
+// run: div32(1, 0)
+// run: div32(-1, 0)
+// run: div32(1, -0.0)
+// run: div32(0, 0)
+// run: div32(inf, inf)
+// run: div32(1e-45, 2)
+// run: neg32(0)
+// run: neg32(-0.0)
+// run: neg32(inf)
+// run: neg32(NaN)
+// run: neg32(1.5)
+
+// run: add64(0.1, 0.2)
+// run: add64(9007199254740992, 1)
+// run: add64(9007199254740992, 3)
+// run: add64(-0.0, 0.0)
+// run: add64(1.7976931348623157e308, 1.7976931348623157e308)
+// run: sub64(5e-324, 5e-324)
+// run: sub64(-inf, -inf)
+// run: mul64(5e-324, 0.5)
+// run: mul64(5e-324, 1.5)
+// run: mul64(1e200, 1e200)
+// run: mul64(-1e200, 1e200)
+// run: mul64(NaN, 0)
+// run: div64(1, 3)
+// run: div64(-1, 0)
+// run: div64(0, -0.0)
+// run: div64(2.2250738585072014e-308, 4)
+// run: neg64(0)
+// run: neg64(-inf)
+// run: neg64(NaN)
+
+pub fn eq32(a: f32, b: f32) -> bool { a == b }
+pub fn ne32(a: f32, b: f32) -> bool { a != b }
+pub fn lt32(a: f32, b: f32) -> bool { a < b }
+pub fn le32(a: f32, b: f32) -> bool { a <= b }
+pub fn gt32(a: f32, b: f32) -> bool { a > b }
+pub fn ge32(a: f32, b: f32) -> bool { a >= b }
+pub fn eq64(a: f64, b: f64) -> bool { a == b }
+pub fn ne64(a: f64, b: f64) -> bool { a != b }
+pub fn lt64(a: f64, b: f64) -> bool { a < b }
+pub fn le64(a: f64, b: f64) -> bool { a <= b }
+pub fn gt64(a: f64, b: f64) -> bool { a > b }
+pub fn ge64(a: f64, b: f64) -> bool { a >= b }
+
+// run: eq32(0, -0.0)
+// run: eq32(NaN, NaN)
+// run: eq32(1.5, 1.5)
+// run: ne32(NaN, NaN)
+// run: ne32(1, 1)
+// run: ne32(1, 2)
+// run: lt32(1, 2)
+// run: lt32(2, 1)
+// run: lt32(NaN, 1)
+// run: lt32(-inf, -3.4028235e38)
+// run: le32(-0.0, 0)
+// run: le32(1, NaN)
+// run: gt32(inf, 3.4028235e38)
+// run: gt32(NaN, NaN)
+// run: ge32(0, -0.0)
+// run: ge32(NaN, 0)
+// run: eq64(0, -0.0)
+// run: eq64(NaN, 1)
+// run: ne64(NaN, 1)
+// run: ne64(0.5, 0.5)
+// run: lt64(5e-324, 0)
+// run: lt64(0, 5e-324)
+// run: le64(inf, inf)
+// run: le64(NaN, inf)
+// run: gt64(-0.0, 0)
+// run: gt64(1, -1)
+// run: ge64(-inf, -inf)
+// run: ge64(-inf, NaN)
+
+// Saturating casts to integers: NaN gives 0, out of range the nearest
+// bound, and fractions round toward zero.
+pub fn f64_to_i8(a: f64) -> i8 { a as i8 }
+pub fn f64_to_u8(a: f64) -> u8 { a as u8 }
+pub fn f64_to_i16(a: f64) -> i16 { a as i16 }
+pub fn f64_to_u16(a: f64) -> u16 { a as u16 }
+pub fn f64_to_i32(a: f64) -> i32 { a as i32 }
+pub fn f64_to_u32(a: f64) -> u32 { a as u32 }
+pub fn f64_to_i64(a: f64) -> i64 { a as i64 }
+pub fn f64_to_u64(a: f64) -> u64 { a as u64 }
+pub fn f64_to_isize(a: f64) -> isize { a as isize }
+pub fn f64_to_usize(a: f64) -> usize { a as usize }
+pub fn f32_to_i8(a: f32) -> i8 { a as i8 }
+pub fn f32_to_u8(a: f32) -> u8 { a as u8 }
+pub fn f32_to_i16(a: f32) -> i16 { a as i16 }
+pub fn f32_to_u16(a: f32) -> u16 { a as u16 }
+pub fn f32_to_i32(a: f32) -> i32 { a as i32 }
+pub fn f32_to_u32(a: f32) -> u32 { a as u32 }
+pub fn f32_to_i64(a: f32) -> i64 { a as i64 }
+pub fn f32_to_u64(a: f32) -> u64 { a as u64 }
+
+// run: f64_to_i8(127.9)
+// run: f64_to_i8(128)
+// run: f64_to_i8(-128.9)
+// run: f64_to_i8(-129)
+// run: f64_to_i8(-1e300)
+// run: f64_to_i8(NaN)
+// run: f64_to_i8(-0.5)
+// run: f64_to_u8(255.5)
+// run: f64_to_u8(256)
+// run: f64_to_u8(-1)
+// run: f64_to_u8(-0.9)
+// run: f64_to_u8(inf)
+// run: f64_to_u8(-inf)
+// run: f64_to_u8(NaN)
+// run: f64_to_i16(32767.5)
+// run: f64_to_i16(-32769)
+// run: f64_to_i16(1e10)
+// run: f64_to_i16(-1e10)
+// run: f64_to_u16(65535.9)
+// run: f64_to_u16(65536)
+// run: f64_to_u16(-3)
+// run: f64_to_u16(4294967296)
+// run: f64_to_i32(2147483647.9)
+// run: f64_to_i32(2147483648)
+// run: f64_to_i32(-2147483648.9)
+// run: f64_to_i32(-2147483649)
+// run: f64_to_i32(NaN)
+// run: f64_to_i32(-7.9)
+// run: f64_to_u32(4294967295.9)
+// run: f64_to_u32(4294967296)
+// run: f64_to_u32(-1)
+// run: f64_to_u32(inf)
+// run: f64_to_i64(9223372036854775807)
+// run: f64_to_i64(-9223372036854775808)
+// run: f64_to_i64(-1e19)
+// run: f64_to_i64(1e19)
+// run: f64_to_i64(-inf)
+// run: f64_to_i64(NaN)
+// run: f64_to_u64(18446744073709551615)
+// run: f64_to_u64(18446744073709549568)
+// run: f64_to_u64(-0.0)
+// run: f64_to_u64(-1)
+// run: f64_to_u64(NaN)
+// run: f64_to_isize(-3e9)
+// run: f64_to_isize(3e9)
+// run: f64_to_usize(5e9)
+// run: f64_to_usize(12.75)
+// run: f32_to_i8(-128.5)
+// run: f32_to_i8(200)
+// run: f32_to_i8(NaN)
+// run: f32_to_u8(255.9)
+// run: f32_to_u8(-inf)
+// run: f32_to_i16(-40000)
+// run: f32_to_u16(70000)
+// run: f32_to_u16(-1e-45)
+// run: f32_to_i32(2147483648)
+// run: f32_to_i32(-2147483904)
+// run: f32_to_i32(16777217)
+// run: f32_to_u32(4294967296)
+// run: f32_to_u32(4294967040)
+// run: f32_to_u32(NaN)
+// run: f32_to_i64(-9.223372e18)
+// run: f32_to_i64(1e19)
+// run: f32_to_u64(1.8446743e19)
+// run: f32_to_u64(1e20)
+// run: f32_to_u64(-5)
+
+// Casts from integers round to nearest, ties to even.
+pub fn i8_to_f32(a: i8) -> f32 { a as f32 }
+pub fn u8_to_f64(a: u8) -> f64 { a as f64 }
+pub fn i16_to_f64(a: i16) -> f64 { a as f64 }
+pub fn u16_to_f32(a: u16) -> f32 { a as f32 }
+pub fn i32_to_f32(a: i32) -> f32 { a as f32 }
+pub fn u32_to_f32(a: u32) -> f32 { a as f32 }
+pub fn u32_to_f64(a: u32) -> f64 { a as f64 }
+pub fn i64_to_f32(a: i64) -> f32 { a as f32 }
+pub fn i64_to_f64(a: i64) -> f64 { a as f64 }
+pub fn u64_to_f32(a: u64) -> f32 { a as f32 }
+pub fn u64_to_f64(a: u64) -> f64 { a as f64 }
+pub fn usize_to_f64(a: usize) -> f64 { a as f64 }
+
+// run: i8_to_f32(-128)
+// run: u8_to_f64(255)
+// run: i16_to_f64(-32768)
+// run: u16_to_f32(65535)
+// run: i32_to_f32(16777217)
+// run: i32_to_f32(16777219)
+// run: i32_to_f32(-2147483648)
+// run: i32_to_f32(2147483647)
+// run: u32_to_f32(4294967295)
+// run: u32_to_f32(4294967167)
+// run: u32_to_f64(4294967295)
+// run: i64_to_f32(-9223372036854775808)
+// run: i64_to_f32(9007199791611905)
+// run: i64_to_f64(9007199254740993)
+// run: i64_to_f64(-9007199254740995)
+// run: u64_to_f32(18446744073709551615)
+// run: u64_to_f64(18446744073709551615)
+// run: u64_to_f64(9223372036854775809)
+// run: usize_to_f64(4294967295)
+
+pub fn f64_to_f32(a: f64) -> f32 { a as f32 }
+pub fn f32_to_f64(a: f32) -> f64 { a as f64 }
+pub fn f64_to_f64(a: f64) -> f64 { a as f64 }
+
+// run: f64_to_f32(0.1)
+// run: f64_to_f32(3.4028235677973366e38)
+// run: f64_to_f32(3.4028236e38)
+// run: f64_to_f32(1e39)
+// run: f64_to_f32(-1e39)
+// run: f64_to_f32(1e-46)
+// run: f64_to_f32(-1e-46)
+// run: f64_to_f32(1.0000000596046448)
+// run: f64_to_f32(NaN)
+// run: f64_to_f32(-0.0)
+// run: f32_to_f64(0.1)
+// run: f32_to_f64(1e-45)
+// run: f32_to_f64(-inf)
+// run: f64_to_f64(-0.0)
+
+// Floats in loops and constants.
+const STEP: f64 = 0.125;
+
+pub fn newton_sqrt(a: f64) -> f64 {
+    let mut x = a;
+    let mut i = 0;
+    while i < 30 {
+        x = (x + a / x) * 0.5;
+        i += 1;
+    }
+    x
+}
+
+pub fn steps_to(limit: f64) -> u32 {
+    let mut x = 0.0;
+    let mut n = 0;
+    while x < limit {
+        x += STEP;
+        n += 1;
+    }
+    n
+}
+
+pub fn sum_tenths(n: u32) -> f32 {
+    let mut sum = 0.0f32;
+    let mut i = 0;
+    while i < n {
+        sum += 0.1;
+        i += 1;
+    }
+    sum
+}
+
+pub fn sign(a: f64) -> i8 {
+    if a > 0.0 {
+        1
+    } else if a < 0.0 {
+        -1
+    } else {
+        0
+    }
+}
+
+// run: newton_sqrt(2)
+// run: newton_sqrt(1e10)
+// run: steps_to(10)
+// run: steps_to(0)
+// run: sum_tenths(10)
+// run: sum_tenths(1000)
+// run: sign(-0.0)
+// run: sign(NaN)
+// run: sign(-1e-300)
+// run: sign(inf)

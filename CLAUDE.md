@@ -33,9 +33,10 @@ them. Part 4, wasm codegen, is split into five steps in DESIGN.md; step 1
 for wasm32), step 2 (the ABI, the encoder, linear memory, in
 `bluing-codegen`) and step 3 (the stackifier) are done. Step 4,
 lowering scalars, calls and control flow, is five commits (DESIGN.md);
-4.4.1 (module assembly, locals, the run harness) and 4.4.2 (integer
-operators and casts) are done. **Next is 4.4.3, floats** (see "Part 4
-(wasm codegen)" below). What is not supported yet is listed in
+4.4.1 (module assembly, locals, the run harness), 4.4.2 (integer
+operators and casts) and 4.4.3 (floats, but `%`) are done. **Next is
+4.4.4, 128-bit integers and float `%`** (see "Part 4 (wasm codegen)"
+below). What is not supported yet is listed in
 DESIGN.md and pinned by `subset_*` fixtures. Lints are diagnostics with a `bluing_base::lint::Lint`, whose levels
 `bluing_hir::lint` applies last ("Lints and attributes" in DESIGN.md);
 attribute checks are `bluing-syntax/src/attrs/`. The trait solver is `crates/bluing-typeck/src/traits/`; operators
@@ -123,9 +124,9 @@ generate impl source in
 - The split is decided (DESIGN.md, "Milestone 4", part 4): 1. the
   analyses before codegen (done, three commits); 2. ABI and the module
   writer (done); 3. the stackifier (done); 4. lowering scalars, calls and
-  control flow, with a run harness (4.4.1 and 4.4.2, integer operators
-  and casts, done; 4.4.3 floats, 4.4.4 128-bit integers, 4.4.5 function
-  pointers); 5. lowering memory and aggregates, with the frame.
+  control flow, with a run harness (4.4.1, 4.4.2 integer operators
+  and casts, 4.4.3 floats, done; 4.4.4 128-bit integers and float `%`,
+  4.4.5 function pointers); 5. lowering memory and aggregates, with the frame.
   `wasmparser` (validation, already a dev-dependency of `bluing-codegen`)
   and `wasmi` (running, for step 4) may be dev-dependencies only, agreed
   with the user; the compiler writes modules itself. Drop glue waits for
@@ -195,15 +196,21 @@ generate impl source in
   `terminator.rs` (switches, calls, assertions, returns). Narrow
   integers are kept extended to 32 bits in their `i32`.
 - `rvalue.rs` has the integer operators and casts (`Int`, `int_of`,
-  `extend_narrow`); 4.4.3 adds floats beside them (`int_of` reports
-  "float operators" and `push_cast` "float casts" until then). Generic
+  `extend_narrow`) and sends floats to `float.rs`. Float `%` is
+  "float remainders" until 4.4.4: libm's generic `fmod` (the one at the
+  pinned commit) needs 128-bit division and multiplication for `f64`,
+  which on wasm32 call compiler-builtins' `__udivti3`/`__multi3`, so it
+  is ported with them (decided with the user on 2026-10-28). Those
+  ports are wasm helper functions `Functions` adds when first used
+  (Bluing's `std` has no intrinsics or primitive methods to write them
+  in). Generic
   helpers in run fixtures that compare through `PartialOrd`/`PartialEq`
   take references, so they wait for step 5: write comparisons out.
 - `tests/run.rs` is the harness: `// run: f(args)` lines in
   `tests/run/*.blu`, run on Bluing's module and rustc's (`rustc` on the
   path) under `wasmi` (`portable-dispatch`: its tail-call dispatch grows
   the native stack in unoptimized builds). Only scalars cross the
-  boundary. Every behavior a commit lowers gets run cases, traps
+  boundary; floats compare by bits, all NaNs alike. Every behavior a commit lowers gets run cases, traps
   included (a failing assertion traps in both).
 - `tests/lower.rs` pins `Unsupported` messages and sweeps every function
   collected from `bluing-mir`'s test programs (lowered or reported,

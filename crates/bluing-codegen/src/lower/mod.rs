@@ -11,6 +11,7 @@
 //! The driver does not call code generation until all of it is lowered.
 
 mod analyze;
+mod float;
 mod function;
 mod operand;
 mod rvalue;

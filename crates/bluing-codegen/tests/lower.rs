@@ -32,16 +32,16 @@ fn codegen(text: &str) -> Result<Module, Unsupported> {
 fn what_is_not_lowered_yet_is_reported() {
     let cases = [
         (
-            "pub fn add(a: f32, b: f32) -> f32 { a + b }",
-            "float operators, in `add`",
+            "pub fn rem(a: f32, b: f32) -> f32 { a % b }",
+            "float remainders, in `rem`",
         ),
         (
             "pub fn less(a: u128, b: u128) -> bool { a < b }",
             "128-bit integer operators, in `less`",
         ),
         (
-            "pub fn to_float(a: u32) -> f64 { a as f64 }",
-            "float casts, in `to_float`",
+            "pub fn to_float(a: u128) -> f64 { a as f64 }",
+            "128-bit integer operators, in `to_float`",
         ),
         (
             "pub fn borrowed(x: u32) -> u32 { let r = &x; *r }",
