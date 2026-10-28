@@ -34,16 +34,27 @@ struct Pick {
     receiver: Ty,
 }
 
+/// The method a method call names, as written (rustc's path segment).
+pub struct MethodSegment<'s> {
+    pub name: &'s Name,
+    pub range: TextRange,
+    pub generic_args: Option<&'s GenericArgs>,
+}
+
 impl FnCtxt<'_, '_> {
     pub fn check_method_call(
         &mut self,
         expr: ExprId,
         receiver: ExprId,
-        name: &Name,
-        name_range: TextRange,
-        generic_args: Option<&GenericArgs>,
+        segment: MethodSegment<'_>,
         args: &[ExprId],
+        expected: crate::fn_ctxt::Expectation,
     ) -> Ty {
+        let MethodSegment {
+            name,
+            range: name_range,
+            generic_args,
+        } = segment;
         let receiver_ty = self.check_expr(receiver);
         // What obligations imply may tell the receiver's type.
         let receiver_ty = self.structurally_resolve(receiver_ty);
@@ -107,7 +118,7 @@ impl FnCtxt<'_, '_> {
         let callable = bluing_ty::ty::CallableId::Fn(pick.method);
         let (inputs, output) = self.callable_sig(callable, substs, range);
         self.unify(inputs[0], pick.receiver);
-        self.check_args(expr, &inputs[1..], args);
+        self.check_argument_types(expr, &inputs[1..], output, expected, args);
         output
     }
 

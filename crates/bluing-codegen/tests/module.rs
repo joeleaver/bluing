@@ -141,7 +141,7 @@ fn statics_are_laid_out_after_the_stack_and_relocated() {
         pub static PAIR: (u8, &u16) = (7, &0x0102);
         fn pointed() -> u8 { 3 }
         pub static FUNCTION: fn() -> u8 = pointed;
-        pub static OPTION: Option<fn() -> u8> = Some(pointed as fn() -> u8);
+        pub static OPTION: Option<fn() -> u8> = Some(pointed);
         pub static NONE: Option<fn() -> u8> = None;
     ";
     let (bytes, statics) = module_of(text);

@@ -1,0 +1,11 @@
+// bluing: type-mismatch, type-mismatch
+// rustc: error
+// An expected result type only guides the arguments: one that cannot be
+// coerced to what is expected is still a mismatch.
+fn pointed() -> u8 {
+    3
+}
+pub fn calls() {
+    let _f: Option<fn() -> u16> = Some(pointed);
+    let _g: Option<&mut u8> = Some(&5);
+}

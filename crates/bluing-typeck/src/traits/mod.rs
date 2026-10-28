@@ -116,6 +116,18 @@ impl Fulfillment {
     /// Proves every obligation it can, as long as that makes progress, and
     /// reports those that cannot hold.
     pub fn select_where_possible(&mut self, solver: &mut Solver<'_, '_>) {
+        self.process(solver, true);
+    }
+
+    /// Proves what it can without reporting anything; whether nothing
+    /// failed (what is left may still hold), as rustc's
+    /// `try_evaluate_obligations` finding no errors.
+    pub fn evaluate_where_possible(&mut self, solver: &mut Solver<'_, '_>) -> bool {
+        self.process(solver, false)
+    }
+
+    fn process(&mut self, solver: &mut Solver<'_, '_>, report: bool) -> bool {
+        let mut ok = true;
         loop {
             let mut progress = false;
             for obligation in std::mem::take(&mut self.pending) {
@@ -134,20 +146,22 @@ impl Fulfillment {
                     Selection::Ambiguous => self.pending.push(obligation),
                     Selection::Unsatisfied => {
                         progress = true;
-                        if self.first_failure(solver.cx, &obligation, predicate) {
+                        ok = false;
+                        if report && self.first_failure(solver.cx, &obligation, predicate) {
                             solver.report_unsatisfied(&obligation, predicate);
                         }
                     }
                     Selection::Overflow => {
                         progress = true;
-                        if self.first_failure(solver.cx, &obligation, predicate) {
+                        ok = false;
+                        if report && self.first_failure(solver.cx, &obligation, predicate) {
                             solver.report_overflow(&obligation, predicate);
                         }
                     }
                 }
             }
             if !progress {
-                return;
+                return ok;
             }
         }
     }

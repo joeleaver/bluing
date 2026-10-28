@@ -8,8 +8,7 @@ use bluing_hir::{DefId, FnId, GenericOwner, StructId, VariantId};
 use bluing_ty::fold::subst;
 use bluing_ty::ty::{AdtId, CallableId, Substs, Ty, TyKind};
 
-use crate::fn_ctxt::FnCtxt;
-use crate::results::AutoBorrow;
+use crate::fn_ctxt::{Expectation, FnCtxt};
 
 impl FnCtxt<'_, '_> {
     pub fn check_value_path(&mut self, expr: ExprId, path: &Path) -> Ty {
@@ -146,7 +145,13 @@ impl FnCtxt<'_, '_> {
         }
     }
 
-    pub fn check_call(&mut self, expr: ExprId, callee: ExprId, args: &[ExprId]) -> Ty {
+    pub fn check_call(
+        &mut self,
+        expr: ExprId,
+        callee: ExprId,
+        args: &[ExprId],
+        expected: Expectation,
+    ) -> Ty {
         let callee_ty = self.check_expr(callee);
         let is_unsafe = match self.kind(callee_ty) {
             TyKind::FnDef(CallableId::Fn(id), _) => self.cx.items.fn_sigs[id].is_unsafe,
@@ -182,39 +187,8 @@ impl FnCtxt<'_, '_> {
                 return self.cx.interner.error();
             }
         };
-        self.check_args(expr, &inputs, args);
+        self.check_argument_types(expr, &inputs, output, expected, args);
         output
-    }
-
-    /// Checks arguments against parameter types, and their number.
-    pub fn check_args(&mut self, expr: ExprId, inputs: &[Ty], args: &[ExprId]) {
-        if inputs.len() != args.len() {
-            let range = self.expr_range(expr);
-            let message = format!(
-                "this function takes {} argument{} but {} were supplied",
-                inputs.len(),
-                if inputs.len() == 1 { "" } else { "s" },
-                args.len()
-            );
-            self.error(range, Code::ArgCount, message);
-        }
-        for (i, &arg) in args.iter().enumerate() {
-            match inputs.get(i) {
-                Some(&input) => {
-                    self.check_expr_coercible(arg, input);
-                    // A reborrowed argument's borrow is two-phase.
-                    if let Some(adjustment) = self.results.adjustments.get_mut(arg)
-                        && adjustment.borrow
-                            == Some(AutoBorrow::Ref(bluing_ty::ty::Mutability::Mut))
-                    {
-                        adjustment.two_phase = true;
-                    }
-                }
-                None => {
-                    self.check_expr(arg);
-                }
-            }
-        }
     }
 
     /// The parameter and return types of a function or constructor,

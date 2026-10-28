@@ -725,6 +725,15 @@ In parts, each complete for what it covers:
      the `break` of a desugared `while` is a statement without semicolon,
      so its `!` is coerced to `()`. A reified function pointer records
      whether it is `unsafe`, and an unsizing autoref its pointer coercion.
+     A call's arguments (of functions, constructors and methods) are
+     checked as rustc's `check_argument_types` (`bluing-typeck/src/
+     args.rs`): the callee's result made a subtype of the expected type,
+     speculatively (rolled back, the variables it made fresh, as rustc's
+     `fudge_inference_if_ok`, if the parameter types are well-formed),
+     gives each argument's expected type; the argument is coerced to it,
+     and the parameter's type must equal it. So `Some(f)` where
+     `Option<fn()>` is expected reifies `f` (fixed on 2026-10-28; before,
+     a false mismatch).
    - Still to come: user type annotations (milestone 5); source scopes and lint levels, which
      part 3's MIR lints need. String patterns call `<str as
      PartialEq>::eq`, which `std` implements since part 3's step 7.3.3.

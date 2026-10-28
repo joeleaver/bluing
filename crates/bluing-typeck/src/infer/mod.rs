@@ -4,6 +4,7 @@
 //! unsuffixed literals and can only become integer or float types; if
 //! nothing decides them they fall back to `i32` and `f64`, as in Rust.
 
+mod fudge;
 mod regions;
 
 use bluing_ty::fold::{TyFolder, super_fold_ty};

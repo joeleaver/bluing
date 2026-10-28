@@ -10,6 +10,7 @@
 //! not supported yet.
 
 mod adt;
+mod args;
 mod assoc;
 mod assoc_trait;
 mod autoderef;

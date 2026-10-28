@@ -44,21 +44,21 @@ impl FnCtxt<'_, '_> {
             Expr::Break { target, value } => self.check_break(expr, *target, *value),
             Expr::Continue { .. } => self.intern(TyKind::Never),
             Expr::Return(value) => self.check_return(expr, *value),
-            Expr::Call { callee, args } => self.check_call(expr, *callee, args),
+            Expr::Call { callee, args } => self.check_call(expr, *callee, args, expected),
             Expr::MethodCall {
                 receiver,
                 method,
                 method_range,
                 generic_args,
                 args,
-            } => self.check_method_call(
-                expr,
-                *receiver,
-                method,
-                *method_range,
-                generic_args.as_ref(),
-                args,
-            ),
+            } => {
+                let segment = crate::method::MethodSegment {
+                    name: method,
+                    range: *method_range,
+                    generic_args: generic_args.as_ref(),
+                };
+                self.check_method_call(expr, *receiver, segment, args, expected)
+            }
             Expr::Field {
                 base,
                 name,
@@ -238,7 +238,7 @@ impl FnCtxt<'_, '_> {
 impl FnCtxt<'_, '_> {
     /// The expectation for a value that will be borrowed as `ty`: only a
     /// hint when `ty` ends in a slice or `str`, which no value has.
-    fn rvalue_hint(&mut self, ty: Ty) -> Expectation {
+    pub(crate) fn rvalue_hint(&mut self, ty: Ty) -> Expectation {
         let tail = self.struct_tail(ty);
         match self.kind(tail) {
             TyKind::Slice(_) | TyKind::Str => Expectation::RvalueLikeUnsized(ty),
