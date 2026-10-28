@@ -21,7 +21,7 @@ decisions and the roadmap; update it when a decision changes.
 
 ## Where things stand
 
-The roadmap in DESIGN.md marks what is done. As of 2026-10-27: milestones 1
+The roadmap in DESIGN.md marks what is done. As of 2026-10-28: milestones 1
 to 3 and parts 1 to 3 of milestone 4 are done: THIR, region scopes and
 MIR building (`bluing-mir`); lint levels and MIR source scopes; layout;
 the interpreter (`bluing-mir/src/interpret/`); promotion
@@ -118,13 +118,15 @@ generate impl source in
 ### Part 4 (wasm codegen)
 
 - The split is decided (DESIGN.md, "Milestone 4", part 4): 1. the
-  analyses before codegen, in three commits (1.1 effective visibilities
-  and the reachable set, done; 1.2 instances and the collector; 1.3 types
-  too big for wasm32); 2. ABI and the module writer; 3. the stackifier;
-  4. lowering scalars, calls and control flow, with a run harness; 5.
-  lowering memory and aggregates. `wasmparser` (validation) and `wasmi`
-  (running) may be added as dev-dependencies only; the compiler writes
-  modules itself. Drop glue waits for `Drop` (milestone 6).
+  analyses before codegen (done, three commits); 2. ABI and the module
+  writer (done); 3. the stackifier; 4. lowering scalars, calls and
+  control flow, with a run harness; 5. lowering memory and aggregates.
+  `wasmparser` (validation, already a dev-dependency of `bluing-codegen`)
+  and `wasmi` (running, for step 4) may be dev-dependencies only, agreed
+  with the user; the compiler writes modules itself. Drop glue waits for
+  `Drop` (milestone 6). Each step is one commit on `main` after the four
+  checks; propose a split of a step into commits when it is big (as step
+  1 was) and wait for the user.
 - Effective visibilities are `bluing_hir::effective_vis` (resolution's
   part) and `bluing_ty::privacy` (rustc_privacy's `EmbargoVisitor`),
   keyed by `VisDef` (definitions, fields, constructors, impls, imports);
@@ -149,11 +151,47 @@ generate impl source in
   collection found no errors (rustc's code generation laying out ABIs,
   locals and places; fatal, the first only).
 - `bluing-codegen`: `abi.rs` (rustc's `FnAbi`, tested against
-  `#[rustc_abi(debug)]`, and Bluing's wasm signatures), `wasm/` (the
-  encoder), `memory.rs` (stack first, then global allocations with
-  relocated pointers; table slot 0 empty). `wasmparser` validates modules
-  in its tests. Step 3, the stackifier: Ramsey's "Beyond Relooper" on
-  MIR's graph (reverse postorder, dominator tree), as DESIGN.md says.
+  `#[rustc_abi(debug)]`, and Bluing's wasm signatures: pairs as two
+  values and two results, `u128` as two `i64`s, a return pointer first),
+  `wasm/` (the encoder: `Module`, `Instr`, every MVP instruction plus
+  multi-value, bulk memory, sign extension, saturating truncation),
+  `memory.rs` (`MemoryLayout`: a 1 MiB stack first under
+  `__stack_pointer`, then global allocations placed on demand with
+  relocated pointers; table slot 0 empty, so function pointers are never
+  null). Nothing assembles a script's module yet: function indices, the
+  table and exports come with step 4; `tests/module.rs` assembles one by
+  hand with `unreachable` bodies.
+
+### Starting step 3 (the stackifier)
+
+- DESIGN.md: "wasm's structured `block`/`loop`/`if` from MIR's
+  control-flow graph, by Ramsey's 'Beyond Relooper' (the dominator tree in
+  reverse postorder; `switchInt` as `br_table` or branches). MIR built
+  from Rust is reducible, so an irreducible graph is a compiler bug."
+  Ramsey's paper is "Beyond Relooper: recursive translation of
+  unstructured control flow to structured control flow" (ICFP 2022); this
+  is Bluing's own code, not a rustc port, so follow the paper.
+- What exists: `Body::reverse_postorder` and `successors` in
+  `bluing-mir/src/mir/cfg.rs`; no dominator tree yet (rustc's is
+  `rustc_data_structures/src/graph/dominators/`, Lengauer-Tarjan; porting
+  it is fine). Runtime MIR's terminators under `panic=abort`: `Goto`,
+  `SwitchInt`, `Return`, `Unreachable`, `Call` (one target or none),
+  `Assert`, `Drop` (no glue yet), no unwind edges in functions. A body
+  may be lowered only in the blocks that run once monomorphized
+  (`mono/mentioned.rs`'s `mono_reachable`).
+- Keep the stackifier independent of instruction selection: it should
+  produce a structured tree over MIR blocks (where each block's code goes,
+  which `br` depth each edge is), which step 4 fills with instructions.
+  Test it on hand-built graphs (loops, nested loops, `match` with many
+  arms, early `return`, `break` out of nested loops) and on every function
+  of the existing MIR test programs, checking each structured tree is
+  valid (every edge a forward `br` to an enclosing `block` or a backward
+  `br` to an enclosing `loop`) and, encoded with placeholder bodies,
+  validates with `wasmparser`.
+- The full test suite takes about 8 minutes (the fixture oracle about 5:
+  every fixture runs the collector); run single test binaries while
+  working (`cargo test -p bluing-codegen`, `--test mono`).
+
 - Codegen starts from runtime MIR: what `transform/runtime_mir` gives
   after the known-panics lint (the driver, `crates/bluing/src/lib.rs`,
   builds it for a crate without errors). Under `panic=abort` it has no
@@ -188,6 +226,12 @@ generate impl source in
    every body and evaluates constants and statics (`interpret/`); then
    each body is lowered to runtime MIR (`transform/runtime_mir`), where the
    known-panics lint runs (`known_panics/`), all of it validated too.
+
+6. After the known-panics lint, for a crate without errors: the reachable
+   set (`bluing-mir/src/mono/reachable.rs`), the collector
+   (`mono/collector/`), types too big for wasm32 (`mono/layouts.rs`),
+   then the lint on promoted constants. `bluing-codegen` (ABI, memory,
+   encoder) is not called by the driver yet.
 
 `bluing-std` embeds the standard library's Bluing sources; `bluing-base`
 holds file ids and the one list of diagnostic codes.
