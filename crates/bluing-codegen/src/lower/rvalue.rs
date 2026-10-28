@@ -1,5 +1,5 @@
 //! Operators and casts on integers of up to 64 bits, `bool`s and `char`s
-//! (those on floats are `float.rs`),
+//! (those on floats are `float.rs`, on 128-bit integers `wide.rs`),
 //! as MIR means them (rustc's interpreter computes the same): arithmetic
 //! wraps, a `WithOverflow` form also gives whether it overflowed, a shift
 //! takes its amount modulo the width. Division by zero and overflowing
@@ -10,7 +10,7 @@
 //! result again.
 
 use bluing_mir::mir::{BinOp, CastKind, Operand, UnOp};
-use bluing_ty::layout::{Integer, Primitive};
+use bluing_ty::layout::Primitive;
 use bluing_ty::ty::{Ty, TyKind};
 
 use super::Unsupported;
@@ -23,12 +23,13 @@ use crate::wasm::num::Num;
 /// An integer type (`bool` and `char` among them) as wasm holds it.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Int {
-    /// In bytes: 1, 2, 4 or 8.
+    /// In bytes: 1, 2, 4, 8 or 16 (`wide.rs`'s).
     pub size: u64,
     pub signed: bool,
 }
 
 impl Int {
+    /// Whether it is held in an `i64`.
     pub fn wide(self) -> bool {
         self.size == 8
     }
@@ -56,7 +57,6 @@ impl FunctionCx<'_, '_, '_> {
             unreachable!("an operator's operands are scalars")
         };
         match scalar.primitive() {
-            Primitive::Int(Integer::I128, _) => Err(Unsupported::new("128-bit integer operators")),
             Primitive::Int(integer, signed) => Ok(Int {
                 size: integer.size(),
                 signed,
@@ -73,7 +73,7 @@ impl FunctionCx<'_, '_, '_> {
 
     /// Extends the value on the stack from its width, which an operation
     /// may have left.
-    fn extend_narrow(&mut self, int: Int) {
+    pub(super) fn extend_narrow(&mut self, int: Int) {
         match (int.size, int.signed) {
             (1, true) => self.code.push(Instr::Num(Num::I32Extend8S)),
             (2, true) => self.code.push(Instr::Num(Num::I32Extend16S)),
@@ -97,6 +97,9 @@ impl FunctionCx<'_, '_, '_> {
             return self.push_float_binary(op, float, lhs, rhs);
         }
         let int = self.int_of(ty)?;
+        if int.size == 16 {
+            return self.push_wide_binary(op, int.signed, lhs, rhs);
+        }
         match op {
             BinOp::AddWithOverflow | BinOp::SubWithOverflow | BinOp::MulWithOverflow => {
                 return self.push_with_overflow(op, int, lhs, rhs);
@@ -157,8 +160,11 @@ impl FunctionCx<'_, '_, '_> {
         let amount = self.int_of(amount_ty)?;
         self.push_operand(rhs)?;
         // The amount in the shifted value's type: its low bits are all
-        // that matter.
-        match (amount.wide(), int.wide()) {
+        // that matter (a 128-bit amount's low half).
+        if amount.size == 16 {
+            self.code.push(Instr::Drop);
+        }
+        match (amount.size >= 8, int.wide()) {
             (true, false) => self.code.push(Instr::Num(Num::I32WrapI64)),
             (false, true) => self.code.push(Instr::Num(Num::I64ExtendI32U)),
             _ => {}
@@ -318,6 +324,9 @@ impl FunctionCx<'_, '_, '_> {
         }
         let is_bool = matches!(self.ev.cx.interner.kind(ty), TyKind::Bool);
         let int = self.int_of(ty)?;
+        if int.size == 16 {
+            return self.push_wide_unary(op, operand);
+        }
         match op {
             UnOp::Not if is_bool => {
                 self.push_operand(operand)?;
@@ -362,6 +371,9 @@ impl FunctionCx<'_, '_, '_> {
         let source = self.int_of(source_ty)?;
         let target_ty = bluing_mir::mono::instance::monomorphize(self.ev, target, self.substs);
         let target = self.int_of(target_ty)?;
+        if source.size == 16 || target.size == 16 {
+            return self.push_wide_cast(source, target, operand);
+        }
         self.push_operand(operand)?;
         match (source.wide(), target.wide()) {
             // Widening extends as the source's signedness says.

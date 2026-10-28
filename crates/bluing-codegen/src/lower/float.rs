@@ -86,6 +86,11 @@ impl FunctionCx<'_, '_, '_> {
         match kind {
             CastKind::IntToFloat => {
                 let source = self.int_of(source_ty)?;
+                if source.size == 16 {
+                    return Err(Unsupported::new(
+                        "casts between 128-bit integers and floats",
+                    ));
+                }
                 let target = self.float_of(target).expect("a cast to a float");
                 self.push_operand(operand)?;
                 // A narrow integer is extended in its `i32` already.
@@ -104,6 +109,11 @@ impl FunctionCx<'_, '_, '_> {
             CastKind::FloatToInt => {
                 let source = self.float_of(source_ty).expect("a cast from a float");
                 let target = self.int_of(target)?;
+                if target.size == 16 {
+                    return Err(Unsupported::new(
+                        "casts between 128-bit integers and floats",
+                    ));
+                }
                 self.push_operand(operand)?;
                 let f64 = source == FloatTy::F64;
                 if target.size < 4 {

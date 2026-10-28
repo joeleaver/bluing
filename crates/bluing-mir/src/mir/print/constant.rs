@@ -75,7 +75,7 @@ fn scalar(bits: u128, kind: &TyKind) -> String {
             let width = int_bits(*int);
             let name = int_name(*int);
             let value = sign_extend(bits, width);
-            let max = (1i128 << (width - 1)) - 1;
+            let max = i128::MAX >> (128 - width);
             if value == max {
                 format!("{name}::MAX")
             } else if value == -max - 1 {

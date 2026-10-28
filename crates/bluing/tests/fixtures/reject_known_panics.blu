@@ -1,4 +1,4 @@
-// bluing: lint, lint, lint, lint, lint, lint, lint, lint, lint, lint, lint, lint, lint, lint
+// bluing: lint, lint, lint, lint, lint, lint, lint, lint, lint, lint, lint, lint, lint, lint, lint, lint
 // rustc: error
 // rustc's known-panics lint, constant propagation over runtime MIR:
 // overflowing arithmetic, shifts, negation and casts
@@ -24,6 +24,14 @@ pub fn mul() -> i16 {
 pub fn neg() -> i8 {
     let m = -128i8;
     -m
+}
+pub fn add_wide() -> i128 {
+    let max = 170141183460469231731687303715884105727i128;
+    max + 1
+}
+pub fn neg_wide() -> i128 {
+    let min = -170141183460469231731687303715884105728i128;
+    -min
 }
 pub fn div() -> i32 {
     5 / 0

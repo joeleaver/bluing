@@ -1,0 +1,325 @@
+// 128-bit integers: inline arithmetic with its carries and overflow
+// traps, bitwise operators, comparisons, shifts (through the builtins),
+// and casts to and from the other integers.
+
+// A function cannot return a 128-bit integer before step 5 (rustc's ABI
+// returns one through a pointer), so each gives a half of its result,
+// the high one if `high`.
+fn half(r: u128, high: bool) -> u64 {
+    if high { (r >> 64) as u64 } else { r as u64 }
+}
+
+pub fn add_u(a: u128, b: u128, high: bool) -> u64 { half(a + b, high) }
+pub fn add_i(a: i128, b: i128, high: bool) -> u64 { half((a + b) as u128, high) }
+pub fn sub_u(a: u128, b: u128, high: bool) -> u64 { half(a - b, high) }
+pub fn sub_i(a: i128, b: i128, high: bool) -> u64 { half((a - b) as u128, high) }
+pub fn neg(a: i128, high: bool) -> u64 { half((-a) as u128, high) }
+pub fn not_u(a: u128, high: bool) -> u64 { half(!a, high) }
+pub fn not_i(a: i128, high: bool) -> u64 { half((!a) as u128, high) }
+
+// run: add_u(1, 2, false)
+// run: add_u(1, 2, true)
+// run: add_u(18446744073709551615, 1, false)
+// run: add_u(18446744073709551615, 1, true)
+// run: add_u(18446744073709551615, 18446744073709551615, false)
+// run: add_u(18446744073709551615, 18446744073709551615, true)
+// run: add_u(340282366920938463463374607431768211454, 1, false)
+// run: add_u(340282366920938463463374607431768211454, 1, true)
+// run: add_u(340282366920938463463374607431768211455, 1, false)
+// run: add_u(340282366920938463463374607431768211455, 1, true)
+// run: add_u(340282366920938463463374607431768211455, 0, false)
+// run: add_u(340282366920938463463374607431768211455, 0, true)
+// run: add_i(-1, 1, false)
+// run: add_i(-1, 1, true)
+// run: add_i(-18446744073709551616, 1, false)
+// run: add_i(-18446744073709551616, 1, true)
+// run: add_i(170141183460469231731687303715884105727, 1, false)
+// run: add_i(170141183460469231731687303715884105727, 1, true)
+// run: add_i(-170141183460469231731687303715884105728, -1, false)
+// run: add_i(-170141183460469231731687303715884105728, -1, true)
+// run: add_i(-170141183460469231731687303715884105728, 170141183460469231731687303715884105727, false)
+// run: add_i(-170141183460469231731687303715884105728, 170141183460469231731687303715884105727, true)
+// run: sub_u(18446744073709551616, 1, false)
+// run: sub_u(18446744073709551616, 1, true)
+// run: sub_u(0, 1, false)
+// run: sub_u(0, 1, true)
+// run: sub_u(340282366920938463463374607431768211455, 340282366920938463463374607431768211455, false)
+// run: sub_u(340282366920938463463374607431768211455, 340282366920938463463374607431768211455, true)
+// run: sub_i(0, 1, false)
+// run: sub_i(0, 1, true)
+// run: sub_i(-18446744073709551615, 1, false)
+// run: sub_i(-18446744073709551615, 1, true)
+// run: sub_i(-170141183460469231731687303715884105728, 1, false)
+// run: sub_i(-170141183460469231731687303715884105728, 1, true)
+// run: sub_i(170141183460469231731687303715884105727, -1, false)
+// run: sub_i(170141183460469231731687303715884105727, -1, true)
+// run: sub_i(-1, 170141183460469231731687303715884105727, false)
+// run: sub_i(-1, 170141183460469231731687303715884105727, true)
+// run: neg(1, false)
+// run: neg(1, true)
+// run: neg(18446744073709551616, false)
+// run: neg(18446744073709551616, true)
+// run: neg(0, false)
+// run: neg(0, true)
+// run: neg(-170141183460469231731687303715884105727, false)
+// run: neg(-170141183460469231731687303715884105727, true)
+// run: neg(-170141183460469231731687303715884105728, false)
+// run: neg(-170141183460469231731687303715884105728, true)
+// run: not_u(0, false)
+// run: not_u(0, true)
+// run: not_u(18446744073709551615, false)
+// run: not_u(18446744073709551615, true)
+// run: not_i(-1, false)
+// run: not_i(-1, true)
+// run: not_i(170141183460469231731687303715884105727, false)
+// run: not_i(170141183460469231731687303715884105727, true)
+
+pub fn and(a: u128, b: u128, high: bool) -> u64 { half(a & b, high) }
+pub fn or(a: i128, b: i128, high: bool) -> u64 { half((a | b) as u128, high) }
+pub fn xor(a: u128, b: u128, high: bool) -> u64 { half(a ^ b, high) }
+
+// run: and(340282366920938463463374607431768211455, 18446744073709551616, false)
+// run: and(340282366920938463463374607431768211455, 18446744073709551616, true)
+// run: and(36893488147419103231, 18446744073709551617, false)
+// run: and(36893488147419103231, 18446744073709551617, true)
+// run: or(-18446744073709551616, 5, false)
+// run: or(-18446744073709551616, 5, true)
+// run: or(0, 0, false)
+// run: or(0, 0, true)
+// run: xor(340282366920938463463374607431768211455, 18446744073709551615, false)
+// run: xor(340282366920938463463374607431768211455, 18446744073709551615, true)
+
+pub fn eq(a: u128, b: u128) -> bool { a == b }
+pub fn ne(a: i128, b: i128) -> bool { a != b }
+pub fn lt_u(a: u128, b: u128) -> bool { a < b }
+pub fn le_u(a: u128, b: u128) -> bool { a <= b }
+pub fn gt_u(a: u128, b: u128) -> bool { a > b }
+pub fn ge_u(a: u128, b: u128) -> bool { a >= b }
+pub fn lt_i(a: i128, b: i128) -> bool { a < b }
+pub fn le_i(a: i128, b: i128) -> bool { a <= b }
+pub fn gt_i(a: i128, b: i128) -> bool { a > b }
+pub fn ge_i(a: i128, b: i128) -> bool { a >= b }
+
+// run: eq(18446744073709551616, 18446744073709551616)
+// run: eq(18446744073709551616, 0)
+// run: eq(1, 18446744073709551617)
+// run: ne(-1, 18446744073709551615)
+// run: ne(-1, -1)
+// run: lt_u(18446744073709551615, 18446744073709551616)
+// run: lt_u(18446744073709551616, 18446744073709551615)
+// run: lt_u(18446744073709551617, 36893488147419103232)
+// run: lt_u(5, 5)
+// run: le_u(5, 5)
+// run: le_u(36893488147419103232, 18446744073709551617)
+// run: le_u(18446744073709551616, 18446744073709551617)
+// run: gt_u(340282366920938463463374607431768211455, 1)
+// run: gt_u(18446744073709551617, 18446744073709551616)
+// run: gt_u(5, 5)
+// run: ge_u(5, 5)
+// run: ge_u(18446744073709551615, 18446744073709551616)
+// run: lt_i(-1, 0)
+// run: lt_i(0, -1)
+// run: lt_i(-170141183460469231731687303715884105728, 170141183460469231731687303715884105727)
+// run: lt_i(-18446744073709551616, -18446744073709551615)
+// run: lt_i(-18446744073709551615, -18446744073709551616)
+// run: le_i(-1, -1)
+// run: le_i(18446744073709551615, -18446744073709551615)
+// run: gt_i(-1, -2)
+// run: gt_i(170141183460469231731687303715884105727, -170141183460469231731687303715884105728)
+// run: ge_i(-18446744073709551616, -18446744073709551616)
+// run: ge_i(-18446744073709551617, -18446744073709551616)
+
+pub fn shl_u(a: u128, b: u32, high: bool) -> u64 { half(a << b, high) }
+pub fn shr_u(a: u128, b: u32, high: bool) -> u64 { half(a >> b, high) }
+pub fn shl_i(a: i128, b: u8, high: bool) -> u64 { half((a << b) as u128, high) }
+pub fn shr_i(a: i128, b: i64, high: bool) -> u64 { half((a >> b) as u128, high) }
+pub fn shr_by_wide(a: u128, b: u128, high: bool) -> u64 { half(a >> b, high) }
+pub fn shl_by_wide(a: i128, b: i128, high: bool) -> u64 { half((a << b) as u128, high) }
+pub fn narrow_by_wide(a: u16, b: u128) -> u16 { a >> b }
+pub fn shl_narrow_by_wide(a: i64, b: i128) -> i64 { a << b }
+
+// run: shl_u(1, 0, false)
+// run: shl_u(1, 0, true)
+// run: shl_u(1, 1, false)
+// run: shl_u(1, 1, true)
+// run: shl_u(1, 63, false)
+// run: shl_u(1, 63, true)
+// run: shl_u(1, 64, false)
+// run: shl_u(1, 64, true)
+// run: shl_u(1, 65, false)
+// run: shl_u(1, 65, true)
+// run: shl_u(1, 127, false)
+// run: shl_u(1, 127, true)
+// run: shl_u(1, 128, false)
+// run: shl_u(1, 128, true)
+// run: shl_u(18446744073709551615, 1, false)
+// run: shl_u(18446744073709551615, 1, true)
+// run: shl_u(18446744073709551615, 64, false)
+// run: shl_u(18446744073709551615, 64, true)
+// run: shl_u(340282366920938463463374607431768211455, 100, false)
+// run: shl_u(340282366920938463463374607431768211455, 100, true)
+// run: shr_u(340282366920938463463374607431768211455, 0, false)
+// run: shr_u(340282366920938463463374607431768211455, 0, true)
+// run: shr_u(340282366920938463463374607431768211455, 1, false)
+// run: shr_u(340282366920938463463374607431768211455, 1, true)
+// run: shr_u(340282366920938463463374607431768211455, 63, false)
+// run: shr_u(340282366920938463463374607431768211455, 63, true)
+// run: shr_u(340282366920938463463374607431768211455, 64, false)
+// run: shr_u(340282366920938463463374607431768211455, 64, true)
+// run: shr_u(340282366920938463463374607431768211455, 127, false)
+// run: shr_u(340282366920938463463374607431768211455, 127, true)
+// run: shr_u(36893488147419103232, 1, false)
+// run: shr_u(36893488147419103232, 1, true)
+// run: shr_u(1, 200, false)
+// run: shr_u(1, 200, true)
+// run: shl_i(-1, 1, false)
+// run: shl_i(-1, 1, true)
+// run: shl_i(-1, 64, false)
+// run: shl_i(-1, 64, true)
+// run: shl_i(1, 127, false)
+// run: shl_i(1, 127, true)
+// run: shl_i(3, 127, false)
+// run: shl_i(3, 127, true)
+// run: shl_i(1, 128, false)
+// run: shl_i(1, 128, true)
+// run: shr_i(-170141183460469231731687303715884105728, 0, false)
+// run: shr_i(-170141183460469231731687303715884105728, 0, true)
+// run: shr_i(-170141183460469231731687303715884105728, 1, false)
+// run: shr_i(-170141183460469231731687303715884105728, 1, true)
+// run: shr_i(-170141183460469231731687303715884105728, 64, false)
+// run: shr_i(-170141183460469231731687303715884105728, 64, true)
+// run: shr_i(-170141183460469231731687303715884105728, 127, false)
+// run: shr_i(-170141183460469231731687303715884105728, 127, true)
+// run: shr_i(-18446744073709551616, 3, false)
+// run: shr_i(-18446744073709551616, 3, true)
+// run: shr_i(170141183460469231731687303715884105727, 70, false)
+// run: shr_i(170141183460469231731687303715884105727, 70, true)
+// run: shr_i(1, -1, false)
+// run: shr_i(1, -1, true)
+// run: shr_by_wide(36893488147419103232, 65, false)
+// run: shr_by_wide(36893488147419103232, 65, true)
+// run: shr_by_wide(36893488147419103232, 128, false)
+// run: shr_by_wide(36893488147419103232, 128, true)
+// run: shr_by_wide(1, 18446744073709551616, false)
+// run: shr_by_wide(1, 18446744073709551616, true)
+// run: shl_by_wide(-1, 100, false)
+// run: shl_by_wide(-1, 100, true)
+// run: shl_by_wide(1, -1, false)
+// run: shl_by_wide(1, -1, true)
+// run: narrow_by_wide(65535, 15)
+// run: narrow_by_wide(65535, 16)
+// run: narrow_by_wide(65535, 18446744073709551616)
+// run: shl_narrow_by_wide(1, 63)
+// run: shl_narrow_by_wide(1, 64)
+
+pub fn to_u8(a: u128) -> u8 { a as u8 }
+pub fn to_i8(a: i128) -> i8 { a as i8 }
+pub fn to_u32(a: i128) -> u32 { a as u32 }
+pub fn to_i64(a: u128) -> i64 { a as i64 }
+pub fn to_u64(a: i128) -> u64 { a as u64 }
+pub fn to_usize(a: u128) -> usize { a as usize }
+pub fn from_i8(a: i8, high: bool) -> u64 { half((a as i128) as u128, high) }
+pub fn from_u8(a: u8, high: bool) -> u64 { half(a as u128, high) }
+pub fn from_i8_unsigned(a: i8, high: bool) -> u64 { half(a as u128, high) }
+pub fn from_u32(a: u32, high: bool) -> u64 { half((a as i128) as u128, high) }
+pub fn from_i64(a: i64, high: bool) -> u64 { half(a as u128, high) }
+pub fn from_u64(a: u64, high: bool) -> u64 { half((a as i128) as u128, high) }
+pub fn from_char(a: char, high: bool) -> u64 { half(a as u128, high) }
+pub fn from_bool(a: bool, high: bool) -> u64 { half((a as i128) as u128, high) }
+pub fn signedness(a: i128, high: bool) -> u64 { half(a as u128, high) }
+pub fn signedness_back(a: u128, high: bool) -> u64 { half((a as i128) as u128, high) }
+
+// run: to_u8(340282366920938463463374607431768211455)
+// run: to_u8(18446744073709551872)
+// run: to_i8(-129)
+// run: to_i8(-170141183460469231731687303715884105728)
+// run: to_i8(18446744073709551743)
+// run: to_u32(-1)
+// run: to_u32(18446744073709551617)
+// run: to_i64(18446744073709551615)
+// run: to_i64(340282366920938463463374607431768211455)
+// run: to_u64(-1)
+// run: to_u64(18446744073709551617)
+// run: to_usize(4294967296)
+// run: from_i8(-128, false)
+// run: from_i8(-128, true)
+// run: from_u8(255, false)
+// run: from_u8(255, true)
+// run: from_i8_unsigned(-1, false)
+// run: from_i8_unsigned(-1, true)
+// run: from_u32(4294967295, false)
+// run: from_u32(4294967295, true)
+// run: from_i64(-1, false)
+// run: from_i64(-1, true)
+// run: from_i64(9223372036854775807, false)
+// run: from_i64(9223372036854775807, true)
+// run: from_u64(18446744073709551615, false)
+// run: from_u64(18446744073709551615, true)
+// run: from_char('é', false)
+// run: from_char('é', true)
+// run: from_bool(true, false)
+// run: from_bool(true, true)
+// run: signedness(-1, false)
+// run: signedness(-1, true)
+// run: signedness_back(340282366920938463463374607431768211455, false)
+// run: signedness_back(340282366920938463463374607431768211455, true)
+
+// In loops and constants.
+const BIG: u128 = 1 << 100;
+const NEGATIVE: i128 = -(1 << 70);
+
+pub fn fib(n: u32, high: bool) -> u64 {
+    let mut a: u128 = 0;
+    let mut b: u128 = 1;
+    let mut i = 0;
+    while i < n {
+        let next = a + b;
+        a = b;
+        b = next;
+        i += 1;
+    }
+    half(a, high)
+}
+
+pub fn bits(a: u128) -> u32 {
+    let mut a = a;
+    let mut n = 0;
+    while a != 0 {
+        a >>= 1;
+        n += 1;
+    }
+    n
+}
+
+pub fn above_big(a: u128) -> bool { a > BIG }
+pub fn plus_negative(a: i128, high: bool) -> u64 { half((a + NEGATIVE) as u128, high) }
+
+pub fn classify(a: i128) -> u8 {
+    match a {
+        0 => 0,
+        1 => 1,
+        -1 => 2,
+        18446744073709551616 => 3,
+        _ => 4,
+    }
+}
+
+// run: fib(100, false)
+// run: fib(100, true)
+// run: fib(186, false)
+// run: fib(186, true)
+// run: fib(187, false)
+// run: bits(0)
+// run: bits(1)
+// run: bits(18446744073709551616)
+// run: bits(340282366920938463463374607431768211455)
+// run: above_big(1267650600228229401496703205376)
+// run: above_big(1267650600228229401496703205377)
+// run: plus_negative(1180591620717411303424, false)
+// run: plus_negative(1180591620717411303424, true)
+// run: plus_negative(-170141183460469231731687303715884105728, false)
+// run: plus_negative(-170141183460469231731687303715884105728, true)
+// run: classify(-1)
+// run: classify(18446744073709551616)
+// run: classify(-18446744073709551616)
+// run: classify(1)

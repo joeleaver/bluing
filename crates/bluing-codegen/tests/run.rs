@@ -258,7 +258,10 @@ fn arg_vals(arg: &str, ty: &str) -> Vec<Val> {
         _ => {
             let digits = arg.replace('_', "");
             let value: i128 = match digits.strip_prefix('-') {
-                Some(digits) => -(digits.parse::<u128>().expect("an integer") as i128),
+                // `i128::MIN`'s digits negate only wrapping.
+                Some(digits) => {
+                    0i128.wrapping_sub(digits.parse::<u128>().expect("an integer") as i128)
+                }
                 None => digits.parse::<u128>().expect("an integer") as i128,
             };
             match ty {

@@ -1,0 +1,27 @@
+fn f(_1: i128) -> (i128, i128, i128, u128) {
+    debug x => _1;
+    let mut _0: (i128, i128, i128, u128);
+    let mut _2: i128;
+    let mut _3: i128;
+    let mut _4: (i128, bool);
+
+    bb0: {
+        StorageLive(_2);
+        StorageLive(_3);
+        _3 = copy _1;
+        _4 = SubWithOverflow(copy _3, const 18446744073709551616_i128);
+        assert(!move (_4.1: bool), "attempt to compute `{} - {}`, which would overflow", move _3, const 18446744073709551616_i128) -> [success: bb1, unwind: bb2];
+    }
+
+    bb1: {
+        _2 = move (_4.0: i128);
+        StorageDead(_3);
+        _0 = (const i128::MAX, const i128::MIN, move _2, const u128::MAX);
+        StorageDead(_2);
+        return;
+    }
+
+    bb2 (cleanup): {
+        resume;
+    }
+}

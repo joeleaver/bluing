@@ -1404,20 +1404,43 @@ In parts, each complete for what it covers:
          subnormals, rounding and saturation; the harness compares
          floats by bits, NaNs alike (Rust leaves their sign and payload
          unspecified).
-      4. **128-bit integers and float `%`**: as two `i64`s; addition,
-         subtraction, comparisons and bitwise operations inline,
-         multiplication, division, remainder, shifts and their checked
-         forms by ports of `compiler-builtins` (`__multi3`, `__udivti3`
-         and the others), emitted when used, as are casts between them
-         and floats (`__floattisf`, `__fixunsdfti` and the others).
-         Float `%` is a port of
-         `libm`'s generic `fmod` at the pinned commit (`fmodf` and
-         `fmod`), emitted when used; for `f64` it divides and multiplies
-         128-bit integers, which on wasm32 are calls to those ports, so
-         it comes with them (moved from step 3 on 2026-10-28). The
-         ports are wasm functions written by the compiler: Bluing's
+      4. **128-bit integers and float `%`**, as two `i64`s, the low
+         half first. rustc's wasm32 code computes some operations inline
+         and calls `compiler-builtins` (or `libm`) for the rest; Bluing
+         does the same, with ports of those routines at the pinned commit
+         as wasm functions the compiler writes, added to the module when
+         first called (`lower/builtins/`, `Functions::builtin`). Bluing's
          `std` has no intrinsics or primitive methods yet to write them
-         in Bluing.
+         in Bluing. Three commits (agreed 2026-10-28):
+         1. *(done)* Inline operations (`lower/wide.rs`): addition and
+            subtraction with the carry, their checked forms, bitwise
+            operators, comparisons (the high halves', then the low
+            halves' unsigned), `!`, negation, and casts to and from the
+            other integers; switches on them (4.4.1). Shifts call
+            `__ashlti3`, `__ashrti3` and `__lshrti3`
+            (`builtins/shift.rs`, from `int/shift.rs`), with the amount
+            (of any integer type, a 128-bit one's low half) modulo 128.
+            A function cannot return a 128-bit integer before step 5:
+            rustc's ABI returns one through a pointer, as Bluing's does;
+            arguments are passed directly. Runs:
+            `tests/run/wide.blu`, whose functions give one half of a
+            result. The fixture found the evaluator computing `i128`'s
+            bounds with overflowing shifts (signed arithmetic, the
+            known-panics lint's values and MIR printing), fixed and
+            tested (`tests/mir/wide_constants.blu`,
+            `reject_known_panics.blu`).
+         2. **Multiplication and division**: `__multi3`, `__muloti4`
+            (signed checked multiplication), unsigned checked
+            multiplication as rustc's code computes it, and `__udivti3`,
+            `__umodti3`, `__divti3`, `__modti3` (the "trifecta" division
+            `compiler-builtins` uses on wasm).
+         3. **Casts between 128-bit integers and floats, and float
+            `%`**: `__floattisf`, `__floattidf`, `__floatuntisf`,
+            `__floatuntidf`, `__fixsfti`, `__fixdfti`, `__fixunssfti`,
+            `__fixunsdfti`; `libm`'s generic `fmod` (`fmodf`, `fmod`),
+            whose `f64` reduction divides and multiplies 128-bit
+            integers through 2.'s routines, as on wasm32 (moved from
+            step 3 on 2026-10-28).
       5. **Function pointers**: a function reified to a pointer is its
          table index; calls through pointers (`call_indirect`), and
          comparing them.

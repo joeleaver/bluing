@@ -131,7 +131,7 @@ fn int_op(
     );
     if signed {
         let (l, r) = (sign_extend(l, size), sign_extend(r, size));
-        let min = -(1i128 << (bits - 1));
+        let min = i128::MIN >> (128 - bits);
         let compared = match op {
             BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::Eq | BinOp::Ne => {
                 Some(compare(op, l.cmp(&r)))
@@ -264,7 +264,7 @@ pub fn int_text(interner: &Interner, ty: Ty, bits: u128) -> String {
     };
     if signed {
         let value = sign_extend(bits, size);
-        let max = (1i128 << (size * 8 - 1)) - 1;
+        let max = i128::MAX >> (128 - size * 8);
         if value == max {
             format!("{name}::MAX")
         } else if value == -max - 1 {

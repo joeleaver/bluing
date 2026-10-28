@@ -36,12 +36,12 @@ fn what_is_not_lowered_yet_is_reported() {
             "float remainders, in `rem`",
         ),
         (
-            "pub fn less(a: u128, b: u128) -> bool { a < b }",
-            "128-bit integer operators, in `less`",
+            "pub fn product(a: u128, b: u128) -> bool { a * b == 0 }",
+            "128-bit multiplication and division, in `product`",
         ),
         (
             "pub fn to_float(a: u128) -> f64 { a as f64 }",
-            "128-bit integer operators, in `to_float`",
+            "casts between 128-bit integers and floats, in `to_float`",
         ),
         (
             "pub fn borrowed(x: u32) -> u32 { let r = &x; *r }",
@@ -78,6 +78,23 @@ fn modules_export_their_functions_and_memory() {
     wasmparser::validate(&module.encode()).expect("the module is valid");
 }
 
+#[test]
+fn builtins_are_added_once_when_called() {
+    let names = |text: &str| -> Vec<String> {
+        let module = codegen(text).expect("lowered");
+        wasmparser::validate(&module.encode()).expect("the module is valid");
+        module.functions.iter().map(|f| f.name.clone()).collect()
+    };
+    assert_eq!(
+        names("pub fn add(a: u128, b: u128) -> bool { a + b == 0 }"),
+        ["add"]
+    );
+    assert_eq!(
+        names("pub fn shifts(a: u128, b: i128) -> bool { a << 3 == a << 4 && b >> 1 == b >> 2 }"),
+        ["shifts", "__ashlti3", "__ashrti3"]
+    );
+}
+
 /// Every function collected from each program of `bluing-mir`'s tests:
 /// lowered, it is valid wasm (with the functions that are not in place
 /// as `unreachable`, so calls keep their indices).
@@ -102,35 +119,38 @@ fn collected_functions_lower_or_are_reported() {
             ev.q.build_other_crates();
             let mono = collect(ev, &[(script, &reachability)]);
             assert!(mono.diagnostics.is_empty(), "{:?}", mono.diagnostics);
-            let functions = Functions::of(&mono);
+            let mut functions = Functions::of(&mono);
             let mut module = Module::default();
-            for &instance in &functions.instances {
-                let function = match lower_function(ev, &mono, &functions, &mut module, instance) {
-                    Ok(function) => {
-                        lowered += 1;
-                        function
-                    }
-                    Err(_) => {
-                        reported += 1;
-                        // In its place, a function of its type.
-                        let sig = bluing_codegen::abi::fn_abi_of_instance(ev, instance)
-                            .map_or_else(
-                                |_| WasmSig {
-                                    params: Vec::new(),
-                                    results: Vec::new(),
-                                },
-                                |abi| abi.wasm_sig(),
-                            );
-                        Function {
-                            ty: module.type_index(sig),
-                            locals: Vec::new(),
-                            body: vec![Instr::Unreachable],
-                            name: String::new(),
+            for index in 0..functions.instances.len() {
+                let instance = functions.instances[index];
+                let function =
+                    match lower_function(ev, &mono, &mut functions, &mut module, instance) {
+                        Ok(function) => {
+                            lowered += 1;
+                            function
                         }
-                    }
-                };
+                        Err(_) => {
+                            reported += 1;
+                            // In its place, a function of its type.
+                            let sig = bluing_codegen::abi::fn_abi_of_instance(ev, instance)
+                                .map_or_else(
+                                    |_| WasmSig {
+                                        params: Vec::new(),
+                                        results: Vec::new(),
+                                    },
+                                    |abi| abi.wasm_sig(),
+                                );
+                            Function {
+                                ty: module.type_index(sig),
+                                locals: Vec::new(),
+                                body: vec![Instr::Unreachable],
+                                name: String::new(),
+                            }
+                        }
+                    };
                 module.functions.push(function);
             }
+            functions.push_builtins(&mut module);
             if let Err(error) = wasmparser::validate(&module.encode()) {
                 panic!("{}: {error}", program.display());
             }

@@ -11,11 +11,13 @@
 //! The driver does not call code generation until all of it is lowered.
 
 mod analyze;
+mod builtins;
 mod float;
 mod function;
 mod operand;
 mod rvalue;
 mod terminator;
+mod wide;
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -36,6 +38,7 @@ use crate::wasm::instr::Instr;
 use crate::wasm::module::{Export, ExportKind, Function, Global, Module};
 
 pub use analyze::{LocalKind, local_kinds};
+pub use builtins::Builtin;
 
 /// Valid code that lowering does not handle yet, with what it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,11 +51,13 @@ impl Unsupported {
 }
 
 /// The functions of the module: each collected instance's index, in the
-/// order collection found them. Intrinsics have none: they are lowered
-/// where they are called.
+/// order collection found them, then the builtins code calls, in the order
+/// first called. Intrinsics have none: they are lowered where they are
+/// called.
 pub struct Functions {
     pub instances: Vec<Instance>,
     indices: BTreeMap<Instance, u32>,
+    builtins: Vec<Builtin>,
 }
 
 impl Functions {
@@ -68,12 +73,40 @@ impl Functions {
         let indices = (instances.iter().enumerate())
             .map(|(index, &instance)| (instance, index as u32))
             .collect();
-        Functions { instances, indices }
+        Functions {
+            instances,
+            indices,
+            builtins: Vec::new(),
+        }
     }
 
     /// The index of `instance`, which collection found.
     pub fn index(&self, instance: Instance) -> u32 {
         *(self.indices.get(&instance)).expect("calls are of collected instances")
+    }
+
+    /// The index of `builtin`, which the module has from now on.
+    pub fn builtin(&mut self, builtin: Builtin) -> u32 {
+        let position = match self.builtins.iter().position(|&b| b == builtin) {
+            Some(position) => position,
+            None => {
+                self.builtins.push(builtin);
+                self.builtins.len() - 1
+            }
+        };
+        (self.instances.len() + position) as u32
+    }
+
+    /// The builtins called so far, which follow the instances' functions in
+    /// `module`.
+    pub fn push_builtins(&mut self, module: &mut Module) {
+        let mut next = 0;
+        // Writing one may call others.
+        while let Some(&builtin) = self.builtins.get(next) {
+            let function = builtin.function(module);
+            module.functions.push(function);
+            next += 1;
+        }
     }
 }
 
@@ -84,12 +117,14 @@ pub fn codegen_module(
     mono: &MonoItems,
     exports: &[(String, Instance)],
 ) -> Result<Module, Unsupported> {
-    let functions = Functions::of(mono);
+    let mut functions = Functions::of(mono);
     let mut module = Module::default();
-    for &instance in &functions.instances {
-        let function = lower_function(ev, mono, &functions, &mut module, instance)?;
+    for index in 0..functions.instances.len() {
+        let instance = functions.instances[index];
+        let function = lower_function(ev, mono, &mut functions, &mut module, instance)?;
         module.functions.push(function);
     }
+    functions.push_builtins(&mut module);
     // The shadow stack: global memory is placed as code points into it,
     // which comes with places in memory (step 5).
     let layout = MemoryLayout::default();
@@ -119,7 +154,7 @@ pub fn codegen_module(
 pub fn lower_function(
     ev: &mut Evaluator<'_, '_>,
     mono: &MonoItems,
-    functions: &Functions,
+    functions: &mut Functions,
     module: &mut Module,
     instance: Instance,
 ) -> Result<Function, Unsupported> {

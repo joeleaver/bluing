@@ -33,7 +33,7 @@ pub(super) enum LocalRef {
 
 pub(super) struct FunctionCx<'a, 'e, 'cx> {
     pub ev: &'a mut Evaluator<'e, 'cx>,
-    pub functions: &'a Functions,
+    pub functions: &'a mut Functions,
     pub body: &'a Body,
     /// The instance's generic arguments.
     pub substs: Substs,
@@ -49,7 +49,7 @@ pub(super) struct FunctionCx<'a, 'e, 'cx> {
 /// The wasm function of `instance`, whose runtime MIR is `body`.
 pub(super) fn lower(
     ev: &mut Evaluator<'_, '_>,
-    functions: &Functions,
+    functions: &mut Functions,
     module: &mut Module,
     instance: Instance,
     body: &Body,
