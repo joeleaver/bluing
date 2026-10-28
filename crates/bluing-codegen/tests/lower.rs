@@ -32,8 +32,16 @@ fn codegen(text: &str) -> Result<Module, Unsupported> {
 fn what_is_not_lowered_yet_is_reported() {
     let cases = [
         (
-            "pub fn add(a: u32, b: u32) -> u32 { a + b }",
-            "binary operators, in `add`",
+            "pub fn add(a: f32, b: f32) -> f32 { a + b }",
+            "float operators, in `add`",
+        ),
+        (
+            "pub fn less(a: u128, b: u128) -> bool { a < b }",
+            "128-bit integer operators, in `less`",
+        ),
+        (
+            "pub fn to_float(a: u32) -> f64 { a as f64 }",
+            "float casts, in `to_float`",
         ),
         (
             "pub fn borrowed(x: u32) -> u32 { let r = &x; *r }",
@@ -130,7 +138,7 @@ fn collected_functions_lower_or_are_reported() {
     }
     // Most code uses operators or memory, which later steps lower.
     assert!(
-        lowered > 20 && reported > 0,
+        lowered > 40 && reported > 0,
         "{lowered} lowered, {reported} reported"
     );
 }

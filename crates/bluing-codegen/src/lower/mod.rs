@@ -13,6 +13,7 @@
 mod analyze;
 mod function;
 mod operand;
+mod rvalue;
 mod terminator;
 
 use std::collections::BTreeMap;

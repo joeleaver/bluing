@@ -1375,10 +1375,25 @@ In parts, each complete for what it covers:
            extended. `tests/lower.rs` checks what is reported and that
            every function collected from `bluing-mir`'s test programs
            lowers to valid wasm or is reported.
-      2. **Integer, `bool` and `char` operators and casts**: every
-         binary and unary operation up to 64 bits, checked arithmetic
-         with its overflow flag as a pair, shifts masked as MIR's,
-         comparisons, integer casts, `bool` and `char` to integers.
+      2. *(done)* **Integer, `bool` and `char` operators and casts**
+         (`lower/rvalue.rs`), up to 64 bits: arithmetic wrapping (a
+         narrow result extended again), division and remainder (MIR
+         asserts against zero and overflow first), bitwise operators and
+         `!` (`bool`'s as `eqz`), negation, comparisons signed or not as
+         the type is, shifts by their amount (of any integer type, cast
+         to the shifted one's) modulo the width. Checked arithmetic gives
+         `(result, overflowed)`: up to 32 bits computed exactly in an
+         `i64` and compared with the result wrapped; for 64 bits, the
+         carry or borrow unsigned, the signs of operands and result
+         signed, and for a product whether dividing it by one factor
+         gives the other (dividing by 1 where that would trap, with
+         `MIN * -1` overflowing). Integer casts extend as the source's
+         signedness says, wrap, and extend a narrow target again;
+         `bool` and `char` are integers. 128-bit operands, floats and
+         pointers are still `Unsupported` (a shift by a `u128` amount
+         compares it as a `u128` first). Runs: `tests/run/integers.blu`,
+         every operator at the edges of each width, the overflow traps
+         included.
       3. **Floats**: arithmetic, comparisons, negation, casts between
          floats and integers (float to integer saturating) and between
          floats; `%` by ports of `libm`'s `fmodf` and `fmod`, emitted as

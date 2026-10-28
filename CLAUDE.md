@@ -33,8 +33,8 @@ them. Part 4, wasm codegen, is split into five steps in DESIGN.md; step 1
 for wasm32), step 2 (the ABI, the encoder, linear memory, in
 `bluing-codegen`) and step 3 (the stackifier) are done. Step 4,
 lowering scalars, calls and control flow, is five commits (DESIGN.md);
-4.4.1 (module assembly, locals, the run harness) is done. **Next is
-4.4.2, integer, `bool` and `char` operators and casts** (see "Part 4
+4.4.1 (module assembly, locals, the run harness) and 4.4.2 (integer
+operators and casts) are done. **Next is 4.4.3, floats** (see "Part 4
 (wasm codegen)" below). What is not supported yet is listed in
 DESIGN.md and pinned by `subset_*` fixtures. Lints are diagnostics with a `bluing_base::lint::Lint`, whose levels
 `bluing_hir::lint` applies last ("Lints and attributes" in DESIGN.md);
@@ -123,8 +123,8 @@ generate impl source in
 - The split is decided (DESIGN.md, "Milestone 4", part 4): 1. the
   analyses before codegen (done, three commits); 2. ABI and the module
   writer (done); 3. the stackifier (done); 4. lowering scalars, calls and
-  control flow, with a run harness (4.4.1 done; 4.4.2 integer operators
-  and casts, 4.4.3 floats, 4.4.4 128-bit integers, 4.4.5 function
+  control flow, with a run harness (4.4.1 and 4.4.2, integer operators
+  and casts, done; 4.4.3 floats, 4.4.4 128-bit integers, 4.4.5 function
   pointers); 5. lowering memory and aggregates, with the frame.
   `wasmparser` (validation, already a dev-dependency of `bluing-codegen`)
   and `wasmi` (running, for step 4) may be dev-dependencies only, agreed
@@ -194,10 +194,11 @@ generate impl source in
   operands, constants through `Evaluator::eval_mir_constant`),
   `terminator.rs` (switches, calls, assertions, returns). Narrow
   integers are kept extended to 32 bits in their `i32`.
-- 4.4.2 adds the operators and casts to `push_rvalue` (now
-  `Unsupported`); keep each file under ~500 lines (an `rvalue.rs` for
-  them). Checked arithmetic gives a pair `(result, overflowed)`, which a
-  local holds as two scalars; MIR's `Assert` already traps.
+- `rvalue.rs` has the integer operators and casts (`Int`, `int_of`,
+  `extend_narrow`); 4.4.3 adds floats beside them (`int_of` reports
+  "float operators" and `push_cast` "float casts" until then). Generic
+  helpers in run fixtures that compare through `PartialOrd`/`PartialEq`
+  take references, so they wait for step 5: write comparisons out.
 - `tests/run.rs` is the harness: `// run: f(args)` lines in
   `tests/run/*.blu`, run on Bluing's module and rustc's (`rustc` on the
   path) under `wasmi` (`portable-dispatch`: its tail-call dispatch grows

@@ -209,9 +209,9 @@ impl FunctionCx<'_, '_, '_> {
     fn push_rvalue(&mut self, rvalue: &Rvalue) -> Result<(), Unsupported> {
         match rvalue {
             Rvalue::Use(operand, _) => self.push_operand(operand),
-            Rvalue::BinaryOp(..) => Err(Unsupported::new("binary operators")),
-            Rvalue::UnaryOp(..) => Err(Unsupported::new("unary operators")),
-            Rvalue::Cast(..) => Err(Unsupported::new("casts")),
+            Rvalue::BinaryOp(op, operands) => self.push_binary(*op, &operands.0, &operands.1),
+            Rvalue::UnaryOp(op, operand) => self.push_unary(*op, operand),
+            Rvalue::Cast(kind, operand, ty) => self.push_cast(*kind, operand, *ty),
             Rvalue::Ref(..) | Rvalue::RawPtr(..) => Err(Unsupported::new("references")),
             Rvalue::Repeat(..) | Rvalue::Aggregate(..) => Err(Unsupported::new("aggregates")),
             Rvalue::Discriminant(_) => Err(Unsupported::new("reading discriminants")),
