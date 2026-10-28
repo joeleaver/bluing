@@ -1287,11 +1287,40 @@ In parts, each complete for what it covers:
         script's module (function indices, the table, exports) comes with
         lowering bodies (step 4): until then the tests' functions are
         `unreachable`.
-   3. **The stackifier**: wasm's structured `block`/`loop`/`if` from
-      MIR's control-flow graph, by Ramsey's "Beyond Relooper" (the
-      dominator tree in reverse postorder; `switchInt` as `br_table` or
-      branches). MIR built from Rust is reducible, so an irreducible graph
-      is a compiler bug. Tested on graphs and by validating modules.
+   3. *(done)* **The stackifier**: wasm's structured `block`/`loop`/`if`
+      from MIR's control-flow graph, by Ramsey's "Beyond Relooper"
+      (ICFP 2022), in `bluing-codegen/src/stackify/`:
+      - The graph (`Cfg`) is a function's runtime MIR once
+        monomorphized: only the blocks `mono_reachable` keeps, a
+        `switchInt` on what is then a constant as a jump to its target
+        (as rustc's code generation branches), and no unwinding edges (a
+        panic aborts). Its dominators are rustc's Lengauer-Tarjan
+        (`bluing-mir/src/graph/dominators.rs`, a port, over a
+        `ControlFlowGraph` trait as rustc's, for borrow checking too).
+      - The translation follows the paper: the dominator tree from the
+        start, a back edge's target in a `loop`, a block with two or more
+        forward predecessors after a `block` in its immediate
+        dominator's code (the latest in reverse postorder outermost), any
+        other block placed where its one forward edge is taken. A
+        `switchInt` with one value is an `if`; with more it is a table
+        whose every target is a label (a `block` around the switch for
+        each target placed after it), so lowering may use `br_table` or a
+        chain of `br_if`. It works on a stack of its own, not by
+        recursion, since the dominator tree is as deep as the longest
+        chain of blocks. MIR built from Rust is reducible, so an
+        irreducible graph is a compiler bug (a panic).
+      - The result is a sequence of items as wasm writes them (`block`,
+        `loop`, `if`, `else`, `end`, each block's code, `br` with its
+        depth, and tables), which lowering (step 4) fills with
+        instructions.
+      - Tests (`bluing-codegen/tests/stackify.rs`): hand-built graphs
+        (branches, early return, loops, breaks out of nested loops,
+        tables, a chain of 100,000 blocks), and every function of `std`
+        and of `bluing-mir`'s test programs, generic and as collected;
+        each result is checked to run as its graph does (every block's
+        code once, every edge a branch out of an enclosing `block` or
+        back to an enclosing `loop` landing on its target, or straight
+        into it) and to validate with `wasmparser`.
    4. **Lowering bodies: scalars, calls and control flow**:
       - Which locals are wasm locals (immediates and pairs) and which live
         in the frame on the shadow stack, as rustc's

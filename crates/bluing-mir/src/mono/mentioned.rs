@@ -105,7 +105,7 @@ pub fn mono_reachable(ev: &mut Evaluator<'_, '_>, body: &Body, substs: Substs) -
 
 /// The target of `block`'s `switchInt` if what it switches on is a
 /// constant once monomorphized (rustc's `try_const_mono_switchint`).
-fn const_switch(
+pub fn const_switch(
     ev: &mut Evaluator<'_, '_>,
     body: &Body,
     block: BasicBlock,

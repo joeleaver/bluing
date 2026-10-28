@@ -30,9 +30,10 @@ the interpreter (`bluing-mir/src/interpret/`); promotion
 step 7, constants evaluated where types, discriminants and patterns need
 them. Part 4, wasm codegen, is split into five steps in DESIGN.md; step 1
 (effective visibilities, the reachable set, the collector, types too big
-for wasm32) and step 2 (the ABI, the encoder, linear memory, in
-`bluing-codegen`) are done. **Next is step 3, the stackifier** (see
-"Part 4 (wasm codegen)" below). What is not supported yet is listed in
+for wasm32), step 2 (the ABI, the encoder, linear memory, in
+`bluing-codegen`) and step 3 (the stackifier) are done. **Next is step
+4, lowering scalars, calls and control flow** (see "Part 4 (wasm
+codegen)" below). What is not supported yet is listed in
 DESIGN.md and pinned by `subset_*` fixtures. Lints are diagnostics with a `bluing_base::lint::Lint`, whose levels
 `bluing_hir::lint` applies last ("Lints and attributes" in DESIGN.md);
 attribute checks are `bluing-syntax/src/attrs/`. The trait solver is `crates/bluing-typeck/src/traits/`; operators
@@ -119,7 +120,7 @@ generate impl source in
 
 - The split is decided (DESIGN.md, "Milestone 4", part 4): 1. the
   analyses before codegen (done, three commits); 2. ABI and the module
-  writer (done); 3. the stackifier; 4. lowering scalars, calls and
+  writer (done); 3. the stackifier (done); 4. lowering scalars, calls and
   control flow, with a run harness; 5. lowering memory and aggregates.
   `wasmparser` (validation, already a dev-dependency of `bluing-codegen`)
   and `wasmi` (running, for step 4) may be dev-dependencies only, agreed
@@ -162,32 +163,26 @@ generate impl source in
   table and exports come with step 4; `tests/module.rs` assembles one by
   hand with `unreachable` bodies.
 
-### Starting step 3 (the stackifier)
+### The stackifier (step 3) and starting step 4
 
-- DESIGN.md: "wasm's structured `block`/`loop`/`if` from MIR's
-  control-flow graph, by Ramsey's 'Beyond Relooper' (the dominator tree in
-  reverse postorder; `switchInt` as `br_table` or branches). MIR built
-  from Rust is reducible, so an irreducible graph is a compiler bug."
-  Ramsey's paper is "Beyond Relooper: recursive translation of
-  unstructured control flow to structured control flow" (ICFP 2022); this
-  is Bluing's own code, not a rustc port, so follow the paper.
-- What exists: `Body::reverse_postorder` and `successors` in
-  `bluing-mir/src/mir/cfg.rs`; no dominator tree yet (rustc's is
-  `rustc_data_structures/src/graph/dominators/`, Lengauer-Tarjan; porting
-  it is fine). Runtime MIR's terminators under `panic=abort`: `Goto`,
-  `SwitchInt`, `Return`, `Unreachable`, `Call` (one target or none),
-  `Assert`, `Drop` (no glue yet), no unwind edges in functions. A body
-  may be lowered only in the blocks that run once monomorphized
-  (`mono/mentioned.rs`'s `mono_reachable`).
-- Keep the stackifier independent of instruction selection: it should
-  produce a structured tree over MIR blocks (where each block's code goes,
-  which `br` depth each edge is), which step 4 fills with instructions.
-  Test it on hand-built graphs (loops, nested loops, `match` with many
-  arms, early `return`, `break` out of nested loops) and on every function
-  of the existing MIR test programs, checking each structured tree is
-  valid (every edge a forward `br` to an enclosing `block` or a backward
-  `br` to an enclosing `loop`) and, encoded with placeholder bodies,
-  validates with `wasmparser`.
+- `bluing-codegen/src/stackify/` is Ramsey's "Beyond Relooper" (Bluing's
+  own code, following the paper). `Cfg::of_body(ev, body, substs)` is
+  the graph of an instance's runtime MIR: the blocks `mono_reachable`
+  keeps, a `switchInt` on a constant (`mono::const_switch`) as a jump,
+  no unwinding edges. `stackify` gives `Structured`, a flat sequence of
+  `Item`s as wasm writes them: `Code(bb)` is a block's statements and
+  terminator up to where it goes, followed by `Br(depth)`, `If` (a
+  switch with one value: the then arm is that value's target) or
+  `Table` (depths per value and otherwise), or by the target's code;
+  nothing follows a block that leaves (return, trap, a call that does
+  not return). Step 4 walks the items once and emits instructions; a
+  `br 0` right before an `end` may be dropped.
+- Dominators are rustc's, ported: `bluing_mir::graph` (the
+  `ControlFlowGraph` trait) and `graph/dominators.rs`; borrow checking
+  can use them on a body by implementing the trait for it.
+- `tests/stackify.rs` checks every structured result runs as its graph
+  (`check`) and validates; it stackifies all of `std` and every
+  `bluing-mir` test program's functions.
 - The full test suite takes about 8 minutes (the fixture oracle about 5:
   every fixture runs the collector); run single test binaries while
   working (`cargo test -p bluing-codegen`, `--test mono`).

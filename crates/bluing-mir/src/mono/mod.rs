@@ -18,6 +18,7 @@ use bluing_hir::{CrateId, DefId, FnId, GenericOwner};
 use bluing_ty::TyCx;
 
 use crate::interpret::Evaluator;
+pub use mentioned::{const_switch, mono_reachable};
 use reachable::{cross_crate_inlinable, requires_monomorphization};
 
 /// What a crate makes available to other crates.

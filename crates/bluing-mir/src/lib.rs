@@ -7,6 +7,7 @@
 
 mod build;
 pub mod check_consts;
+pub mod graph;
 pub mod interpret;
 pub mod known_panics;
 pub mod mir;

@@ -1,7 +1,10 @@
-//! Runs the phases before code generation on small scripts for the tests.
+//! Runs the phases before code generation on small scripts for the tests,
+//! and checks what code generation makes of them (`structured`).
 
 // Each test binary uses only some of the helpers.
 #![allow(dead_code)]
+
+pub mod structured;
 
 use bluing_hir::{Analysis, CrateData, CrateGraph, CrateKind, MemoryProvider, Name, VfsPath};
 use bluing_mir::Queries;
