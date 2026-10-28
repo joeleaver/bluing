@@ -1,0 +1,179 @@
+//! Lowering MIR to wasm: a script's module from the items the collector
+//! found. Each function instance is a wasm function, in the order they
+//! were collected, with its runtime MIR lowered: its control flow as the
+//! stackifier structures it, its locals as wasm locals where they can be
+//! (`analyze.rs`), its statements and terminators as instructions.
+//!
+//! What step 4 of DESIGN.md's part 4 does not lower yet is [`Unsupported`]:
+//! places in memory (a local that needs one, a projection through a
+//! pointer), results and arguments passed by pointer, aggregates, and the
+//! operators, casts and calls through pointers its later commits bring.
+//! The driver does not call code generation until all of it is lowered.
+
+mod analyze;
+mod function;
+mod operand;
+mod terminator;
+
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+use bluing_hir::body::BodyOwner;
+use bluing_hir::effective_vis::VisDef;
+use bluing_hir::{CrateId, DefId};
+use bluing_mir::interpret::Evaluator;
+use bluing_mir::mir::Body;
+use bluing_mir::mono::Reachability;
+use bluing_mir::mono::collector::{MonoItem, MonoItems};
+use bluing_mir::mono::instance::{Instance, InstanceDef};
+use bluing_ty::ty::CallableId;
+
+use crate::abi::ValType;
+use crate::memory::{MemoryLayout, STACK_SIZE};
+use crate::wasm::instr::Instr;
+use crate::wasm::module::{Export, ExportKind, Function, Global, Module};
+
+pub use analyze::{LocalKind, local_kinds};
+
+/// Valid code that lowering does not handle yet, with what it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unsupported(pub String);
+
+impl Unsupported {
+    fn new(what: impl Into<String>) -> Unsupported {
+        Unsupported(what.into())
+    }
+}
+
+/// The functions of the module: each collected instance's index, in the
+/// order collection found them. Intrinsics have none: they are lowered
+/// where they are called.
+pub struct Functions {
+    pub instances: Vec<Instance>,
+    indices: BTreeMap<Instance, u32>,
+}
+
+impl Functions {
+    pub fn of(mono: &MonoItems) -> Functions {
+        let instances: Vec<Instance> = (mono.items.iter())
+            .filter_map(|item| match *item {
+                MonoItem::Fn(instance) if !matches!(instance.def, InstanceDef::Intrinsic(_)) => {
+                    Some(instance)
+                }
+                _ => None,
+            })
+            .collect();
+        let indices = (instances.iter().enumerate())
+            .map(|(index, &instance)| (instance, index as u32))
+            .collect();
+        Functions { instances, indices }
+    }
+
+    /// The index of `instance`, which collection found.
+    pub fn index(&self, instance: Instance) -> u32 {
+        *(self.indices.get(&instance)).expect("calls are of collected instances")
+    }
+}
+
+/// The module of the collected items `mono`, exporting `exports` by their
+/// names.
+pub fn codegen_module(
+    ev: &mut Evaluator<'_, '_>,
+    mono: &MonoItems,
+    exports: &[(String, Instance)],
+) -> Result<Module, Unsupported> {
+    let functions = Functions::of(mono);
+    let mut module = Module::default();
+    for &instance in &functions.instances {
+        let function = lower_function(ev, mono, &functions, &mut module, instance)?;
+        module.functions.push(function);
+    }
+    // The shadow stack: global memory is placed as code points into it,
+    // which comes with places in memory (step 5).
+    let layout = MemoryLayout::default();
+    module.memory_pages = layout.pages();
+    module.globals.push(Global {
+        ty: ValType::I32,
+        mutable: true,
+        init: Instr::I32Const(STACK_SIZE as i32),
+    });
+    for (name, instance) in exports {
+        module.exports.push(Export {
+            name: name.clone(),
+            kind: ExportKind::Func,
+            index: functions.index(*instance),
+        });
+    }
+    module.exports.push(Export {
+        name: "memory".to_owned(),
+        kind: ExportKind::Memory,
+        index: 0,
+    });
+    Ok(module)
+}
+
+/// The wasm function of `instance`, one of `functions`, with its type
+/// added to `module`.
+pub fn lower_function(
+    ev: &mut Evaluator<'_, '_>,
+    mono: &MonoItems,
+    functions: &Functions,
+    module: &mut Module,
+    instance: Instance,
+) -> Result<Function, Unsupported> {
+    instance_body(ev, mono, instance)
+        .and_then(|body| function::lower(ev, functions, module, instance, &body))
+        .map_err(|Unsupported(what)| {
+            let name = bluing_mir::mono::print::instance(ev.cx, instance);
+            Unsupported(format!("{what}, in `{name}`"))
+        })
+}
+
+/// The functions `krate` exports, by their paths in it: those collected
+/// that it makes available to other crates and that are not generic.
+pub fn exported_functions(
+    ev: &mut Evaluator<'_, '_>,
+    mono: &MonoItems,
+    krate: CrateId,
+    reachability: &Reachability,
+) -> Vec<(String, Instance)> {
+    let mut exports = Vec::new();
+    for item in &mono.items {
+        let MonoItem::Fn(instance) = *item else {
+            continue;
+        };
+        let InstanceDef::Item(CallableId::Fn(id)) = instance.def else {
+            continue;
+        };
+        let def = VisDef::Def(DefId::Fn(id));
+        let module = def.parent_module(ev.cx.hir);
+        if ev.cx.hir.modules[module].krate == krate
+            && reachability.is_reachable_non_generic(ev.cx, def)
+        {
+            let name = bluing_mir::mono::print::instance(ev.cx, instance);
+            exports.push((name, instance));
+        }
+    }
+    exports
+}
+
+/// The runtime MIR `instance` runs.
+fn instance_body(
+    ev: &mut Evaluator<'_, '_>,
+    mono: &MonoItems,
+    instance: Instance,
+) -> Result<Rc<Body>, Unsupported> {
+    match instance.def {
+        InstanceDef::Item(CallableId::Fn(id)) => {
+            let mir = ev
+                .runtime_mir(BodyOwner::Fn(id))
+                .expect("collected functions have MIR");
+            Ok(mir.body.clone())
+        }
+        InstanceDef::CloneShim(_, ty) => Ok(mono.shims[&ty].clone()),
+        InstanceDef::Item(_) => Err(Unsupported::new(
+            "constructors called as functions (aggregates, step 5)",
+        )),
+        InstanceDef::Intrinsic(_) => unreachable!("intrinsics have no function"),
+    }
+}

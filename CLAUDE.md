@@ -31,9 +31,11 @@ step 7, constants evaluated where types, discriminants and patterns need
 them. Part 4, wasm codegen, is split into five steps in DESIGN.md; step 1
 (effective visibilities, the reachable set, the collector, types too big
 for wasm32), step 2 (the ABI, the encoder, linear memory, in
-`bluing-codegen`) and step 3 (the stackifier) are done. **Next is step
-4, lowering scalars, calls and control flow** (see "Part 4 (wasm
-codegen)" below). What is not supported yet is listed in
+`bluing-codegen`) and step 3 (the stackifier) are done. Step 4,
+lowering scalars, calls and control flow, is five commits (DESIGN.md);
+4.4.1 (module assembly, locals, the run harness) is done. **Next is
+4.4.2, integer, `bool` and `char` operators and casts** (see "Part 4
+(wasm codegen)" below). What is not supported yet is listed in
 DESIGN.md and pinned by `subset_*` fixtures. Lints are diagnostics with a `bluing_base::lint::Lint`, whose levels
 `bluing_hir::lint` applies last ("Lints and attributes" in DESIGN.md);
 attribute checks are `bluing-syntax/src/attrs/`. The trait solver is `crates/bluing-typeck/src/traits/`; operators
@@ -121,7 +123,9 @@ generate impl source in
 - The split is decided (DESIGN.md, "Milestone 4", part 4): 1. the
   analyses before codegen (done, three commits); 2. ABI and the module
   writer (done); 3. the stackifier (done); 4. lowering scalars, calls and
-  control flow, with a run harness; 5. lowering memory and aggregates.
+  control flow, with a run harness (4.4.1 done; 4.4.2 integer operators
+  and casts, 4.4.3 floats, 4.4.4 128-bit integers, 4.4.5 function
+  pointers); 5. lowering memory and aggregates, with the frame.
   `wasmparser` (validation, already a dev-dependency of `bluing-codegen`)
   and `wasmi` (running, for step 4) may be dev-dependencies only, agreed
   with the user; the compiler writes modules itself. Drop glue waits for
@@ -163,7 +167,7 @@ generate impl source in
   table and exports come with step 4; `tests/module.rs` assembles one by
   hand with `unreachable` bodies.
 
-### The stackifier (step 3) and starting step 4
+### The stackifier (step 3)
 
 - `bluing-codegen/src/stackify/` is Ramsey's "Beyond Relooper" (Bluing's
   own code, following the paper). `Cfg::of_body(ev, body, substs)` is
@@ -174,15 +178,35 @@ generate impl source in
   terminator up to where it goes, followed by `Br(depth)`, `If` (a
   switch with one value: the then arm is that value's target) or
   `Table` (depths per value and otherwise), or by the target's code;
-  nothing follows a block that leaves (return, trap, a call that does
-  not return). Step 4 walks the items once and emits instructions; a
-  `br 0` right before an `end` may be dropped.
+  nothing follows a block that leaves.
 - Dominators are rustc's, ported: `bluing_mir::graph` (the
-  `ControlFlowGraph` trait) and `graph/dominators.rs`; borrow checking
-  can use them on a body by implementing the trait for it.
+  `ControlFlowGraph` trait) and `graph/dominators.rs`.
 - `tests/stackify.rs` checks every structured result runs as its graph
-  (`check`) and validates; it stackifies all of `std` and every
-  `bluing-mir` test program's functions.
+  (`support/structured.rs`'s `check`) and validates.
+
+### Lowering (step 4)
+
+- `bluing-codegen/src/lower/`: `mod.rs` (the module, `Functions`,
+  exports, `Unsupported`), `analyze.rs` (which locals are wasm locals:
+  rustc's `analyze.rs` without the SSA rule, see DESIGN.md),
+  `function.rs` (locals, the walk over the stackifier's items,
+  statements, `push_rvalue`), `operand.rs` (operands, fields of
+  operands, constants through `Evaluator::eval_mir_constant`),
+  `terminator.rs` (switches, calls, assertions, returns). Narrow
+  integers are kept extended to 32 bits in their `i32`.
+- 4.4.2 adds the operators and casts to `push_rvalue` (now
+  `Unsupported`); keep each file under ~500 lines (an `rvalue.rs` for
+  them). Checked arithmetic gives a pair `(result, overflowed)`, which a
+  local holds as two scalars; MIR's `Assert` already traps.
+- `tests/run.rs` is the harness: `// run: f(args)` lines in
+  `tests/run/*.blu`, run on Bluing's module and rustc's (`rustc` on the
+  path) under `wasmi` (`portable-dispatch`: its tail-call dispatch grows
+  the native stack in unoptimized builds). Only scalars cross the
+  boundary. Every behavior a commit lowers gets run cases, traps
+  included (a failing assertion traps in both).
+- `tests/lower.rs` pins `Unsupported` messages and sweeps every function
+  collected from `bluing-mir`'s test programs (lowered or reported,
+  never a panic); update the expected messages as features land.
 - The full test suite takes about 8 minutes (the fixture oracle about 5:
   every fixture runs the collector); run single test binaries while
   working (`cargo test -p bluing-codegen`, `--test mono`).
@@ -226,7 +250,8 @@ generate impl source in
    set (`bluing-mir/src/mono/reachable.rs`), the collector
    (`mono/collector/`), types too big for wasm32 (`mono/layouts.rs`),
    then the lint on promoted constants. `bluing-codegen` (ABI, memory,
-   encoder) is not called by the driver yet.
+   stackifier, lowering, encoder) is not called by the driver until
+   lowering handles everything (end of step 5).
 
 `bluing-std` embeds the standard library's Bluing sources; `bluing-base`
 holds file ids and the one list of diagnostic codes.

@@ -1,0 +1,136 @@
+//! Lowering bodies, besides running them (`run.rs`): what is not lowered
+//! yet is reported, and every function collected from the MIR test
+//! programs either lowers to valid wasm or is reported, never a panic.
+
+mod support;
+
+use std::fs;
+use std::path::Path;
+
+use bluing_codegen::abi::WasmSig;
+use bluing_codegen::lower::{
+    Functions, Unsupported, codegen_module, exported_functions, lower_function,
+};
+use bluing_codegen::wasm::instr::Instr;
+use bluing_codegen::wasm::module::{Function, Module};
+use bluing_mir::mono::Reachability;
+use bluing_mir::mono::collector::collect;
+
+/// Bluing's module of `text`, exporting its functions.
+fn codegen(text: &str) -> Result<Module, Unsupported> {
+    support::with_evaluator(text, |ev, _, script| {
+        let reachability = Reachability::compute(ev, script);
+        ev.q.build_other_crates();
+        let mono = collect(ev, &[(script, &reachability)]);
+        assert!(mono.diagnostics.is_empty(), "{:?}", mono.diagnostics);
+        let exports = exported_functions(ev, &mono, script, &reachability);
+        codegen_module(ev, &mono, &exports)
+    })
+}
+
+#[test]
+fn what_is_not_lowered_yet_is_reported() {
+    let cases = [
+        (
+            "pub fn add(a: u32, b: u32) -> u32 { a + b }",
+            "binary operators, in `add`",
+        ),
+        (
+            "pub fn borrowed(x: u32) -> u32 { let r = &x; *r }",
+            "locals that need a place in memory, in `borrowed`",
+        ),
+        (
+            "pub fn big() -> (u64, u64) { (1, 2) }",
+            "results passed by pointer, in `big`",
+        ),
+        (
+            "fn id(f: fn() -> u8) -> u8 { f() }
+             fn one() -> u8 { 1 }
+             pub fn through_pointer() -> u8 { id(one) }",
+            "calls through function pointers, in `id`",
+        ),
+    ];
+    for (text, expected) in cases {
+        let Err(error) = codegen(text) else {
+            panic!("{text} is not lowered yet")
+        };
+        assert_eq!(error, Unsupported(expected.to_owned()), "{text}");
+    }
+}
+
+#[test]
+fn modules_export_their_functions_and_memory() {
+    let module = codegen(
+        "pub fn one() -> u8 { 1 }\nfn private() {}\npub mod m { pub fn two() -> u8 { 2 } }",
+    )
+    .expect("lowered");
+    let mut names: Vec<&str> = module.exports.iter().map(|e| e.name.as_str()).collect();
+    names.sort();
+    assert_eq!(names, ["m::two", "memory", "one"]);
+    wasmparser::validate(&module.encode()).expect("the module is valid");
+}
+
+/// Every function collected from each program of `bluing-mir`'s tests:
+/// lowered, it is valid wasm (with the functions that are not in place
+/// as `unreachable`, so calls keep their indices).
+#[test]
+fn collected_functions_lower_or_are_reported() {
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../bluing-mir/tests");
+    let mut programs = Vec::new();
+    for dir in ["mir", "runtime", "promoted", "mono", "statics"] {
+        for entry in fs::read_dir(tests.join(dir)).expect("read the directory") {
+            let path = entry.expect("read an entry").path();
+            if path.extension().is_some_and(|ext| ext == "blu") {
+                programs.push(path);
+            }
+        }
+    }
+    programs.sort();
+    let (mut lowered, mut reported) = (0, 0);
+    for program in &programs {
+        let text = fs::read_to_string(program).expect("read the program");
+        support::with_evaluator(&text, |ev, _, script| {
+            let reachability = Reachability::compute(ev, script);
+            ev.q.build_other_crates();
+            let mono = collect(ev, &[(script, &reachability)]);
+            assert!(mono.diagnostics.is_empty(), "{:?}", mono.diagnostics);
+            let functions = Functions::of(&mono);
+            let mut module = Module::default();
+            for &instance in &functions.instances {
+                let function = match lower_function(ev, &mono, &functions, &mut module, instance) {
+                    Ok(function) => {
+                        lowered += 1;
+                        function
+                    }
+                    Err(_) => {
+                        reported += 1;
+                        // In its place, a function of its type.
+                        let sig = bluing_codegen::abi::fn_abi_of_instance(ev, instance)
+                            .map_or_else(
+                                |_| WasmSig {
+                                    params: Vec::new(),
+                                    results: Vec::new(),
+                                },
+                                |abi| abi.wasm_sig(),
+                            );
+                        Function {
+                            ty: module.type_index(sig),
+                            locals: Vec::new(),
+                            body: vec![Instr::Unreachable],
+                            name: String::new(),
+                        }
+                    }
+                };
+                module.functions.push(function);
+            }
+            if let Err(error) = wasmparser::validate(&module.encode()) {
+                panic!("{}: {error}", program.display());
+            }
+        });
+    }
+    // Most code uses operators or memory, which later steps lower.
+    assert!(
+        lowered > 20 && reported > 0,
+        "{lowered} lowered, {reported} reported"
+    );
+}

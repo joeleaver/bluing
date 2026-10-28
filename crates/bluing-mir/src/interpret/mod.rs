@@ -15,6 +15,7 @@
 mod anon;
 mod bodies;
 mod cast;
+mod codegen;
 mod counter;
 mod discriminant;
 mod error;
@@ -46,6 +47,7 @@ use bluing_typeck::BodyEnv;
 use crate::Queries;
 use crate::mir::{Body, ConstDef, ConstantValue, Promoted};
 pub use bodies::MirUnavailable;
+pub use codegen::ConstOperand;
 pub use error::{EvalError, EvalResult};
 pub(crate) use frame::Interp;
 pub use memory::{Allocation, GlobalAlloc, Globals};
@@ -53,7 +55,7 @@ pub(crate) use operand::Op;
 pub(crate) use operator::int_text;
 pub use util::mask as size_mask;
 pub use valtrees::ValTree;
-pub(crate) use value::Immediate;
+pub use value::Immediate;
 pub use value::{AllocId, Pointer, Provenance, Scalar};
 
 /// The value of a constant: global memory holding a value of `ty`.

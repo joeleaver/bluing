@@ -1321,27 +1321,87 @@ In parts, each complete for what it covers:
         code once, every edge a branch out of an enclosing `block` or
         back to an enclosing `loop` landing on its target, or straight
         into it) and to validate with `wasmparser`.
-   4. **Lowering bodies: scalars, calls and control flow**:
-      - Which locals are wasm locals (immediates and pairs) and which live
-        in the frame on the shadow stack, as rustc's
-        `rustc_codegen_ssa/src/mir/analyze.rs` decides.
-      - Integer, `bool`, `char` and float operators (checked arithmetic
-        with its overflow flag, shifts masked as MIR's), comparisons,
-        casts (float to integer saturating), constants, calls (direct and
-        through function pointers), `switchInt`, assertions, `panic` and
-        `unreachable`. A panic aborts, as rustc's under `panic=abort` on
-        `wasm32-unknown-unknown`, with wasm's `unreachable` trap.
-      - What wasm lacks is functions the compiler emits, ports of
-        `compiler-builtins` and `libm`: 128-bit multiplication, division
-        and shifts, and float remainder.
-      - A test harness runs functions: each `tests/run` fixture names
-        functions and arguments; Bluing's module (exporting them) and
-        rustc's (the same file plus generated `#[no_mangle]` wrappers, as
-        a `cdylib`) run on `wasmi` (a dev-dependency only), and their
-        results or traps must agree. Brought forward from part 5 on
-        2026-10-27, so that lowering is checked by running from the start.
-   5. **Lowering bodies: memory and aggregates**: places and projections
-      in linear memory, references and raw pointers, structs, tuples,
+   4. **Lowering bodies: scalars, calls and control flow**, in five
+      commits (agreed 2026-10-28), in `bluing-codegen/src/lower/`:
+      1. *(done)* **Module assembly, locals and the run harness.**
+         - The module: each collected function instance a wasm function,
+           in collection order (intrinsics are lowered where they are
+           called); the script's functions that other crates could call
+           and that are not generic exported by their paths; the memory
+           (the shadow stack, so far) and `__stack_pointer`.
+         - Which locals are wasm locals (`analyze.rs`): rustc's
+           `analyze.rs` (`non_ssa_locals`) for wasm. A local of a scalar
+           or scalar pair layout is an operand, one or two values in wasm
+           locals, unless it needs a place: borrowed, written through a
+           projection, read through a projection an operand cannot take
+           (only fields, and the one variant of a layout with one), or
+           dropped with a destructor. Unlike rustc, a local assigned
+           twice, or read where its assignment does not dominate the
+           read, stays an operand: rustc puts those in memory because
+           LLVM's values are assigned once, and wasm's locals have no
+           such limit (a read before any assignment, in code that cannot
+           run, reads zeros).
+         - Bodies: the stackifier's items as `block`/`loop`/`if`/`br`;
+           a `switchInt` with one value as `if` on an equality, with more
+           as `br_table` when its values are at most four entries apart
+           on average in an `i32` (below the least wraps past the table),
+           else as one `br_if` per value; a 128-bit one compares both
+           halves. Moves and copies of operands, their fields, and
+           constants (rustc's `eval_mir_constant` and
+           `OperandRef::from_const`: `Evaluator::eval_mir_constant`);
+           direct calls, arguments and results passed directly or as
+           pairs; `return`; an assertion traps with `unreachable` when it
+           fails, as the `panic` intrinsic does, and a call that does not
+           return is followed by `unreachable`; a drop of a type without
+           a destructor does nothing (rustc's `DropGlue(_, None)`).
+         - An integer narrower than 32 bits is held extended to 32 bits
+           as its signedness says (the harness checks Bluing's results
+           are), so comparing or widening it needs nothing more.
+         - What is not lowered yet is `lower::Unsupported`, naming what and
+           the function: operators, casts and calls through pointers (the
+           next commits), and everything in memory (step 5): a local that
+           needs a place, arguments and results passed by pointer or
+           cast, constants and pointers into memory, aggregates. The
+           frame on the shadow stack comes with step 5 too, since every
+           local that needs one needs step 5's places first. The driver
+           calls code generation once all of it is lowered.
+         - The harness (`tests/run.rs`, `wasmi` with fuel bounding each
+           call): a function called from the host takes and gives
+           integers, `bool`s, `char`s or `()`, since rustc's Rust ABI on
+           wasm32 returns a pair through a pointer where Bluing's returns
+           two values; programs reduce other values to those. rustc is
+           the `rustc` on the path, the fixture oracle's. Results compare
+           as values of their types, after Bluing's are checked to be
+           extended. `tests/lower.rs` checks what is reported and that
+           every function collected from `bluing-mir`'s test programs
+           lowers to valid wasm or is reported.
+      2. **Integer, `bool` and `char` operators and casts**: every
+         binary and unary operation up to 64 bits, checked arithmetic
+         with its overflow flag as a pair, shifts masked as MIR's,
+         comparisons, integer casts, `bool` and `char` to integers.
+      3. **Floats**: arithmetic, comparisons, negation, casts between
+         floats and integers (float to integer saturating) and between
+         floats; `%` by ports of `libm`'s `fmodf` and `fmod`, emitted as
+         functions when used.
+      4. **128-bit integers**: as two `i64`s; addition, subtraction,
+         comparisons and bitwise operations inline, multiplication,
+         division, remainder, shifts and their checked forms by ports of
+         `compiler-builtins` (`__multi3`, `__udivti3` and the others),
+         emitted when used.
+      5. **Function pointers**: a function reified to a pointer is its
+         table index; calls through pointers (`call_indirect`), and
+         comparing them.
+
+      A panic aborts, as rustc's under `panic=abort` on
+      `wasm32-unknown-unknown`, with wasm's `unreachable` trap. The run
+      harness was brought forward from part 5 on 2026-10-27, so that
+      lowering is checked by running from the start.
+   5. **Lowering bodies: memory and aggregates**: each function's frame
+      on the shadow stack for the locals that need a place (moved from
+      step 4 on 2026-10-28: no local needs one before this step's
+      places), arguments and results passed by pointer or cast, places
+      and projections in linear memory, global memory placed as code
+      points into it, references and raw pointers, structs, tuples,
       arrays, enums (reading and writing tags directly or in niches, as
       rustc's `codegen_get_discr` and `codegen_set_discr`), slices and
       `&str` (pointer and length), `Len`, aggregates and copies, statics.

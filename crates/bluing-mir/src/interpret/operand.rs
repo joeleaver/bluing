@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use bluing_ty::layout::{BackendRepr, Layout, Primitive, Scalar as ScalarLayout};
-use bluing_ty::ty::{Const, Ty};
+use bluing_ty::ty::{Const, Substs, Ty};
 
 use super::error::{EvalError, EvalResult};
 use super::frame::Interp;
@@ -46,7 +46,17 @@ impl Interp<'_, '_, '_> {
     }
 
     fn eval_constant(&mut self, constant: &Constant) -> EvalResult<Op> {
-        let ty = self.monomorphize(constant.ty);
+        let substs = self.frame().substs;
+        self.eval_constant_with(constant, substs)
+    }
+
+    /// `constant`'s value in a body running with `substs`.
+    pub(crate) fn eval_constant_with(
+        &mut self,
+        constant: &Constant,
+        frame_substs: Substs,
+    ) -> EvalResult<Op> {
+        let ty = self.monomorphize_with(constant.ty, frame_substs);
         let layout = self.layout_of(ty)?;
         let imm = |imm: Immediate| Ok(Op::Imm(imm, ty, layout.clone()));
         match &constant.value {
@@ -81,7 +91,7 @@ impl Interp<'_, '_, '_> {
                 def: ConstDef::Item(id),
                 substs,
             } => {
-                let substs = self.monomorphize_substs(substs);
+                let substs = self.monomorphize_substs_with(substs, frame_substs);
                 let value = self.ev.eval_const(id, substs)?;
                 let provenance = Provenance::new(value.alloc);
                 Ok(Op::Place(Place {
@@ -96,7 +106,7 @@ impl Interp<'_, '_, '_> {
                 index,
                 substs,
             } => {
-                let substs = self.monomorphize_substs(substs);
+                let substs = self.monomorphize_substs_with(substs, frame_substs);
                 let value = self.ev.eval_promoted(owner, index, substs)?;
                 let provenance = Provenance::new(value.alloc);
                 Ok(Op::Place(Place {
@@ -107,7 +117,7 @@ impl Interp<'_, '_, '_> {
                 }))
             }
             ConstantValue::Ty(value) => {
-                let value = self.monomorphize_const(*value)?;
+                let value = self.monomorphize_const_with(*value, frame_substs)?;
                 imm(Immediate::Scalar(Scalar::from_uint(value, layout.size)))
             }
             &ConstantValue::StaticRef(id) => {
@@ -162,8 +172,12 @@ impl Interp<'_, '_, '_> {
         Pointer::new(Provenance::new(alloc), 0)
     }
 
-    pub fn monomorphize_substs(&mut self, substs: bluing_ty::ty::Substs) -> bluing_ty::ty::Substs {
+    pub fn monomorphize_substs(&mut self, substs: Substs) -> Substs {
         let frame_substs = self.frame().substs;
+        self.monomorphize_substs_with(substs, frame_substs)
+    }
+
+    fn monomorphize_substs_with(&mut self, substs: Substs, frame_substs: Substs) -> Substs {
         let args = self.ev.cx.interner.args(substs).to_vec();
         let args = args
             .into_iter()
@@ -182,15 +196,17 @@ impl Interp<'_, '_, '_> {
 
     /// The value of a type system constant in the current frame.
     pub fn monomorphize_const(&mut self, value: Const) -> EvalResult<u128> {
+        let substs = self.frame().substs;
+        self.monomorphize_const_with(value, substs)
+    }
+
+    fn monomorphize_const_with(&mut self, value: Const, substs: Substs) -> EvalResult<u128> {
         match value {
             Const::Value(value) => Ok(value),
-            Const::Param(index) => {
-                let substs = self.frame().substs;
-                match self.ev.cx.interner.args(substs)[index.0 as usize] {
-                    bluing_ty::ty::GenericArg::Const(Const::Value(value)) => Ok(value),
-                    _ => Err(EvalError::TooGeneric),
-                }
-            }
+            Const::Param(index) => match self.ev.cx.interner.args(substs)[index.0 as usize] {
+                bluing_ty::ty::GenericArg::Const(Const::Value(value)) => Ok(value),
+                _ => Err(EvalError::TooGeneric),
+            },
             // Type checking evaluated it unless it depends on parameters.
             Const::Unevaluated(_) => Err(EvalError::TooGeneric),
             Const::Infer(_) | Const::Error => unreachable!("evaluated code has no errors"),
