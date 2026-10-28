@@ -99,7 +99,9 @@ pub struct EvalState {
 pub struct Evaluator<'e, 'cx> {
     pub cx: &'e mut TyCx<'cx>,
     pub q: &'e mut Queries,
-    pub(crate) env: BodyEnv,
+    /// The environment of code without where clauses, where everything
+    /// evaluated or compiled is.
+    pub env: BodyEnv,
 }
 
 impl<'e, 'cx> Evaluator<'e, 'cx> {

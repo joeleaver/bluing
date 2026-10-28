@@ -30,8 +30,9 @@ the interpreter (`bluing-mir/src/interpret/`); promotion
 step 7, constants evaluated where types, discriminants and patterns need
 them. Part 4, wasm codegen, is split into five steps in DESIGN.md; step 1
 (effective visibilities, the reachable set, the collector, types too big
-for wasm32) is done. **Next is step 2, the function ABI and the module
-writer** (see "Part 4 (wasm codegen)" below). What is not supported yet is listed in
+for wasm32) and step 2 (the ABI, the encoder, linear memory, in
+`bluing-codegen`) are done. **Next is step 3, the stackifier** (see
+"Part 4 (wasm codegen)" below). What is not supported yet is listed in
 DESIGN.md and pinned by `subset_*` fixtures. Lints are diagnostics with a `bluing_base::lint::Lint`, whose levels
 `bluing_hir::lint` applies last ("Lints and attributes" in DESIGN.md);
 attribute checks are `bluing-syntax/src/attrs/`. The trait solver is `crates/bluing-typeck/src/traits/`; operators
@@ -147,10 +148,12 @@ generate impl source in
 - Types too big for wasm32 are `mono/layouts.rs`, run by the driver after
   collection found no errors (rustc's code generation laying out ABIs,
   locals and places; fatal, the first only).
-- Step 2: `FnAbi` is a port of `rustc_target/src/callconv/` (and
-  `rustc_ty_utils/src/abi.rs`) for the Rust ABI on wasm32; the module
-  encoder is Bluing's own. Validate modules in tests with `wasmparser`
-  (a dev-dependency only, agreed).
+- `bluing-codegen`: `abi.rs` (rustc's `FnAbi`, tested against
+  `#[rustc_abi(debug)]`, and Bluing's wasm signatures), `wasm/` (the
+  encoder), `memory.rs` (stack first, then global allocations with
+  relocated pointers; table slot 0 empty). `wasmparser` validates modules
+  in its tests. Step 3, the stackifier: Ramsey's "Beyond Relooper" on
+  MIR's graph (reverse postorder, dominator tree), as DESIGN.md says.
 - Codegen starts from runtime MIR: what `transform/runtime_mir` gives
   after the known-panics lint (the driver, `crates/bluing/src/lib.rs`,
   builds it for a crate without errors). Under `panic=abort` it has no

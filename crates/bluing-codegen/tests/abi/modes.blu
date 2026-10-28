@@ -1,0 +1,32 @@
+// Each pass mode: values without data ignored, scalars direct (a `bool`
+// extended with zeros), scalar pairs as two, small aggregates as an
+// integer, others by pointer; a result bigger than two pointers through a
+// return pointer.
+pub struct Three(pub u8, pub u8, pub u8);
+pub struct Unit;
+pub enum Choice {
+    A(u8),
+    B(u16),
+}
+pub fn scalars(a: bool, b: u8, c: i64, d: f32, e: char, f: u128) -> u64 {
+    loop {}
+}
+pub fn pairs(a: (u32, u16), b: &[u8], c: &str, d: Option<u32>) -> (u32, u32) {
+    loop {}
+}
+pub fn small(a: Three, b: [u8; 4], c: [u16; 2], d: Choice) -> Three {
+    loop {}
+}
+pub fn memory(a: [u8; 5], b: (u64, u64), c: [u32; 3]) -> [u8; 5] {
+    loop {}
+}
+pub fn ignored(a: (), b: Unit, c: [u8; 0]) {}
+pub fn big_pair() -> (u64, u64) {
+    loop {}
+}
+pub fn wide() -> u128 {
+    loop {}
+}
+pub fn references(a: &u8, b: &mut [u32; 100], c: *const u8) -> &'static u8 {
+    loop {}
+}

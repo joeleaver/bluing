@@ -155,7 +155,8 @@ source ─ parse ─ name resolution ─ type check (with region variables) ─ 
 | `bluing-hir` | Module tree, item lowering (HIR), name resolution, body lowering |
 | `bluing-ty` | Types, generics, item signatures and impl checks |
 | `bluing-typeck` | Type inference and checking of bodies |
-| `bluing-mir` | THIR, MIR and building MIR from typed bodies |
+| `bluing-mir` | THIR, MIR and building MIR from typed bodies, constant evaluation, the analyses before code generation |
+| `bluing-codegen` | WebAssembly code generation: ABIs, linear memory, the module encoder |
 | `bluing-std` | Bluing's standard library sources, embedded in the compiler |
 | `bluing` | The compiler driver: runs every phase on a script crate |
 | `bluing-cli` | The `blu` command |
@@ -1240,21 +1241,43 @@ In parts, each complete for what it covers:
          the one reported may differ. Code that is not compiled (an unused
          private function, a generic one never instantiated) may have such
          types, as in rustc (`accept_too_big_unused`).
-   2. **Function ABI and the module writer**:
-      - rustc's `FnAbi` for the Rust ABI on wasm32
-        (`rustc_target/src/callconv/`): scalars and scalar pairs passed
-        directly, other values by pointer, a non-immediate result through
-        a return pointer; ignored zero-sized arguments.
-      - The binary encoder, written by the compiler (types, imports,
-        functions, table, memory, globals, exports, data, and the `name`
-        section), with no linker step: linear memory holds a shadow stack
-        under a `__stack_pointer` global (as `wasm-ld` lays it out), then
-        the interned allocations of statics, constants and promoted
-        constants, each pointer in them relocated by its provenance;
-        functions whose address is taken go in the table.
-      - Tests validate every module written (with `wasmparser`, a
-        dev-dependency only), and compare statics' memory with rustc's
-        (`tests/statics`).
+   2. *(done)* **Function ABI and the module writer**, in the new crate
+      `bluing-codegen`:
+      - `abi.rs`: rustc's `fn_abi_of_instance` for the Rust ABI on wasm32
+        (`rustc_ty_utils/src/abi.rs`, `adjust_for_rust_abi`): a value
+        without data is ignored, a scalar passed directly (a `bool`
+        extended with zeros), a scalar pair as its two scalars, an
+        aggregate of at most 4 bytes as an integer of its size, anything
+        else by pointer, and a result bigger than 8 bytes through a
+        return pointer (a `u128` too). `crates/bluing-codegen/tests/abi`
+        compares the pass modes with rustc's `#[rustc_abi(debug)]`
+        (`rustc-abi.py`). The wasm signature is Bluing's own (rustc
+        leaves it to LLVM): integers up to 32 bits and pointers as `i32`,
+        a 128-bit integer as two `i64`s (low half first), a return
+        pointer as the first parameter, a pair result as two results
+        (multi-value, which rustc's wasm32 target enables, as it does
+        bulk memory, sign extension and saturating float-to-integer
+        conversions).
+      - `wasm/`: the binary encoder (types made unique, imports,
+        functions, one table, one memory, globals, exports, active
+        element and data segments, the `name` section's function names),
+        with every MVP instruction and those features'.
+      - `memory.rs`: linear memory as rustc links wasm32: a 1 MiB shadow
+        stack first, growing down from its top (the `__stack_pointer`
+        global's initial value), then each global allocation code uses
+        (a static's memory, a constant's value, a string literal), placed
+        when first asked for, aligned, with what it points to; bytes not
+        initialized are zeros, and each pointer in them is relocated to
+        its target's address plus its offset, or, for a function, to its
+        table index. The table's slot 0 stays empty, so a function
+        pointer is never null (`Option<fn()>` has its niche).
+      - Tests: modules written from programs' collected items and statics
+        validate with `wasmparser` (a dev-dependency), with signatures as
+        the ABI says and statics relocated (`tests/module.rs`); every
+        instruction form reads back (`tests/encode.rs`). Assembling a
+        script's module (function indices, the table, exports) comes with
+        lowering bodies (step 4): until then the tests' functions are
+        `unreachable`.
    3. **The stackifier**: wasm's structured `block`/`loop`/`if` from
       MIR's control-flow graph, by Ramsey's "Beyond Relooper" (the
       dominator tree in reverse postorder; `switchInt` as `br_table` or

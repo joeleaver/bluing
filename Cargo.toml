@@ -16,6 +16,7 @@ ra_ap_syntax = "=0.0.359"
 text-size = "1.1.1"
 la-arena = "0.3.1"
 bluing-base = { path = "crates/bluing-base" }
+bluing-codegen = { path = "crates/bluing-codegen" }
 bluing-hir = { path = "crates/bluing-hir" }
 bluing-mir = { path = "crates/bluing-mir" }
 bluing-std = { path = "crates/bluing-std" }
