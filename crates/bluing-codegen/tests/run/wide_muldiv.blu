@@ -1,0 +1,205 @@
+// 128-bit multiplication and division: `__multi3`, `__muloti4`,
+// unsigned checked multiplication as LLVM expands it, and the trifecta
+// division behind `__udivti3`, `__umodti3`, `__divti3` and `__modti3`,
+// each branch by name, then checksums over pseudo-random operands.
+
+// A function cannot return a 128-bit integer before step 5, so each gives
+// a half of its result, the high one if `high`.
+fn half(r: u128, high: bool) -> u64 {
+    if high { (r >> 64) as u64 } else { r as u64 }
+}
+
+pub fn mul_u(a: u128, b: u128, high: bool) -> u64 { half(a * b, high) }
+pub fn mul_i(a: i128, b: i128, high: bool) -> u64 { half((a * b) as u128, high) }
+
+// Unsigned: both high halves zero, one each way, both (overflow), a cross
+// product with a high half, and the carry of the high sum.
+// run: mul_u(3, 5, false)
+// run: mul_u(18446744073709551615, 18446744073709551615, false)
+// run: mul_u(18446744073709551615, 18446744073709551615, true)
+// run: mul_u(18446744073709551616, 18446744073709551615, false)
+// run: mul_u(18446744073709551616, 18446744073709551615, true)
+// run: mul_u(12345678901234567890, 27670116110564327424, false)
+// run: mul_u(12345678901234567890, 27670116110564327424, true)
+// run: mul_u(18446744073709551616, 18446744073709551616, false)
+// run: mul_u(36893488147419103231, 9223372036854775808, true)
+// run: mul_u(36893488147419103231, 9223372036854775807, false)
+// run: mul_u(36893488147419103231, 9223372036854775807, true)
+// run: mul_u(36893488147419103231, 18446744073709551615, false)
+// run: mul_u(18446744073709551615, 36893488147419103231, false)
+// run: mul_u(340282366920938463463374607431768211455, 1, true)
+// run: mul_u(340282366920938463463374607431768211455, 2, false)
+// run: mul_u(170141183460469231731687303715884105728, 2, false)
+// run: mul_u(85070591730234615865843651857942052864, 2, true)
+// run: mul_u(0, 340282366920938463463374607431768211455, false)
+
+// Signed: zero, the four signs, `MIN` by one and by minus one, and
+// products at the bounds.
+// run: mul_i(0, -170141183460469231731687303715884105728, false)
+// run: mul_i(-3, 5, false)
+// run: mul_i(-3, 5, true)
+// run: mul_i(3, -5, true)
+// run: mul_i(-3, -5, false)
+// run: mul_i(-18446744073709551616, 9223372036854775807, false)
+// run: mul_i(-18446744073709551616, 9223372036854775807, true)
+// run: mul_i(-18446744073709551616, 9223372036854775808, true)
+// run: mul_i(18446744073709551616, 9223372036854775808, true)
+// run: mul_i(-170141183460469231731687303715884105728, 1, true)
+// run: mul_i(-170141183460469231731687303715884105728, -1, true)
+// run: mul_i(1, -170141183460469231731687303715884105728, false)
+// run: mul_i(-1, 170141183460469231731687303715884105727, true)
+// run: mul_i(-85070591730234615865843651857942052864, 2, true)
+// run: mul_i(85070591730234615865843651857942052864, 2, true)
+// run: mul_i(-85070591730234615865843651857942052865, 2, true)
+// run: mul_i(13043817825332782212, 13043817825332782212, true)
+// run: mul_i(-13043817825332782212, 13043817825332782213, true)
+
+pub fn div_u(a: u128, b: u128, high: bool) -> u64 { half(a / b, high) }
+pub fn rem_u(a: u128, b: u128, high: bool) -> u64 { half(a % b, high) }
+pub fn div_i(a: i128, b: i128, high: bool) -> u64 { half((a / b) as u128, high) }
+pub fn rem_i(a: i128, b: i128, high: bool) -> u64 { half((a % b) as u128, high) }
+
+// Zero divisors, and each branch of the trifecta division: quotient 0 or
+// 1, smaller division, short division, the two possibility algorithm
+// (both outcomes, the first estimate too big by one, with its product
+// within 128 bits and beyond), and the undersubtracting loop (with its
+// exits).
+// run: div_u(1, 0, false)
+// run: rem_u(1, 0, false)
+// run: div_u(5, 18446744073709551616, false)
+// run: rem_u(5, 18446744073709551616, false)
+// run: div_u(36893488147419103231, 18446744073709551616, false)
+// run: rem_u(36893488147419103231, 18446744073709551616, true)
+// run: div_u(1000, 7, false)
+// run: rem_u(1000, 7, false)
+// run: div_u(340282366920938463463374607431768211455, 7, false)
+// run: div_u(340282366920938463463374607431768211455, 7, true)
+// run: rem_u(340282366920938463463374607431768211455, 1000000007, false)
+// run: div_u(340282366920938463463374607431768211455, 4294967295, true)
+// run: rem_u(340282366920938463463374607431768211455, 4294967295, false)
+// run: div_u(340282366920938463463374607431768211455, 1267650600228229401496703217721, false)
+// run: rem_u(340282366920938463463374607431768211455, 1267650600228229401496703217721, false)
+// run: rem_u(340282366920938463463374607431768211455, 1267650600228229401496703217721, true)
+// run: div_u(170141183460469231731687303715884105727, 170141183460469231731687303715884105726, false)
+// run: div_u(18138953165169008715237865867658, 8668857260496906225900, false)
+// run: rem_u(18138953165169008715237865867658, 8668857260496906225900, false)
+// run: div_u(17521577582260357711368608, 6296000337190417, false)
+// run: rem_u(17521577582260357711368608, 6296000337190417, false)
+// run: div_u(340282366920938436662267188067493534484, 121600877212453029699342079198, false)
+// run: rem_u(340282366920938436662267188067493534484, 121600877212453029699342079198, false)
+// run: rem_u(340282366920938436662267188067493534484, 121600877212453029699342079198, true)
+// run: div_u(340282366920938463463374607431768211455, 1099511627779, false)
+// run: div_u(340282366920938463463374607431768211455, 1099511627779, true)
+// run: rem_u(340282366920938463463374607431768211455, 1099511627779, false)
+// run: div_u(340282366920938463463374607431768211455, 9223372036854775809, false)
+// run: div_u(340282366920938463463374607431768211455, 9223372036854775809, true)
+// run: rem_u(340282366920938463463374607431768211455, 9223372036854775809, false)
+// run: div_u(340282366920938463463374607431768211455, 18446744073709551617, false)
+// run: rem_u(340282366920938463463374607431768211455, 18446744073709551617, false)
+// run: div_u(340282366920938463463374607431768211455, 1180591620717411303423, false)
+// run: rem_u(340282366920938463463374607431768211455, 1180591620717411303423, false)
+// run: rem_u(340282366920938463463374607431768211455, 1180591620717411303423, true)
+// run: div_u(85070591730234615865843651857942052863, 79228162514264337593543950336, false)
+// run: rem_u(85070591730234615865843651857942052863, 79228162514264337593543950335, false)
+
+// Signed: the four signs, `MIN`, and the overflowing `MIN / -1`.
+// run: div_i(-7, 2, false)
+// run: div_i(-7, 2, true)
+// run: div_i(7, -2, false)
+// run: div_i(-7, -2, false)
+// run: rem_i(-7, 2, false)
+// run: rem_i(-7, 2, true)
+// run: rem_i(7, -2, false)
+// run: rem_i(-7, -2, true)
+// run: div_i(-170141183460469231731687303715884105728, 3, true)
+// run: rem_i(-170141183460469231731687303715884105728, 3, false)
+// run: div_i(-170141183460469231731687303715884105728, -170141183460469231731687303715884105728, false)
+// run: div_i(-170141183460469231731687303715884105728, -1, false)
+// run: rem_i(-170141183460469231731687303715884105728, -1, false)
+// run: div_i(170141183460469231731687303715884105727, -18446744073709551617, true)
+// run: rem_i(-170141183460469231731687303715884105727, 18446744073709551617, true)
+// run: div_i(1, 0, false)
+
+// Checksums over pseudo-random operands of every length.
+fn next(x: u64) -> u64 {
+    let x = x ^ (x << 13);
+    let x = x ^ (x >> 7);
+    x ^ (x << 17)
+}
+
+fn mix(sum: u64, value: u128, salt: u32) -> u64 {
+    sum ^ ((value as u64) << salt) ^ ((value >> 64) as u64) ^ (sum >> 3)
+}
+
+pub fn div_mix(seed: u64, n: u32) -> u64 {
+    let mut x = seed;
+    let mut sum = 0;
+    let mut i = 0;
+    while i < n {
+        x = next(x);
+        let a_hi = x;
+        x = next(x);
+        let a_lo = x;
+        x = next(x);
+        let b_hi = x;
+        x = next(x);
+        let b_lo = x;
+        x = next(x);
+        let sa = (x % 128) as u32;
+        x = next(x);
+        let sb = (x % 128) as u32;
+        let a = (((a_hi as u128) << 64) | a_lo as u128) >> sa;
+        let b = (((b_hi as u128) << 64) | b_lo as u128) >> sb;
+        if b != 0 {
+            sum = mix(sum, a / b, 1);
+            sum = mix(sum, a % b, 2);
+            let sa = a as i128;
+            let sb = b as i128;
+            if !(sb == -1 && sa == -170141183460469231731687303715884105728) {
+                sum = mix(sum, (sa / sb) as u128, 3);
+                sum = mix(sum, (sa % sb) as u128, 4);
+                sum = mix(sum, (-sa / sb) as u128, 5);
+                sum = mix(sum, (sa % -sb) as u128, 6);
+            }
+        }
+        i += 1;
+    }
+    sum
+}
+
+pub fn mul_mix(seed: u64, n: u32) -> u64 {
+    let mut x = seed;
+    let mut sum = 0;
+    let mut i = 0;
+    while i < n {
+        x = next(x);
+        let a_hi = x;
+        x = next(x);
+        let a_lo = x;
+        x = next(x);
+        let b_hi = x;
+        x = next(x);
+        let b_lo = x;
+        x = next(x);
+        let sa = (x % 128) as u32;
+        x = next(x);
+        let sb = (x % 128) as u32;
+        // Both shorter than 128 bits together: the product fits.
+        if sa + sb >= 129 {
+            let a = (((a_hi as u128) << 64) | a_lo as u128) >> sa;
+            let b = (((b_hi as u128) << 64) | b_lo as u128) >> sb;
+            sum = mix(sum, a * b, 1);
+            let sa = a as i128;
+            let sb = b as i128;
+            sum = mix(sum, (sa * -sb) as u128, 2);
+            sum = mix(sum, (-sa * -sb) as u128, 3);
+        }
+        i += 1;
+    }
+    sum
+}
+
+// run: div_mix(1, 300)
+// run: div_mix(88172645463325252, 300)
+// run: mul_mix(2463534242, 300)
+// run: mul_mix(7, 300)

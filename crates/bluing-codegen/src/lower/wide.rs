@@ -2,7 +2,9 @@
 //! half first). What rustc's wasm32 code computes inline is inline here:
 //! addition and subtraction with the carry, their checked forms, bitwise
 //! operators, comparisons, `!`, negation and casts between integers.
-//! Shifts call the builtins rustc's code calls (`builtins/shift.rs`).
+//! Shifts, multiplication and division call the builtins rustc's code
+//! calls (`builtins/`); unsigned checked multiplication is LLVM's
+//! expansion, three products by `__multi3`.
 
 use bluing_mir::mir::{BinOp, Operand, UnOp};
 
@@ -48,9 +50,21 @@ impl FunctionCx<'_, '_, '_> {
     ) -> Result<(), Unsupported> {
         match op {
             BinOp::Shl | BinOp::Shr => return self.push_wide_shift(op, signed, lhs, rhs),
-            BinOp::Mul | BinOp::Div | BinOp::Rem | BinOp::MulWithOverflow => {
-                return Err(Unsupported::new("128-bit multiplication and division"));
+            BinOp::Mul | BinOp::Div | BinOp::Rem => {
+                let builtin = match (op, signed) {
+                    (BinOp::Mul, _) => Builtin::Multi3,
+                    (BinOp::Div, false) => Builtin::Udivti3,
+                    (BinOp::Div, true) => Builtin::Divti3,
+                    (_, false) => Builtin::Umodti3,
+                    (_, true) => Builtin::Modti3,
+                };
+                return self.push_wide_call(builtin, lhs, rhs);
             }
+            // Its overflow is the third result, as a `bool` is held.
+            BinOp::MulWithOverflow if signed => {
+                return self.push_wide_call(Builtin::Muloti4, lhs, rhs);
+            }
+            BinOp::MulWithOverflow => return self.push_unsigned_mul_with_overflow(lhs, rhs),
             _ => {}
         }
         let a = self.wide_operand(lhs)?;
@@ -136,6 +150,86 @@ impl FunctionCx<'_, '_, '_> {
                 unreachable!("handled above")
             }
         }
+        Ok(())
+    }
+
+    /// Pushes what `builtin` gives for `lhs` and `rhs`.
+    fn push_wide_call(
+        &mut self,
+        builtin: Builtin,
+        lhs: &Operand,
+        rhs: &Operand,
+    ) -> Result<(), Unsupported> {
+        self.push_operand(lhs)?;
+        self.push_operand(rhs)?;
+        let index = self.functions.builtin(builtin);
+        self.code.push(Instr::Call(index));
+        Ok(())
+    }
+
+    /// `(a * b, whether it overflowed)` for `u128`s, as LLVM expands it on
+    /// wasm32: the products `a.lo * b.lo`, `a.hi * b.lo` and `a.lo * b.hi`
+    /// (128 bits each, by `__multi3`); the result's high half is the
+    /// first's plus the others' low halves. It overflowed if both high
+    /// halves are not zero, if either other product has a high half, or if
+    /// that sum carries.
+    fn push_unsigned_mul_with_overflow(
+        &mut self,
+        lhs: &Operand,
+        rhs: &Operand,
+    ) -> Result<(), Unsupported> {
+        let a = self.wide_operand(lhs)?;
+        let b = self.wide_operand(rhs)?;
+        let multi3 = self.functions.builtin(Builtin::Multi3);
+        let get = Instr::LocalGet;
+        let product = |fx: &mut Self, x: u32, y: u32| {
+            fx.code.extend([
+                get(x),
+                Instr::I64Const(0),
+                get(y),
+                Instr::I64Const(0),
+                Instr::Call(multi3),
+            ]);
+            fx.pop_halves()
+        };
+        let low = product(self, a.lo, b.lo);
+        let cross_a = product(self, a.hi, b.lo);
+        let cross_b = product(self, a.lo, b.hi);
+        let sum = self.new_local(ValType::I64);
+        let hi = self.new_local(ValType::I64);
+        self.code.extend([
+            get(cross_a.lo),
+            get(cross_b.lo),
+            Instr::Num(Num::I64Add),
+            Instr::LocalTee(sum),
+            get(low.hi),
+            Instr::Num(Num::I64Add),
+            Instr::LocalSet(hi),
+            get(low.lo),
+            get(hi),
+            // Both high halves.
+            get(a.hi),
+            Instr::I64Const(0),
+            Instr::Num(Num::I64Ne),
+            get(b.hi),
+            Instr::I64Const(0),
+            Instr::Num(Num::I64Ne),
+            Instr::Num(Num::I32And),
+            // A cross product's high half.
+            get(cross_a.hi),
+            Instr::I64Const(0),
+            Instr::Num(Num::I64Ne),
+            Instr::Num(Num::I32Or),
+            get(cross_b.hi),
+            Instr::I64Const(0),
+            Instr::Num(Num::I64Ne),
+            Instr::Num(Num::I32Or),
+            // The carry.
+            get(hi),
+            get(sum),
+            Instr::Num(Num::I64LtU),
+            Instr::Num(Num::I32Or),
+        ]);
         Ok(())
     }
 

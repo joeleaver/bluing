@@ -26,7 +26,7 @@ use bluing_codegen::lower::{codegen_module, exported_functions};
 use bluing_mir::mono::Reachability;
 use bluing_mir::mono::collector::collect;
 use bluing_mir::mono::instance::InstanceDef;
-use wasmi::{Config, Engine, F32, F64, Linker, Module, Store, Val};
+use wasmi::{Config, Engine, F32, F64, Linker, Module, Store, TrapCode, Val};
 
 /// How much a call may run: far more than any program here needs.
 const FUEL: u64 = 10_000_000;
@@ -233,6 +233,9 @@ fn call(
     match func.call(&mut store, &inputs, &mut outputs) {
         Ok(()) => result_of(&outputs, &signature.result, extended),
         Err(error) => match error.as_trap_code() {
+            // Running out is no result to compare: the run is too long, or
+            // never ends.
+            Some(TrapCode::OutOfFuel) => panic!("`{export}` runs out of fuel"),
             Some(code) => format!("a trap ({code})"),
             None => panic!("`{export}` fails: {error}"),
         },

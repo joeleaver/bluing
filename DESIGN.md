@@ -1429,11 +1429,25 @@ In parts, each complete for what it covers:
             known-panics lint's values and MIR printing), fixed and
             tested (`tests/mir/wide_constants.blu`,
             `reject_known_panics.blu`).
-         2. **Multiplication and division**: `__multi3`, `__muloti4`
-            (signed checked multiplication), unsigned checked
-            multiplication as rustc's code computes it, and `__udivti3`,
-            `__umodti3`, `__divti3`, `__modti3` (the "trifecta" division
-            `compiler-builtins` uses on wasm).
+         2. *(done)* **Multiplication and division**: `__multi3` and
+            `__muloti4` (`builtins/mul.rs`, from `int/mul.rs`; the
+            latter gives its overflow as a third result where the source
+            writes it through a pointer, since only Bluing's code calls
+            builtins), unsigned checked multiplication as LLVM expands it
+            on wasm32 (inline, three products by `__multi3`), and
+            `__udivti3`, `__umodti3`, `__divti3`, `__modti3`
+            (`builtins/div.rs`, from `int/udiv.rs` and `int/sdiv.rs`)
+            over `u128_div_rem` (`builtins/trifecta.rs`, the trifecta
+            division `compiler-builtins` uses on wasm, from
+            `int/specialized_div_rem/trifecta.rs`). Ports are written
+            with `builtins/asm.rs`'s 128-bit operations; where the
+            compiled source calls a builtin (a variable 128-bit shift, a
+            128-bit product), so does the port. Runs:
+            `tests/run/wide_muldiv.blu`, each path of the
+            multiplications and each branch of the division, and
+            checksums over pseudo-random operands. The harness now fails
+            a run that exhausts its fuel, which it had counted as a trap
+            both sides share.
          3. **Casts between 128-bit integers and floats, and float
             `%`**: `__floattisf`, `__floattidf`, `__floatuntisf`,
             `__floatuntidf`, `__fixsfti`, `__fixdfti`, `__fixunssfti`,

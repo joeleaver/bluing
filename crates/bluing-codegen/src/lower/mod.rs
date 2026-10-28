@@ -103,7 +103,7 @@ impl Functions {
         let mut next = 0;
         // Writing one may call others.
         while let Some(&builtin) = self.builtins.get(next) {
-            let function = builtin.function(module);
+            let function = builtin.function(self, module);
             module.functions.push(function);
             next += 1;
         }

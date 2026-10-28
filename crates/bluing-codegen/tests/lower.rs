@@ -36,10 +36,6 @@ fn what_is_not_lowered_yet_is_reported() {
             "float remainders, in `rem`",
         ),
         (
-            "pub fn product(a: u128, b: u128) -> bool { a * b == 0 }",
-            "128-bit multiplication and division, in `product`",
-        ),
-        (
             "pub fn to_float(a: u128) -> f64 { a as f64 }",
             "casts between 128-bit integers and floats, in `to_float`",
         ),
@@ -92,6 +88,19 @@ fn builtins_are_added_once_when_called() {
     assert_eq!(
         names("pub fn shifts(a: u128, b: i128) -> bool { a << 3 == a << 4 && b >> 1 == b >> 2 }"),
         ["shifts", "__ashlti3", "__ashrti3"]
+    );
+    // A builtin's own calls are added as it is written.
+    assert_eq!(
+        names("pub fn quotient(a: i128, b: i128) -> bool { a / b == 0 }"),
+        [
+            "quotient",
+            "__divti3",
+            "__udivti3",
+            "u128_div_rem",
+            "__lshrti3",
+            "__multi3",
+            "__ashlti3"
+        ]
     );
 }
 

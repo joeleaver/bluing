@@ -3,7 +3,7 @@
 //! on the halves `lo` and `hi` of `a` and an amount `b` below 128. Each
 //! case returns as the source's `if` does.
 
-use super::Asm;
+use super::asm::Asm;
 use crate::wasm::instr::{BlockType, Instr};
 use crate::wasm::num::Num;
 
