@@ -1176,24 +1176,59 @@ In parts, each complete for what it covers:
            (`reject_known_panics_promoted_reachable`); where only code
            generation's evaluation decides, it stays not supported yet
            until the collector (`subset_known_panics_promoted`).
-      2. **Instances and the collector**
-         (`rustc_monomorphize/src/collector.rs`, lazy strategy): roots are
-         the reachable non-generic functions and statics (a library, as
-         the oracle compiles); from them every function instance used
-         (resolved with `Instance::resolve` at concrete types: impl
-         methods and trait defaults), static and constant allocation it
-         points to, as rustc walks them (blocks reachable once
-         monomorphized, `mono_reachable`), and the items only mentioned
-         (rustc's `MentionedItems` pass). `std` is compiled with the
-         script, so its functions are collected like the script's, and
-         their bodies (trusted, as now) are type checked and built when
-         first needed. Mono-time constant evaluation: each collected
-         instance's required and mentioned constants with its generic
-         arguments ("erroneous constant encountered" where they fail),
-         and the known-panics lint on the promoted constants they make.
-         `crates/bluing-mir/tests/mono` compares the script's collected
-         items with rustc's `-Zprint-mono-items=yes` (`std`'s are
-         rustc's upstream crate, which shares its own instances).
+      2. *(done)* **Instances and the collector**
+         (`bluing-mir/src/mono/`, rustc's `rustc_monomorphize/src/
+         collector.rs` with the lazy strategy, as for a library):
+         - Roots: every static, and each function and impl method that
+           is not generic and is exported compiled
+           (`is_reachable_non_generic`). From each item, what its runtime
+           MIR uses in the blocks that run once monomorphized
+           (`mono_reachable`: a `switchInt` on a constant, or on a local
+           just assigned one, goes only to its target): calls and
+           functions made pointers, resolved at the concrete types
+           (`Instance::resolve`, `Solver::resolve_fn`: an impl's method or
+           the trait's default), statics and functions the values of its
+           constants point to, and what statics' values point to. What a
+           body only mentions (rustc's `MentionedItems` pass: calls,
+           reified functions and drops, also in blocks that do not run)
+           is visited for its constants without being collected, so a
+           failing constant fails whether or not code is removed. Each
+           instance's required constants are evaluated with its arguments
+           (an E0080 reported once at the constant, without rustc's notes
+           on where it was used); past rustc's recursion limit (128
+           instantiations of a function within itself) collection stops
+           with `recursion-limit`.
+         - Instances (`InstanceDef`): a function's or constructor's own
+           body, an intrinsic (no body, never collected), and the clone
+           shim (`shim.rs`, rustc's `build_clone_shim`, with rustc's shim
+           passes) of a type whose `Clone` is built in: a tuple's clones
+           each field, a `Copy` type's copies. Bluing's `std` gives arrays
+           and `!` a built-in `Clone` where Rust's core has impls; a `Copy`
+           array's clone copies as that impl does, and one of a type that
+           is not `Copy` is not supported yet (`subset_clone_array`).
+         - `std` is compiled with the script: once checking found no
+           errors, `Queries` builds other crates' bodies when the
+           collector needs them, trusted (the interpreter still refuses
+           them in constants). Each body's runtime MIR is a query
+           (`Evaluator::runtime_mir`), lowered once.
+         - Not collected yet, as nothing in the subset needs them: rustc's
+           panic functions for assertions (a panic aborts, `unreachable`),
+           drop glue (no type needs dropping before `Drop`), vtables (no
+           trait objects before milestone 7).
+         - Types carry rustc's `TypeFlags` (parameters, aliases, regions,
+           inference variables, unevaluated constants), computed when
+           interned, so folders skip what they would not change: without
+           them a type doubling at each instantiation made folding
+           exponential.
+         - With the collector, the known-panics lint on promoted
+           constants runs exactly where rustc makes their runtime MIR,
+           also for those code generation evaluates (`subset_known_panics_
+           promoted` became `accept_known_panics_promoted_unused` and part
+           of `reject_known_panics_promoted`).
+         - `crates/bluing-mir/tests/mono` compares the script's collected
+           items with rustc's `-Zprint-mono-items=yes`
+           (`rustc-mono.py`; `std`'s are rustc's upstream crate's, which
+           it links), printed as rustc prints them (`mono/print.rs`).
       3. **Types too big for wasm32**, reported where rustc's code
          generation lays out each collected instance's locals.
    2. **Function ABI and the module writer**:

@@ -2,7 +2,12 @@
 //! which items a library exports (`reachable.rs`) and, from them, which
 //! function instances are needed. See "Milestone 4, part 4" in DESIGN.md.
 
+pub mod collector;
+pub mod instance;
+mod mentioned;
+pub mod print;
 pub mod reachable;
+mod shim;
 
 use std::collections::BTreeSet;
 

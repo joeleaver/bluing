@@ -45,6 +45,10 @@ pub struct Queries {
     /// The crates whose bodies are checked; other crates' (the standard
     /// library's) are trusted, as rustc trusts its precompiled one.
     crates: Vec<CrateId>,
+    /// Whether other crates' bodies are built too, for code generation,
+    /// which compiles the standard library with the script (rustc links
+    /// its own precompiled).
+    build_other_crates: bool,
     typeck: FxHashMap<BodyOwner, Progress<Option<Rc<TypeckResults>>>>,
     thir: FxHashMap<BodyOwner, Progress<Result<Rc<ThirBody>, NoMir>>>,
     matches_checked: FxHashMap<BodyOwner, Progress<Result<(), NoMir>>>,
@@ -60,6 +64,7 @@ impl Queries {
         Queries {
             lints,
             crates: crates.to_vec(),
+            build_other_crates: false,
             typeck: FxHashMap::default(),
             thir: FxHashMap::default(),
             matches_checked: FxHashMap::default(),
@@ -82,7 +87,7 @@ impl Queries {
             }
             None => {}
         }
-        if !self.crates.contains(&bluing_typeck::body_crate(cx, owner)) {
+        if !self.builds(cx, owner) {
             return None;
         }
         let bodies = cx.bodies;
@@ -148,7 +153,7 @@ impl Queries {
     }
 
     fn build_thir(&mut self, cx: &mut TyCx<'_>, owner: BodyOwner) -> Result<Rc<ThirBody>, NoMir> {
-        if !self.crates.contains(&bluing_typeck::body_crate(cx, owner)) {
+        if !self.builds(cx, owner) {
             return Err(NoMir::OtherCrate);
         }
         let results = self.typeck(cx, owner).ok_or(NoMir::Erroneous)?;
@@ -189,6 +194,28 @@ impl Queries {
         });
         self.matches_checked.insert(owner, Progress::Done(checked));
         checked
+    }
+
+    /// Whether `owner` is a body of a crate being checked.
+    pub fn is_checked(&self, cx: &TyCx<'_>, owner: BodyOwner) -> bool {
+        self.crates.contains(&bluing_typeck::body_crate(cx, owner))
+    }
+
+    /// From now on, builds other crates' bodies too when they are needed,
+    /// trusted: code generation compiles them.
+    pub fn build_other_crates(&mut self) {
+        self.build_other_crates = true;
+        // What was refused as another crate's is built when asked again.
+        self.thir
+            .retain(|_, thir| !matches!(thir, Progress::Done(Err(NoMir::OtherCrate))));
+        (self.matches_checked)
+            .retain(|_, checked| !matches!(checked, Progress::Done(Err(NoMir::OtherCrate))));
+        self.built
+            .retain(|_, built| !matches!(built, Progress::Done(Err(NoMir::OtherCrate))));
+    }
+
+    fn builds(&self, cx: &TyCx<'_>, owner: BodyOwner) -> bool {
+        self.build_other_crates || self.is_checked(cx, owner)
     }
 
     /// How many errors (but lints) constant evaluation and const checking

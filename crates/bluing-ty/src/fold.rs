@@ -1,7 +1,7 @@
 //! Rebuilding types: substituting generic arguments for parameters, and any
 //! other structural transformation.
 
-use crate::ty::{Const, FnSig, GenericArg, Interner, Region, Substs, Ty, TyKind};
+use crate::ty::{Const, FnSig, GenericArg, Interner, Region, Substs, Ty, TyKind, TypeFlags};
 
 /// Transforms types bottom-up. Implementors override the parts they change;
 /// the defaults rebuild the type unchanged.
@@ -100,6 +100,9 @@ impl TyFolder for Subst<'_> {
     }
 
     fn fold_ty(&mut self, ty: Ty) -> Ty {
+        if !self.interner.flags(ty).intersects(TypeFlags::HAS_PARAM) {
+            return ty;
+        }
         match *self.interner.kind(ty) {
             TyKind::Param(index) => match self.args.get(index.0 as usize) {
                 Some(GenericArg::Ty(arg)) => *arg,
@@ -144,6 +147,13 @@ pub struct EraseRegions<'a>(pub &'a mut Interner);
 impl TyFolder for EraseRegions<'_> {
     fn interner(&mut self) -> &mut Interner {
         self.0
+    }
+
+    fn fold_ty(&mut self, ty: Ty) -> Ty {
+        if !self.0.flags(ty).intersects(TypeFlags::HAS_FREE_REGIONS) {
+            return ty;
+        }
+        super_fold_ty(self, ty)
     }
 
     fn fold_region(&mut self, _: Region) -> Region {

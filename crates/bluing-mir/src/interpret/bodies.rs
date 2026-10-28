@@ -11,8 +11,11 @@ use bluing_hir::body::BodyOwner;
 
 use super::Evaluator;
 use super::error::{EvalError, EvalResult};
+use bluing_typeck::BodyEnv;
+
 use crate::NoMir;
 use crate::check_consts::{const_context, owner_loc, owner_name};
+use crate::mir::Body;
 use crate::transform::{self, PromotedMir};
 
 /// How far promoting a body got.
@@ -71,12 +74,42 @@ impl Evaluator<'_, '_> {
         owner: BodyOwner,
         missing: impl FnOnce(&Self) -> String,
     ) -> EvalResult<Rc<PromotedMir>> {
+        // Other crates' bodies stay not supported yet in constants, also
+        // once code generation builds them.
+        if !self.q.is_checked(self.cx, owner) {
+            return Err(EvalError::NotYetSupported(missing(self)));
+        }
         match self.mir_promoted(owner) {
             Ok(_) if self.q.qualifs.tainted.contains(&owner) => Err(EvalError::ErroneousConstant),
             Ok(mir) => Ok(mir),
             Err(MirUnavailable::Missing) => Err(EvalError::NotYetSupported(missing(self))),
             Err(MirUnavailable::Erroneous) => Err(EvalError::ErroneousConstant),
         }
+    }
+
+    /// `owner`'s runtime MIR, and its promoted constants', lowered once
+    /// (rustc's `optimized_mir` without optimizations, and `promoted_mir`).
+    pub fn runtime_mir(&mut self, owner: BodyOwner) -> Result<Rc<PromotedMir>, MirUnavailable> {
+        if let Some(mir) = self.q.eval.runtime.get(&owner) {
+            return Ok(mir.clone());
+        }
+        let mir = self.mir_promoted(owner)?;
+        let lower = |ev: &mut Self, body: &Body| {
+            let mut body = body.clone();
+            let mut env = BodyEnv::new(ev.cx, owner);
+            transform::runtime_mir(ev.cx, ev.q, &mut env, &mut body);
+            Rc::new(body)
+        };
+        let body = lower(self, &mir.body);
+        let promoted = mir.promoted.iter().map(|body| lower(self, body)).collect();
+        let runtime = Rc::new(PromotedMir { body, promoted });
+        self.q.eval.runtime.insert(owner, runtime.clone());
+        Ok(runtime)
+    }
+
+    /// Every body's runtime MIR (of those lowered).
+    pub fn all_runtime_mir(&self) -> impl Iterator<Item = (BodyOwner, Rc<PromotedMir>)> + '_ {
+        (self.q.eval.runtime.iter()).map(|(&owner, mir)| (owner, mir.clone()))
     }
 
     /// Promotes every body (with MIR), as rustc promotes each before

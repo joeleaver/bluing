@@ -1,9 +1,10 @@
-// bluing: lint, lint, lint, lint
+// bluing: lint, lint, lint, lint, lint
 // rustc: error
 // A constant promoted out of a generic function that overflows: rustc
 // lints it where it encodes the function's MIR for other crates, for a
 // reachable generic function (also through a re-export) or a trait's
-// provided method (generic in `Self`).
+// provided method (generic in `Self`), and where code generation
+// evaluates it, in a private generic function used by a public one.
 pub fn public<T>() -> &'static i8 {
     &(-(-127i8 - 1))
 }
@@ -23,4 +24,10 @@ impl S {
     pub fn method<T>(&self) -> &'static i8 {
         &(-(-127i8 - 1))
     }
+}
+fn private<T>() -> &'static i8 {
+    &(-(-127i8 - 1))
+}
+pub fn uses_private() -> i8 {
+    *private::<u8>()
 }

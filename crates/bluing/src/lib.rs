@@ -92,51 +92,49 @@ pub fn check(
         let mut evaluator = Evaluator::new(&mut types, &mut queries);
         evaluator.promote_all();
         evaluator.evaluate_crates(&crates);
-        let mut promoted: Vec<_> = evaluator.promoted_mir().collect();
-        promoted.sort_by_key(|&(owner, _)| owner);
+        let mut owners: Vec<BodyOwner> = evaluator.promoted_mir().map(|(owner, _)| owner).collect();
+        owners.sort();
         // As rustc lowers each body and its promoted constants after
-        // borrow checking.
-        let mut runtime = Vec::new();
-        for (owner, mir) in &promoted {
-            let mut lower = |body: &bluing_mir::mir::Body| {
-                let mut body = body.clone();
-                let mut env = bluing_typeck::BodyEnv::new(evaluator.cx, *owner);
-                bluing_mir::transform::runtime_mir(evaluator.cx, evaluator.q, &mut env, &mut body);
-                body
-            };
-            let body = lower(&mir.body);
-            let promoted: Vec<_> = mir.promoted.iter().map(|body| lower(body)).collect();
-            runtime.push((*owner, body, promoted));
-        }
-        // The known-panics lint on every body, then on the constants
-        // promoted out of them, which may need what it evaluated, and
-        // depends on which functions' MIR is encoded for other crates.
-        for (owner, body, _) in &runtime {
-            let found = bluing_mir::known_panics::lint_body(&mut evaluator, *owner, body);
+        // borrow checking, and lints them: every body, then the constants
+        // promoted out of them, which may need what it evaluated.
+        for &owner in &owners {
+            let runtime = evaluator
+                .runtime_mir(owner)
+                .expect("a promoted body lowers");
+            let found = bluing_mir::known_panics::lint_body(&mut evaluator, owner, &runtime.body);
             evaluator.q.diagnostics.extend(found);
         }
+        // What code generation compiles, which evaluates the constants of
+        // generic functions with their arguments, and decides where the
+        // lint runs on promoted constants.
         let reachability: Vec<Reachability> = (crates.iter())
             .map(|&krate| Reachability::compute(&mut evaluator, krate))
             .collect();
-        for (owner, _, promoted) in &runtime {
-            let encoded = match *owner {
+        evaluator.q.build_other_crates();
+        let roots: Vec<_> = crates.iter().copied().zip(&reachability).collect();
+        let mut mono = bluing_mir::mono::collector::collect(&mut evaluator, &roots);
+        evaluator.q.diagnostics.append(&mut mono.diagnostics);
+        for &owner in &owners {
+            let encoded = match owner {
                 BodyOwner::Fn(id) => reachability.iter().any(|r| r.encodes_mir(evaluator.cx, id)),
                 _ => false,
             };
-            let found =
-                bluing_mir::known_panics::lint_promoted(&mut evaluator, *owner, promoted, encoded);
+            let runtime = evaluator
+                .runtime_mir(owner)
+                .expect("a promoted body lowers");
+            let found = bluing_mir::known_panics::lint_promoted(
+                &mut evaluator,
+                owner,
+                &runtime.promoted,
+                encoded,
+            );
             evaluator.q.diagnostics.extend(found);
         }
-        for ((owner, mir), (_, body, runtime_promoted)) in promoted.iter().zip(&runtime) {
-            let bodies = std::iter::once(&*mir.body)
-                .chain(mir.promoted.iter().map(|body| &**body))
-                .chain(std::iter::once(body))
-                .chain(runtime_promoted);
-            for body in bodies {
-                let mut env = bluing_typeck::BodyEnv::new(evaluator.cx, *owner);
-                assert_valid(evaluator.cx, evaluator.q, &mut env, *owner, body);
-            }
-        }
+        validate_all(&mut evaluator, &mono);
+        // Type checking the standard library's bodies code generation
+        // needs reports nothing: it is checked by a test.
+        let late = std::mem::take(&mut evaluator.cx.diagnostics);
+        evaluator.q.diagnostics.extend(late);
         let evaluated = std::mem::take(&mut queries.diagnostics);
         diagnostics.extend(queries.lints.apply(evaluated));
         diagnostics.extend(queries.lints.unfulfilled_expectations());
@@ -147,6 +145,23 @@ pub fn check(
         files: analysis.files,
         diagnostics,
     })
+}
+
+/// Validates every body's MIR: as built and promoted, its runtime MIR,
+/// and the shims code generation needs. A problem is a compiler bug.
+fn validate_all(evaluator: &mut Evaluator<'_, '_>, mono: &bluing_mir::mono::collector::MonoItems) {
+    let promoted: Vec<_> = evaluator.promoted_mir().collect();
+    let runtime: Vec<_> = evaluator.all_runtime_mir().collect();
+    let bodies = promoted.iter().chain(&runtime).flat_map(|(owner, mir)| {
+        std::iter::once(mir.body.clone())
+            .chain(mir.promoted.iter().cloned())
+            .map(move |body| (*owner, body))
+    });
+    let shims = mono.shims.values().map(|body| (body.owner, body.clone()));
+    for (owner, body) in bodies.chain(shims).collect::<Vec<_>>() {
+        let mut env = bluing_typeck::BodyEnv::new(evaluator.cx, owner);
+        assert_valid(evaluator.cx, evaluator.q, &mut env, owner, &body);
+    }
 }
 
 /// Moves the problems found in the impls derives generate to the derives

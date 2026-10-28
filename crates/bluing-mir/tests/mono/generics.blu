@@ -1,0 +1,36 @@
+// Generic functions instantiated through each other, with const
+// arguments, and constants of generic impls evaluated for the instance.
+pub trait Size {
+    const N: usize;
+}
+pub struct A;
+pub struct B;
+impl Size for A {
+    const N: usize = 1;
+}
+impl Size for B {
+    const N: usize = 2;
+}
+fn outer<T: Size>() -> usize {
+    inner::<T, 3>() + T::N
+}
+fn inner<T: Size, const K: usize>() -> usize {
+    if T::N == 1 { only_for_one() } else { K }
+}
+fn only_for_one() -> usize {
+    1
+}
+fn array<const L: usize>(a: [u8; L]) -> usize {
+    a.len_of()
+}
+trait LenOf {
+    fn len_of(&self) -> usize;
+}
+impl<const L: usize> LenOf for [u8; L] {
+    fn len_of(&self) -> usize {
+        L
+    }
+}
+pub fn run() -> usize {
+    outer::<A>() + outer::<B>() + array([1, 2])
+}

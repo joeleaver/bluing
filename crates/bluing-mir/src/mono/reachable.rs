@@ -85,15 +85,17 @@ pub fn requires_monomorphization(cx: &TyCx<'_>, owner: GenericOwner) -> bool {
 
 /// Whether other crates compile their own copy of `def` (rustc's
 /// `cross_crate_inlinable` without optimizations, as the oracle and
-/// Bluing compile): constructors, and functions marked `#[inline]` or
-/// `#[inline(always)]`.
+/// Bluing compile): constructors, intrinsics, and functions marked
+/// `#[inline]` or `#[inline(always)]`.
 pub fn cross_crate_inlinable(cx: &TyCx<'_>, def: VisDef) -> bool {
     match def {
         VisDef::Ctor(_) => true,
-        VisDef::Def(DefId::Fn(id)) => matches!(
-            cx.hir.functions[id].inline,
-            InlineAttr::Hint | InlineAttr::Always
-        ),
+        VisDef::Def(DefId::Fn(id)) => {
+            let function = &cx.hir.functions[id];
+            let is_intrinsic =
+                function.body.is_none() && matches!(function.container, Container::Module(_));
+            is_intrinsic || matches!(function.inline, InlineAttr::Hint | InlineAttr::Always)
+        }
         _ => false,
     }
 }
@@ -196,6 +198,10 @@ impl ReachableContext {
     /// The paths and method calls of a body, and of the anonymous
     /// constants in it, as rustc's visitor of nested bodies sees them.
     fn visit_body(&mut self, ev: &mut Evaluator<'_, '_>, owner: BodyOwner) {
+        // An intrinsic has no body to scan.
+        if !ev.cx.bodies.contains_key(&owner) {
+            return;
+        }
         let Some(results) = ev.q.typeck(ev.cx, owner) else {
             return;
         };

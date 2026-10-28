@@ -107,10 +107,13 @@ pub enum Code {
     /// A constant or static whose evaluation fails: it overflows, divides
     /// by zero, indexes out of bounds, or ends in an invalid value.
     ConstEval,
+    /// Generic functions that instantiate each other without end, past
+    /// the recursion limit (`fn f<T>() { f::<Option<T>>() }`).
+    RecursionLimit,
 }
 
 impl Code {
-    pub const ALL: [Code; 40] = [
+    pub const ALL: [Code; 41] = [
         Code::Syntax,
         Code::Unsafe,
         Code::Ffi,
@@ -151,6 +154,7 @@ impl Code {
         Code::Cast,
         Code::NonConst,
         Code::ConstEval,
+        Code::RecursionLimit,
     ];
 
     /// The code whose [`Code::as_str`] is `name`.
@@ -201,6 +205,7 @@ impl Code {
             Code::Cast => "cast",
             Code::NonConst => "non-const",
             Code::ConstEval => "const-eval",
+            Code::RecursionLimit => "recursion-limit",
         }
     }
 }
@@ -312,6 +317,7 @@ mod tests {
             Code::Cast => 37,
             Code::NonConst => 38,
             Code::ConstEval => 39,
+            Code::RecursionLimit => 40,
         }
     }
 

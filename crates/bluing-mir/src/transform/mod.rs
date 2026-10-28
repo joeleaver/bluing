@@ -17,7 +17,7 @@ use std::rc::Rc;
 use bluing_typeck::BodyEnv;
 
 pub use required_consts::is_required;
-pub use runtime::runtime_mir;
+pub use runtime::{runtime_mir, shim_passes};
 pub use simplify::simplify_cfg;
 
 use crate::interpret::Evaluator;

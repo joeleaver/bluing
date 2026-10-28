@@ -28,9 +28,10 @@ the interpreter (`bluing-mir/src/interpret/`); promotion
 (`transform/`); runtime MIR with drop elaboration (`transform/runtime/`,
 `transform/elaborate/`); the known-panics lint (`known_panics/`); and
 step 7, constants evaluated where types, discriminants and patterns need
-them. Part 4, wasm codegen, is split into five steps in DESIGN.md; step
-1.1 (effective visibilities and the reachable set) is done. **Next is step
-1.2, instances and the collector** (see "Part 4 (wasm codegen)" below). What is not supported yet is listed in
+them. Part 4, wasm codegen, is split into five steps in DESIGN.md; steps
+1.1 (effective visibilities and the reachable set) and 1.2 (instances and
+the collector) are done. **Next is step 1.3, types too big for wasm32**
+(see "Part 4 (wasm codegen)" below). What is not supported yet is listed in
 DESIGN.md and pinned by `subset_*` fixtures. Lints are diagnostics with a `bluing_base::lint::Lint`, whose levels
 `bluing_hir::lint` applies last ("Lints and attributes" in DESIGN.md);
 attribute checks are `bluing-syntax/src/attrs/`. The trait solver is `crates/bluing-typeck/src/traits/`; operators
@@ -131,13 +132,21 @@ generate impl source in
   reachable set and `Reachability` (`is_reachable_non_generic`,
   `encodes_mir`) are `bluing-mir/src/mono/`; the driver computes them
   after evaluation, before the promoted-constant lint.
-- Step 1.2 ports `rustc_monomorphize/src/collector.rs`; the rustc source
-  is at the commit below, with `-Zprint-mono-items=yes` (with
-  `--emit=obj`) as the oracle for which items are collected (compare the
-  script's items only: `std` is rustc's upstream crate). `std`'s bodies
-  are not type checked or built today (`Queries` only builds the checked
-  crates'); the collector needs them, trusted. Once it knows what code
-  generation evaluates, `subset_known_panics_promoted` can move.
+- The collector is `bluing-mir/src/mono/collector/` (roots, the MIR
+  visitor), with instances and their resolution (`mono/instance.rs`,
+  `Solver::resolve_fn`), clone shims (`mono/shim.rs`), mentioned items and
+  `mono_reachable` (`mono/mentioned.rs`), and rustc-style names
+  (`mono/print.rs`). The driver runs it after the known-panics lint on
+  bodies and before the lint on promoted constants. `tests/mono` compares
+  with `-Zprint-mono-items=yes` (`rustc-mono.py`, the script's items
+  only). `Queries::build_other_crates` lets it build `std`'s bodies;
+  `Evaluator::runtime_mir` is each body's runtime MIR, once.
+- Types have `TypeFlags` (`Interner::flags`); a folder or visitor that
+  walks types should skip those without the flags it acts on, or a type
+  that doubles at each instantiation makes it exponential.
+- Step 1.3: rustc reports "values of the type `X` are too big for the
+  target architecture" (fatal) where its code generation lays out each
+  collected instance's locals and arguments; find where with rustc first.
 - Codegen starts from runtime MIR: what `transform/runtime_mir` gives
   after the known-panics lint (the driver, `crates/bluing/src/lib.rs`,
   builds it for a crate without errors). Under `panic=abort` it has no

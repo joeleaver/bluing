@@ -18,6 +18,8 @@
 
 mod builtin;
 mod instance;
+
+pub use instance::FnResolution;
 pub mod orphan;
 mod project;
 mod report;

@@ -284,3 +284,54 @@ pub fn statics_of(text: &str) -> String {
         )
     }
 }
+
+/// The script's items the collector finds, as rustc's
+/// `-Zprint-mono-items` prints them (`fn PATH`, `static PATH`), sorted;
+/// the standard library's are left out, which rustc links instead.
+pub fn mono_items_of(text: &str) -> String {
+    use bluing_mir::interpret::Evaluator;
+    use bluing_mir::mono::Reachability;
+    use bluing_mir::mono::collector::{MonoItem, collect};
+    use bluing_mir::mono::instance::InstanceDef;
+    let (mut analysis, graph, script) = analyze(text);
+    let lints = std::mem::take(&mut analysis.lint_levels);
+    let mut cx = bluing_ty::collect(&analysis, &graph);
+    let mut queries = check(&mut cx, lints, &analysis, script);
+    let mut ev = Evaluator::new(&mut cx, &mut queries);
+    ev.promote_all();
+    ev.evaluate_crates(&[script]);
+    let reachability = Reachability::compute(&mut ev, script);
+    ev.q.build_other_crates();
+    let mono = collect(&mut ev, &[(script, &reachability)]);
+    assert!(mono.diagnostics.is_empty(), "{:?}", mono.diagnostics);
+    assert!(ev.q.diagnostics.is_empty(), "{:?}", ev.q.diagnostics);
+    let hir = &analysis.hir;
+    let in_script = |module: bluing_hir::ModuleId| hir.modules[module].krate == script;
+    let mut lines: Vec<String> = Vec::new();
+    for item in mono.items {
+        let local = match item {
+            MonoItem::Static(id) => in_script(hir.statics[id].module),
+            MonoItem::Fn(instance) => match instance.def {
+                InstanceDef::Item(bluing_ty::ty::CallableId::Fn(id)) => {
+                    let def = bluing_hir::effective_vis::VisDef::Def(bluing_hir::DefId::Fn(id));
+                    in_script(def.parent_module(hir))
+                }
+                InstanceDef::Item(bluing_ty::ty::CallableId::StructCtor(id)) => {
+                    in_script(hir.structs[id].module)
+                }
+                InstanceDef::Item(bluing_ty::ty::CallableId::VariantCtor(id)) => {
+                    in_script(hir.enums[hir.variants[id].parent].module)
+                }
+                InstanceDef::CloneShim(..) | InstanceDef::Intrinsic(_) => false,
+            },
+        };
+        if local {
+            lines.push(format!(
+                "MONO_ITEM {}",
+                bluing_mir::mono::print::mono_item(ev.cx, item)
+            ));
+        }
+    }
+    lines.sort();
+    lines.join("\n")
+}

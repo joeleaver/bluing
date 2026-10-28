@@ -35,3 +35,15 @@ pub fn runtime_mir(
     cleanup::abort_unwinding_calls(body);
     derefer::erase_deref_temps(body);
 }
+
+/// The passes rustc runs on the MIR of a shim it builds (`make_shim`):
+/// places dereferencing a pointer in the middle split, the graph
+/// simplified, unwinding aborted, critical call edges split. A shim's MIR
+/// is runtime MIR from the start.
+pub fn shim_passes(body: &mut Body, interner: &mut bluing_ty::ty::Interner) {
+    derefer::derefer(body, interner);
+    simplify_cfg(body);
+    cleanup::abort_unwinding_calls(body);
+    cleanup::critical_call_edges(body);
+    derefer::erase_deref_temps(body);
+}

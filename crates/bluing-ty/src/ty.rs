@@ -173,9 +173,63 @@ pub enum TyKind {
 }
 
 /// Owns every interned type and list.
+/// What a type contains, computed when it is interned (rustc's
+/// `TypeFlags`), so folders and visitors skip what they would not change.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TypeFlags(u16);
+
+impl TypeFlags {
+    pub const HAS_TY_PARAM: TypeFlags = TypeFlags(1 << 0);
+    pub const HAS_RE_PARAM: TypeFlags = TypeFlags(1 << 1);
+    pub const HAS_CT_PARAM: TypeFlags = TypeFlags(1 << 2);
+    /// A lifetime that is not erased.
+    pub const HAS_FREE_REGIONS: TypeFlags = TypeFlags(1 << 3);
+    pub const HAS_ALIAS: TypeFlags = TypeFlags(1 << 4);
+    pub const HAS_TY_INFER: TypeFlags = TypeFlags(1 << 5);
+    pub const HAS_CT_INFER: TypeFlags = TypeFlags(1 << 6);
+    pub const HAS_CT_UNEVALUATED: TypeFlags = TypeFlags(1 << 7);
+    pub const HAS_ERROR: TypeFlags = TypeFlags(1 << 8);
+    pub const HAS_PARAM: TypeFlags =
+        TypeFlags(Self::HAS_TY_PARAM.0 | Self::HAS_RE_PARAM.0 | Self::HAS_CT_PARAM.0);
+    pub const HAS_INFER: TypeFlags = TypeFlags(Self::HAS_TY_INFER.0 | Self::HAS_CT_INFER.0);
+
+    pub const fn union(self, other: TypeFlags) -> TypeFlags {
+        TypeFlags(self.0 | other.0)
+    }
+
+    /// Whether any of `other`'s flags is set.
+    pub fn intersects(self, other: TypeFlags) -> bool {
+        self.0 & other.0 != 0
+    }
+
+    fn add(&mut self, other: TypeFlags) {
+        self.0 |= other.0;
+    }
+
+    fn of_region(region: Region) -> TypeFlags {
+        match region {
+            Region::Erased => TypeFlags::default(),
+            Region::Param(_) => TypeFlags(Self::HAS_RE_PARAM.0 | Self::HAS_FREE_REGIONS.0),
+            Region::Error => TypeFlags(Self::HAS_ERROR.0 | Self::HAS_FREE_REGIONS.0),
+            Region::Static | Region::Anon(_) | Region::Infer(_) => Self::HAS_FREE_REGIONS,
+        }
+    }
+
+    fn of_const(value: Const) -> TypeFlags {
+        match value {
+            Const::Value(_) => TypeFlags::default(),
+            Const::Unevaluated(_) => Self::HAS_CT_UNEVALUATED,
+            Const::Param(_) => Self::HAS_CT_PARAM,
+            Const::Infer(_) => Self::HAS_CT_INFER,
+            Const::Error => Self::HAS_ERROR,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Interner {
     tys: Vec<TyKind>,
+    flags: Vec<TypeFlags>,
     ty_map: FxHashMap<TyKind, Ty>,
     ty_lists: Vec<Vec<Ty>>,
     ty_list_map: FxHashMap<Vec<Ty>, TyList>,
@@ -189,6 +243,8 @@ impl Interner {
             return ty;
         }
         let ty = Ty(u32::try_from(self.tys.len()).expect("fewer than u32::MAX types"));
+        let flags = self.compute_flags(&kind);
+        self.flags.push(flags);
         self.tys.push(kind.clone());
         self.ty_map.insert(kind, ty);
         ty
@@ -196,6 +252,64 @@ impl Interner {
 
     pub fn kind(&self, ty: Ty) -> &TyKind {
         &self.tys[ty.0 as usize]
+    }
+
+    /// What `ty` contains.
+    pub fn flags(&self, ty: Ty) -> TypeFlags {
+        self.flags[ty.0 as usize]
+    }
+
+    /// What the arguments in `substs` contain.
+    pub fn substs_flags(&self, substs: Substs) -> TypeFlags {
+        let mut flags = TypeFlags::default();
+        for &arg in self.args(substs) {
+            flags.add(match arg {
+                GenericArg::Ty(ty) => self.flags(ty),
+                GenericArg::Region(region) => TypeFlags::of_region(region),
+                GenericArg::Const(value) => TypeFlags::of_const(value),
+            });
+        }
+        flags
+    }
+
+    fn compute_flags(&self, kind: &TyKind) -> TypeFlags {
+        let mut flags = TypeFlags::default();
+        let list = |flags: &mut TypeFlags, list: TyList| {
+            for &ty in self.tys(list) {
+                flags.add(self.flags(ty));
+            }
+        };
+        match *kind {
+            TyKind::Bool
+            | TyKind::Char
+            | TyKind::Str
+            | TyKind::Never
+            | TyKind::Int(_)
+            | TyKind::Uint(_)
+            | TyKind::Float(_) => {}
+            TyKind::Param(_) => flags.add(TypeFlags::HAS_TY_PARAM),
+            TyKind::Infer(_) => flags.add(TypeFlags::HAS_TY_INFER),
+            TyKind::Error => flags.add(TypeFlags::HAS_ERROR),
+            TyKind::Adt(_, substs) | TyKind::FnDef(_, substs) => {
+                flags.add(self.substs_flags(substs))
+            }
+            TyKind::Alias(alias) => {
+                flags.add(TypeFlags::HAS_ALIAS);
+                flags.add(self.substs_flags(alias.substs));
+            }
+            TyKind::Ref(region, ty, _) => {
+                flags.add(TypeFlags::of_region(region));
+                flags.add(self.flags(ty));
+            }
+            TyKind::RawPtr(ty, _) | TyKind::Slice(ty) => flags.add(self.flags(ty)),
+            TyKind::Array(ty, len) => {
+                flags.add(self.flags(ty));
+                flags.add(TypeFlags::of_const(len));
+            }
+            TyKind::Tuple(tys) => list(&mut flags, tys),
+            TyKind::FnPtr(sig) => list(&mut flags, sig.inputs_and_output),
+        }
+        flags
     }
 
     pub fn ty_list(&mut self, tys: Vec<Ty>) -> TyList {

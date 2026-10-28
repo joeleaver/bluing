@@ -213,6 +213,17 @@ impl BodyEnv {
         self.solver(cx, consts).resolve_assoc_const(id, substs)
     }
 
+    /// See [`Solver::resolve_fn`].
+    pub fn resolve_fn(
+        &mut self,
+        cx: &mut TyCx<'_>,
+        consts: &mut dyn ConstEval,
+        id: bluing_hir::FnId,
+        substs: Substs,
+    ) -> crate::traits::FnResolution {
+        self.solver(cx, consts).resolve_fn(id, substs)
+    }
+
     /// `ty` with its associated types normalized as far as the body's
     /// where clauses allow, and lifetimes erased.
     pub fn normalize(&mut self, cx: &mut TyCx<'_>, consts: &mut dyn ConstEval, ty: Ty) -> Ty {

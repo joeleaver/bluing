@@ -4,7 +4,7 @@ use bluing_hir::hir::AssocItem;
 use bluing_ty::TraitRef;
 use bluing_ty::fold::{TyFolder, super_fold_ty};
 use bluing_ty::predicates::{Predicate, Projection};
-use bluing_ty::ty::{AliasTy, Const, InferTy, Interner, Ty, TyKind};
+use bluing_ty::ty::{AliasTy, Const, InferTy, Interner, Ty, TyKind, TypeFlags};
 
 use super::select::{Candidate, Pick};
 use super::{RECURSION_LIMIT, Selection, Solver};
@@ -199,6 +199,13 @@ impl TyFolder for Normalizer<'_, '_, '_> {
     }
 
     fn fold_ty(&mut self, ty: Ty) -> Ty {
+        // Nothing to normalize or resolve.
+        let wanted = TypeFlags::HAS_ALIAS
+            .union(TypeFlags::HAS_INFER)
+            .union(TypeFlags::HAS_CT_UNEVALUATED);
+        if !self.solver.cx.interner.flags(ty).intersects(wanted) {
+            return ty;
+        }
         let ty = self
             .solver
             .infer

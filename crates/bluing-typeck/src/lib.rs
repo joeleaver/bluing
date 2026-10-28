@@ -50,7 +50,7 @@ pub use results::{
     Adjustment, AssocValue, AutoBorrow, AutoDeref, BindingMode, CastKind, DerefStep,
     PointerCoercion, Safety, TypeckResults,
 };
-pub use traits::lang_predicate;
+pub use traits::{FnResolution, lang_predicate};
 
 use bluing_hir::CrateId;
 use bluing_hir::body::{Body, BodyOwner};

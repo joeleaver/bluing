@@ -136,13 +136,14 @@ fn run_rustc(name: &str, fixture: &Fixture) -> Result<RustcOutcome, String> {
 /// `long_running_const_eval` where the innermost function being evaluated
 /// is (here a loop in a `const fn`), though at the level where the
 /// evaluated constant is; the known-panics lint at each operation, also in
-/// constants promoted out of reachable generic functions.
+/// constants promoted out of generic functions that code generation evaluates
+/// or other crates compile.
 #[test]
 fn mir_lints_are_where_rustcs_are() {
     for name in [
         "reject_long_running_const_eval",
         "reject_known_panics",
-        "reject_known_panics_promoted_reachable",
+        "reject_known_panics_promoted",
     ] {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/fixtures/{name}.blu"));
         let text = fs::read_to_string(path).expect("read the fixture");

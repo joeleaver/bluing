@@ -14,7 +14,7 @@ mod can_const_prop;
 mod value;
 
 use bluing_base::lint::Lint;
-use bluing_base::{Code, Diagnostic, FileId};
+use bluing_base::{Diagnostic, FileId};
 use bluing_hir::body::BodyOwner;
 use bluing_hir::hir::Container;
 use bluing_ty::ty::{Const, Ty, TyKind};
@@ -63,17 +63,16 @@ pub fn lint_body(ev: &mut Evaluator<'_, '_>, owner: BodyOwner, body: &Body) -> V
 }
 
 /// Runs the lint on the runtime MIR of the constants promoted out of
-/// `owner`'s body. rustc makes it (and lints it) where something
+/// `owner`'s body, where rustc makes it (and lints it): where something
 /// evaluated one of them (a constant's evaluation, the lint on the body
-/// itself, code generation) or where it encodes the owner's MIR for other
-/// crates (a constant's, a `const fn`'s, and, `encoded`, a reachable
-/// generic or `#[inline]` function's). Bluing does not know yet what code
-/// generation evaluates; where that decides, a lint the promoted body
-/// would get is not supported yet.
+/// itself, the collector's evaluation of what code generation compiles),
+/// or where it encodes the owner's MIR for other crates (a constant's, a
+/// `const fn`'s, and, `encoded`, a reachable generic or `#[inline]`
+/// function's). So it runs once the collector has.
 pub fn lint_promoted(
     ev: &mut Evaluator<'_, '_>,
     owner: BodyOwner,
-    promoted: &[Body],
+    promoted: &[std::rc::Rc<Body>],
     encoded: bool,
 ) -> Vec<Diagnostic> {
     let made = match owner {
@@ -82,29 +81,14 @@ pub fn lint_promoted(
         }
         BodyOwner::Const(_) | BodyOwner::Static(_) | BodyOwner::AnonConst(_) => true,
     };
+    if !made {
+        return Vec::new();
+    }
     let mut diagnostics = Vec::new();
     for body in promoted {
         diagnostics.extend(lint_body(ev, owner, body));
     }
-    if made {
-        return diagnostics;
-    }
     diagnostics
-        .into_iter()
-        .map(|d| {
-            let name = crate::check_consts::owner_name(ev.cx, owner);
-            Diagnostic::new(
-                d.file,
-                d.range,
-                Code::NotYetSupported,
-                format!(
-                    "{}, in a constant promoted out of `{name}`: whether rustc checks it depends \
-                     on what code generation compiles, which is not supported yet",
-                    d.message
-                ),
-            )
-        })
-        .collect()
 }
 
 pub(crate) struct ConstPropagator<'p, 'i, 'e, 'cx> {

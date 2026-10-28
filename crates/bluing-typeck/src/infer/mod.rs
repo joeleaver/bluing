@@ -8,7 +8,8 @@ mod regions;
 
 use bluing_ty::fold::{TyFolder, super_fold_ty};
 use bluing_ty::ty::{
-    Const, FloatTy, GenericArg, InferTy, IntTy, Interner, Region, Substs, Ty, TyKind, UintTy,
+    Const, FloatTy, GenericArg, InferTy, IntTy, Interner, Region, Substs, Ty, TyKind, TypeFlags,
+    UintTy,
 };
 use ena::unify::{InPlace, InPlaceUnificationTable, NoError, Snapshot, UnifyKey, UnifyValue};
 
@@ -461,6 +462,9 @@ impl TyFolder for Resolver<'_> {
     }
 
     fn fold_ty(&mut self, ty: Ty) -> Ty {
+        if !self.interner.flags(ty).intersects(TypeFlags::HAS_INFER) {
+            return ty;
+        }
         let resolved = self.infer.shallow_resolve(self.interner, ty);
         if matches!(self.interner.kind(resolved), TyKind::Infer(_)) {
             return resolved;

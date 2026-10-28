@@ -77,6 +77,8 @@ enum State<T> {
 pub struct EvalState {
     /// Each body after promotion (rustc's `mir_promoted`).
     mir: FxHashMap<BodyOwner, bodies::Promotion>,
+    /// Each body's runtime MIR, with its promoted constants'.
+    runtime: FxHashMap<BodyOwner, Rc<crate::transform::PromotedMir>>,
     pub globals: Globals,
     consts: FxHashMap<(ConstId, Substs), State<ConstValue>>,
     anon_consts: FxHashMap<AnonConstId, State<ConstValue>>,
@@ -97,7 +99,7 @@ pub struct EvalState {
 pub struct Evaluator<'e, 'cx> {
     pub cx: &'e mut TyCx<'cx>,
     pub q: &'e mut Queries,
-    env: BodyEnv,
+    pub(crate) env: BodyEnv,
 }
 
 impl<'e, 'cx> Evaluator<'e, 'cx> {
