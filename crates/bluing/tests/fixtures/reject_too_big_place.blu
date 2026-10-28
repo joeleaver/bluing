@@ -1,0 +1,7 @@
+// bluing: too-big
+// rustc: error
+// A place too big for wasm32 that code reads through: the array behind a
+// reference, laid out when the index projects through it.
+pub fn first(big: &[u8; 1 << 31]) -> u8 {
+    big[0]
+}

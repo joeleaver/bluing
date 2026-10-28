@@ -28,10 +28,10 @@ the interpreter (`bluing-mir/src/interpret/`); promotion
 (`transform/`); runtime MIR with drop elaboration (`transform/runtime/`,
 `transform/elaborate/`); the known-panics lint (`known_panics/`); and
 step 7, constants evaluated where types, discriminants and patterns need
-them. Part 4, wasm codegen, is split into five steps in DESIGN.md; steps
-1.1 (effective visibilities and the reachable set) and 1.2 (instances and
-the collector) are done. **Next is step 1.3, types too big for wasm32**
-(see "Part 4 (wasm codegen)" below). What is not supported yet is listed in
+them. Part 4, wasm codegen, is split into five steps in DESIGN.md; step 1
+(effective visibilities, the reachable set, the collector, types too big
+for wasm32) is done. **Next is step 2, the function ABI and the module
+writer** (see "Part 4 (wasm codegen)" below). What is not supported yet is listed in
 DESIGN.md and pinned by `subset_*` fixtures. Lints are diagnostics with a `bluing_base::lint::Lint`, whose levels
 `bluing_hir::lint` applies last ("Lints and attributes" in DESIGN.md);
 attribute checks are `bluing-syntax/src/attrs/`. The trait solver is `crates/bluing-typeck/src/traits/`; operators
@@ -144,9 +144,13 @@ generate impl source in
 - Types have `TypeFlags` (`Interner::flags`); a folder or visitor that
   walks types should skip those without the flags it acts on, or a type
   that doubles at each instantiation makes it exponential.
-- Step 1.3: rustc reports "values of the type `X` are too big for the
-  target architecture" (fatal) where its code generation lays out each
-  collected instance's locals and arguments; find where with rustc first.
+- Types too big for wasm32 are `mono/layouts.rs`, run by the driver after
+  collection found no errors (rustc's code generation laying out ABIs,
+  locals and places; fatal, the first only).
+- Step 2: `FnAbi` is a port of `rustc_target/src/callconv/` (and
+  `rustc_ty_utils/src/abi.rs`) for the Rust ABI on wasm32; the module
+  encoder is Bluing's own. Validate modules in tests with `wasmparser`
+  (a dev-dependency only, agreed).
 - Codegen starts from runtime MIR: what `transform/runtime_mir` gives
   after the known-panics lint (the driver, `crates/bluing/src/lib.rs`,
   builds it for a crate without errors). Under `panic=abort` it has no

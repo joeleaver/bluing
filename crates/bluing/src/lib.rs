@@ -114,6 +114,13 @@ pub fn check(
         let roots: Vec<_> = crates.iter().copied().zip(&reachability).collect();
         let mut mono = bluing_mir::mono::collector::collect(&mut evaluator, &roots);
         evaluator.q.diagnostics.append(&mut mono.diagnostics);
+        // rustc lays out what it compiles only after collecting it all
+        // without errors.
+        if !evaluator.q.diagnostics.iter().any(Diagnostic::is_error)
+            && let Some(too_big) = bluing_mir::mono::layouts::check_layouts(&mut evaluator, &mono)
+        {
+            evaluator.q.diagnostics.push(too_big);
+        }
         for &owner in &owners {
             let encoded = match owner {
                 BodyOwner::Fn(id) => reachability.iter().any(|r| r.encodes_mir(evaluator.cx, id)),

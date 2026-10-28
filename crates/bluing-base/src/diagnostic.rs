@@ -110,10 +110,13 @@ pub enum Code {
     /// Generic functions that instantiate each other without end, past
     /// the recursion limit (`fn f<T>() { f::<Option<T>>() }`).
     RecursionLimit,
+    /// Values of a type bigger than wasm32 can address, which code
+    /// generation would have to lay out.
+    TooBig,
 }
 
 impl Code {
-    pub const ALL: [Code; 41] = [
+    pub const ALL: [Code; 42] = [
         Code::Syntax,
         Code::Unsafe,
         Code::Ffi,
@@ -155,6 +158,7 @@ impl Code {
         Code::NonConst,
         Code::ConstEval,
         Code::RecursionLimit,
+        Code::TooBig,
     ];
 
     /// The code whose [`Code::as_str`] is `name`.
@@ -206,6 +210,7 @@ impl Code {
             Code::NonConst => "non-const",
             Code::ConstEval => "const-eval",
             Code::RecursionLimit => "recursion-limit",
+            Code::TooBig => "too-big",
         }
     }
 }
@@ -318,6 +323,7 @@ mod tests {
             Code::NonConst => 38,
             Code::ConstEval => 39,
             Code::RecursionLimit => 40,
+            Code::TooBig => 41,
         }
     }
 

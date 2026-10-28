@@ -1,0 +1,12 @@
+// bluing: too-big
+// rustc: error
+// A local too big for wasm32 in an instance code generation compiles (of
+// a generic function, for the arguments it is used with): rustc reports
+// it where it lays out the local, once (it stops there).
+fn fill<T>() -> usize {
+    let _big: [T; 1 << 30];
+    0
+}
+pub fn uses() -> usize {
+    fill::<u8>() + fill::<u32>()
+}

@@ -1,0 +1,8 @@
+// bluing: too-big
+// rustc: error
+// An argument too big for wasm32, laid out for the function's ABI.
+pub struct Two {
+    pub a: [u8; 1 << 30],
+    pub b: [u8; 1 << 30],
+}
+pub fn take(_two: Two) {}

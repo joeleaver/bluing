@@ -623,10 +623,9 @@ interpreting their MIR, and reports these from MIR passes. Constants and
 statics are evaluated now, and the known-panics lints run (steps 3 to 6
 of milestone 4, part 3). Constants in types and discriminants are
 evaluated when needed (step 7); constants in patterns that are not
-literals are evaluated (steps 7.3.2 and 7.3.3). Until code generation (its
-part 4), programs that rustc rejects only because code generation lays
-out a value too big for wasm32 (`let x: [u8; 1 << 31];` in a public
-function) are accepted.
+literals are evaluated (steps 7.3.2 and 7.3.3). Values too big for wasm32
+that code generation would lay out (`let x: [u8; 1 << 31];` in a public
+function) are reported as rustc reports them (part 4, step 1.3).
 
 ## Milestone 4: MIR, constant evaluation and codegen
 
@@ -765,9 +764,8 @@ In parts, each complete for what it covers:
       fields, as not trivial; one variant, E0731), `repr` on an enum
       without variants (E0084), and the `deref_nullptr`,
       `invalid_reference_casting` and `uninhabited_static` lints. Types
-      too big for wasm32 are reported where code generation lays out the
-      places of reachable functions (part 4); until then Bluing accepts
-      what rustc rejects only for that.
+      too big for wasm32 are reported where code generation lays out what
+      it compiles (part 4, step 1.3).
    3. *(done)* **The interpreter**, as rustc's
       (`rustc_const_eval::interpret`, in `bluing-mir/src/interpret/`),
       run by the driver after MIR is built and valid, when checking
@@ -1229,8 +1227,19 @@ In parts, each complete for what it covers:
            items with rustc's `-Zprint-mono-items=yes`
            (`rustc-mono.py`; `std`'s are rustc's upstream crate's, which
            it links), printed as rustc prints them (`mono/print.rs`).
-      3. **Types too big for wasm32**, reported where rustc's code
-         generation lays out each collected instance's locals.
+      3. *(done)* **Types too big for wasm32** (`mono/layouts.rs`),
+         reported (`too-big`) where rustc's code generation lays out what
+         it compiles, once collection found no errors: for each collected
+         function instance, its ABI's return and argument types (at the
+         function: its name, where rustc points at the item's start), each
+         local (at its declaration), and each place its blocks that run
+         project through (rustc gives those no place; Bluing gives the
+         statement's). The error is fatal in rustc, so only the first is
+         reported; which instance comes first follows the collected items'
+         order, where rustc's follows its codegen units, so with several
+         the one reported may differ. Code that is not compiled (an unused
+         private function, a generic one never instantiated) may have such
+         types, as in rustc (`accept_too_big_unused`).
    2. **Function ABI and the module writer**:
       - rustc's `FnAbi` for the Rust ABI on wasm32
         (`rustc_target/src/callconv/`): scalars and scalar pairs passed

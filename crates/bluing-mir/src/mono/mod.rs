@@ -4,6 +4,7 @@
 
 pub mod collector;
 pub mod instance;
+pub mod layouts;
 mod mentioned;
 pub mod print;
 pub mod reachable;
