@@ -1,0 +1,13 @@
+// A reachable method of an impl with a lifetime parameter is a root with
+// its lifetime erased, the same instance as its calls.
+pub struct W(pub u32);
+
+impl<'a> W {
+    pub fn get(&'a self) -> u32 {
+        self.0
+    }
+}
+
+pub fn first(w: &W) -> u32 {
+    w.get()
+}

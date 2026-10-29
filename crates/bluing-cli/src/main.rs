@@ -7,12 +7,14 @@ use bluing_base::LineIndex;
 
 const USAGE: &str = "\
 usage: blu check [--allow-unsafe] <main.blu>
+       blu build [--allow-unsafe] [-o <out.wasm>] <main.blu>
        blu --version";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
-        Some("check") => check(&args[1..]),
+        Some("check") => check(&args[1..], false),
+        Some("build") => check(&args[1..], true),
         Some("--version" | "-V") => {
             println!("blu {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
@@ -30,13 +32,21 @@ fn usage_error() -> ExitCode {
     ExitCode::from(2)
 }
 
-/// Checks the script crate rooted at the given file.
-fn check(args: &[String]) -> ExitCode {
+/// Checks the script crate rooted at the given file, and if `build`,
+/// writes its wasm module: to `-o`'s file, or by default to the root's
+/// name with `.wasm` in the current directory, as rustc names its output.
+fn check(args: &[String], build: bool) -> ExitCode {
     let mut allow_unsafe = false;
     let mut roots = Vec::new();
-    for arg in args {
+    let mut output = None;
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
         match arg.as_str() {
             "--allow-unsafe" => allow_unsafe = true,
+            "-o" if build => match args.next() {
+                Some(path) => output = Some(path.clone()),
+                None => return usage_error(),
+            },
             flag if flag.starts_with('-') => {
                 eprintln!("blu: unknown option `{flag}`");
                 return usage_error();
@@ -47,6 +57,10 @@ fn check(args: &[String]) -> ExitCode {
     let [root] = roots[..] else {
         return usage_error();
     };
+    let output = output.unwrap_or_else(|| {
+        let stem = Path::new(root).file_stem().unwrap_or_default();
+        format!("{}.wasm", stem.to_string_lossy())
+    });
     let root = match std::path::absolute(root) {
         Ok(path) => vfs_path(&path),
         Err(err) => {
@@ -84,11 +98,14 @@ fn check(args: &[String]) -> ExitCode {
             pos.line, pos.col, diagnostic.code, diagnostic.message
         );
     }
-    if !checked.diagnostics.iter().any(|d| d.is_error()) {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
+    let Some(module) = checked.module else {
+        return ExitCode::FAILURE;
+    };
+    if build && let Err(err) = fs::write(&output, module) {
+        eprintln!("blu: cannot write {output}: {err}");
+        return ExitCode::FAILURE;
     }
+    ExitCode::SUCCESS
 }
 
 /// An OS path as a `/`-separated virtual path.

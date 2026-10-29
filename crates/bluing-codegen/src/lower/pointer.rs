@@ -13,7 +13,6 @@ use bluing_mir::mir::{BinOp, CastKind, Operand, PointerCoercion};
 use bluing_ty::layout::{BackendRepr, FieldsShape};
 use bluing_ty::ty::{Ty, TyKind};
 
-use super::Unsupported;
 use super::analyze::layout_of;
 use super::function::FunctionCx;
 use crate::abi::ValType;
@@ -28,22 +27,16 @@ impl FunctionCx<'_, '_, '_> {
     }
 
     /// A cast of `operand` to `target` (monomorphic) by a pointer `kind`.
-    pub(super) fn push_pointer_cast(
-        &mut self,
-        kind: CastKind,
-        operand: &Operand,
-        target: Ty,
-    ) -> Result<(), Unsupported> {
+    pub(super) fn push_pointer_cast(&mut self, kind: CastKind, operand: &Operand, target: Ty) {
         match kind {
             CastKind::PointerCoercion(PointerCoercion::ReifyFnPointer(_), _) => {
                 self.push_reified(operand)
             }
             CastKind::PointerCoercion(PointerCoercion::Unsize, _) => {
-                self.push_operand(operand)?;
+                self.push_operand(operand);
                 let source = self.operand_ty(operand);
                 let len = self.unsized_len(source, target);
                 self.code.push(Instr::I32Const(len as i32));
-                Ok(())
             }
             // A safe function pointer made `unsafe`, `*mut T` made
             // `*const T`, a pointer to an array made one to its first
@@ -61,14 +54,13 @@ impl FunctionCx<'_, '_, '_> {
             | CastKind::PointerExposeProvenance
             | CastKind::PointerWithExposedProvenance => {
                 let source = self.operand_ty(operand);
-                self.push_operand(operand)?;
+                self.push_operand(operand);
                 match (self.is_thin(source), self.is_thin(target)) {
                     (true, true) | (false, false) => {}
                     // The address, without the metadata.
                     (false, true) => self.code.push(Instr::Drop),
                     (true, false) => unreachable!("a thin pointer is not cast to a wide one"),
                 }
-                Ok(())
             }
             CastKind::IntToInt
             | CastKind::IntToFloat
@@ -79,16 +71,15 @@ impl FunctionCx<'_, '_, '_> {
 
     /// `PtrMetadata(operand)`: a thin pointer's is `()`, nothing; a wide
     /// one's, its second value.
-    pub(super) fn push_ptr_metadata(&mut self, operand: &Operand) -> Result<(), Unsupported> {
+    pub(super) fn push_ptr_metadata(&mut self, operand: &Operand) {
         let ty = self.operand_ty(operand);
         if self.is_thin(ty) {
-            return Ok(());
+            return;
         }
-        self.push_operand(operand)?;
+        self.push_operand(operand);
         let meta = self.new_local(ValType::I32);
         self.code
             .extend([Instr::LocalSet(meta), Instr::Drop, Instr::LocalGet(meta)]);
-        Ok(())
     }
 
     /// The length of the array a pointer of type `source` points to,
@@ -114,21 +105,16 @@ impl FunctionCx<'_, '_, '_> {
     /// Pushes `lhs op rhs` for wide pointers (rustc's
     /// `codegen_wide_ptr_binop`): equal when both addresses and metadata
     /// are, ordered by address, then by metadata.
-    pub(super) fn push_wide_ptr_binary(
-        &mut self,
-        op: BinOp,
-        lhs: &Operand,
-        rhs: &Operand,
-    ) -> Result<(), Unsupported> {
-        let pop = |fx: &mut Self, operand: &Operand| -> Result<[u32; 2], Unsupported> {
-            fx.push_operand(operand)?;
+    pub(super) fn push_wide_ptr_binary(&mut self, op: BinOp, lhs: &Operand, rhs: &Operand) {
+        let pop = |fx: &mut Self, operand: &Operand| -> [u32; 2] {
+            fx.push_operand(operand);
             let (address, meta) = (fx.new_local(ValType::I32), fx.new_local(ValType::I32));
             fx.code
                 .extend([Instr::LocalSet(meta), Instr::LocalSet(address)]);
-            Ok([address, meta])
+            [address, meta]
         };
-        let [la, lm] = pop(self, lhs)?;
-        let [ra, rm] = pop(self, rhs)?;
+        let [la, lm] = pop(self, lhs);
+        let [ra, rm] = pop(self, rhs);
         let get = Instr::LocalGet;
         let compare = |num| [get(la), get(ra), Instr::Num(num)];
         let compare_meta = |num| [get(lm), get(rm), Instr::Num(num)];
@@ -159,6 +145,5 @@ impl FunctionCx<'_, '_, '_> {
             }
             _ => unreachable!("wide pointers are compared, not `{op:?}`"),
         }
-        Ok(())
     }
 }

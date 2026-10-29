@@ -19,11 +19,14 @@ name = "bluing"
 version = "0.1.0"
 dependencies = [
  "bluing-base",
+ "bluing-codegen",
  "bluing-hir",
  "bluing-mir",
  "bluing-std",
  "bluing-ty",
  "bluing-typeck",
+ "wasmi",
+ "wasmparser 0.261.0",
 ]
 
 [[package]]

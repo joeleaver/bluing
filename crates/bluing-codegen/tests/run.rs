@@ -185,7 +185,7 @@ fn compile_with_bluing(text: &str) -> Vec<u8> {
         let mono = collect(ev, &[(script, &reachability)]);
         assert!(mono.diagnostics.is_empty(), "{:?}", mono.diagnostics);
         let exports = exported_functions(ev, &mono, script, &reachability);
-        let module = codegen_module(ev, &mono, &exports).expect("the program is lowered");
+        let module = codegen_module(ev, &mono, &exports);
         let bytes = module.encode();
         wasmparser::validate(&bytes).expect("Bluing's module is valid");
         bytes

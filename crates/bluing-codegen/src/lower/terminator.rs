@@ -7,7 +7,6 @@ use bluing_mir::mir::{BasicBlock, Operand, RETURN_PLACE, SwitchTargets, Terminat
 use bluing_mir::mono::instance;
 use bluing_ty::layout::{Integer, Primitive};
 
-use super::Unsupported;
 use super::analyze::layout_of;
 use super::function::{FunctionCx, LocalRef, scalars_of};
 use super::operand::extend;
@@ -21,21 +20,17 @@ use crate::wasm::num::Num;
 const TABLE_SPREAD: i128 = 4;
 
 impl FunctionCx<'_, '_, '_> {
-    pub fn lower_terminator(
-        &mut self,
-        block: BasicBlock,
-        next: Option<&Item>,
-    ) -> Result<(), Unsupported> {
+    pub fn lower_terminator(&mut self, block: BasicBlock, next: Option<&Item>) {
         let terminator = self.body.block(block).terminator();
         match &terminator.kind {
             TerminatorKind::Goto { .. } => {}
             TerminatorKind::SwitchInt { discr, targets } => match next {
                 Some(Item::If) => {
                     let (value, _) = targets.values[0];
-                    self.push_equals(discr, value)?;
+                    self.push_equals(discr, value);
                 }
                 Some(Item::Table { values, otherwise }) => {
-                    self.branch_table(discr, targets, values, *otherwise)?;
+                    self.branch_table(discr, targets, values, *otherwise);
                 }
                 // To one block: what it switches on does not matter.
                 _ => {}
@@ -75,14 +70,14 @@ impl FunctionCx<'_, '_, '_> {
                 target,
                 ..
             } => {
-                self.lower_call(func, args, destination)?;
+                self.lower_call(func, args, destination);
                 if target.is_none() {
                     self.code.push(Instr::Unreachable);
                 }
             }
             // A panic aborts, as rustc's do under `panic=abort`.
             TerminatorKind::Assert { cond, expected, .. } => {
-                self.push_operand(cond)?;
+                self.push_operand(cond);
                 if *expected {
                     self.code.push(Instr::Num(Num::I32Eqz));
                 }
@@ -95,10 +90,12 @@ impl FunctionCx<'_, '_, '_> {
                     .ty;
                 let ty = instance::monomorphize(self.ev, ty, self.substs);
                 // A type without a destructor has no drop glue (rustc's
-                // `DropGlue(_, None)`).
-                if self.ev.env.needs_drop(self.ev.cx, self.ev.q, ty) {
-                    return Err(Unsupported::new("drop glue"));
-                }
+                // `DropGlue(_, None)`), and none has one before `std` has
+                // `Drop` (milestone 6), which brings drop glue.
+                assert!(
+                    !self.ev.env.needs_drop(self.ev.cx, self.ev.q, ty),
+                    "no type needs dropping before `Drop`"
+                );
             }
             TerminatorKind::UnwindResume
             | TerminatorKind::FalseEdge { .. }
@@ -109,15 +106,14 @@ impl FunctionCx<'_, '_, '_> {
                 )
             }
         }
-        Ok(())
     }
 
     /// Pushes whether `discr` is `value` (bits of its type).
-    fn push_equals(&mut self, discr: &Operand, value: u128) -> Result<(), Unsupported> {
+    fn push_equals(&mut self, discr: &Operand, value: u128) {
         let primitive = self.discr_primitive(discr);
         match primitive {
             Primitive::Int(Integer::I64, _) => {
-                self.push_operand(discr)?;
+                self.push_operand(discr);
                 if value == 0 {
                     self.code.push(Instr::Num(Num::I64Eqz));
                 } else {
@@ -128,7 +124,7 @@ impl FunctionCx<'_, '_, '_> {
             Primitive::Int(Integer::I128, _) => {
                 // Both halves equal.
                 let halves = [self.new_local(ValType::I64), self.new_local(ValType::I64)];
-                self.push_operand(discr)?;
+                self.push_operand(discr);
                 self.code.push(Instr::LocalSet(halves[1]));
                 self.code.push(Instr::LocalSet(halves[0]));
                 for (half, bits) in halves.into_iter().zip([value as u64, (value >> 64) as u64]) {
@@ -139,7 +135,7 @@ impl FunctionCx<'_, '_, '_> {
                 self.code.push(Instr::Num(Num::I32And));
             }
             _ => {
-                self.push_operand(discr)?;
+                self.push_operand(discr);
                 let value = extend(primitive, value) as i32;
                 if value == 0 {
                     self.code.push(Instr::Num(Num::I32Eqz));
@@ -149,7 +145,6 @@ impl FunctionCx<'_, '_, '_> {
                 }
             }
         }
-        Ok(())
     }
 
     /// Branches to the label at `depths[i]` when `discr` is the `i`th of
@@ -161,7 +156,7 @@ impl FunctionCx<'_, '_, '_> {
         targets: &SwitchTargets,
         depths: &[u32],
         otherwise: u32,
-    ) -> Result<(), Unsupported> {
+    ) {
         let primitive = self.discr_primitive(discr);
         let is_i32 = !matches!(primitive, Primitive::Int(Integer::I64 | Integer::I128, _));
         if is_i32 {
@@ -176,22 +171,21 @@ impl FunctionCx<'_, '_, '_> {
                 for (&value, &depth) in values.iter().zip(depths) {
                     table[(value - min) as usize] = depth;
                 }
-                self.push_operand(discr)?;
+                self.push_operand(discr);
                 if min != 0 {
                     // Below the minimum wraps to an index past the table.
                     self.code.push(Instr::I32Const(min as i32));
                     self.code.push(Instr::Num(Num::I32Sub));
                 }
                 self.code.push(Instr::BrTable(table, otherwise));
-                return Ok(());
+                return;
             }
         }
         for (&(value, _), &depth) in targets.values.iter().zip(depths) {
-            self.push_equals(discr, value)?;
+            self.push_equals(discr, value);
             self.code.push(Instr::BrIf(depth));
         }
         self.code.push(Instr::Br(otherwise));
-        Ok(())
     }
 
     /// The primitive a switch's operand is (an integer, `bool` or `char`).

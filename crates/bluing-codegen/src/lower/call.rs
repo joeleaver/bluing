@@ -12,7 +12,6 @@ use bluing_mir::mir::{Constant, Operand, Place};
 use bluing_mir::mono::instance::{self, InstanceDef};
 use bluing_ty::ty::{Ty, TyKind};
 
-use super::Unsupported;
 use super::function::{FunctionCx, LocalRef};
 use super::place::PlaceRef;
 use crate::abi::{FnAbi, PassMode, ValType, fn_abi_of_instance};
@@ -35,12 +34,7 @@ enum ReturnDest {
 
 impl FunctionCx<'_, '_, '_> {
     /// Calls `func` with `args`, its result going to `destination`.
-    pub(super) fn lower_call(
-        &mut self,
-        func: &Operand,
-        args: &[Operand],
-        destination: &Place,
-    ) -> Result<(), Unsupported> {
+    pub(super) fn lower_call(&mut self, func: &Operand, args: &[Operand], destination: &Place) {
         let ty = self.operand_ty(func);
         let (callable, substs) = match *self.ev.cx.interner.kind(ty) {
             TyKind::FnDef(callable, substs) => (callable, substs),
@@ -51,18 +45,19 @@ impl FunctionCx<'_, '_, '_> {
             unreachable!("collection resolved the calls of the code it collected")
         };
         if let InstanceDef::Intrinsic(id) = callee.def {
-            if self.ev.cx.hir.lang_items.get(&Name::new("panic")) == Some(&DefId::Fn(id)) {
-                // It cannot return: what follows is `unreachable`.
-                return Ok(());
-            }
-            let name = self.ev.cx.hir.functions[id].name.to_string();
-            return Err(Unsupported(format!("the intrinsic `{name}`")));
+            // `std`'s one intrinsic is `panic`, which cannot return: what
+            // follows is `unreachable`.
+            assert_eq!(
+                self.ev.cx.hir.lang_items.get(&Name::new("panic")),
+                Some(&DefId::Fn(id)),
+                "`panic` is the only intrinsic"
+            );
+            return;
         }
         let abi = fn_abi_of_instance(self.ev, callee).expect("collected functions' ABIs lay out");
         let index = self.functions.index(callee);
         self.lower_call_with(&abi, args, destination, |fx| {
             fx.code.push(Instr::Call(index));
-            Ok(())
         })
     }
 
@@ -73,22 +68,22 @@ impl FunctionCx<'_, '_, '_> {
         abi: &FnAbi,
         args: &[Operand],
         destination: &Place,
-        call: impl FnOnce(&mut Self) -> Result<(), Unsupported>,
-    ) -> Result<(), Unsupported> {
+        call: impl FnOnce(&mut Self),
+    ) {
         // The return pointer is the first argument.
-        let dest = self.return_dest(abi, destination)?;
+        let dest = self.return_dest(abi, destination);
         for (arg, arg_abi) in args.iter().zip(&abi.args) {
             match arg_abi.mode {
                 PassMode::Ignore => {}
-                PassMode::Direct { .. } | PassMode::Pair => self.push_operand(arg)?,
-                PassMode::Indirect => self.push_by_pointer(arg)?,
+                PassMode::Direct { .. } | PassMode::Pair => self.push_operand(arg),
+                PassMode::Indirect => self.push_by_pointer(arg),
                 PassMode::Cast { size } => {
-                    let place = self.memory_operand(arg)?;
+                    let place = self.memory_operand(arg);
                     self.load_cast(&place, size);
                 }
             }
         }
-        call(self)?;
+        call(self);
         match dest {
             ReturnDest::Nothing => {}
             ReturnDest::Store(place) => self.store(&place),
@@ -99,14 +94,13 @@ impl FunctionCx<'_, '_, '_> {
             }
             ReturnDest::Cast(place, size) => self.store_cast(&place, size),
         }
-        Ok(())
     }
 
     /// Where the result of a call of ABI `abi` goes to reach
     /// `destination`, pushing the return pointer if it has one.
-    fn return_dest(&mut self, abi: &FnAbi, destination: &Place) -> Result<ReturnDest, Unsupported> {
-        let place = self.memory_place(destination)?;
-        Ok(match (abi.ret.mode, place) {
+    fn return_dest(&mut self, abi: &FnAbi, destination: &Place) -> ReturnDest {
+        let place = self.memory_place(destination);
+        match (abi.ret.mode, place) {
             (PassMode::Ignore, _) => ReturnDest::Nothing,
             (PassMode::Indirect, Some(place)) => {
                 assert!(
@@ -131,7 +125,7 @@ impl FunctionCx<'_, '_, '_> {
             (PassMode::Cast { .. }, None) => {
                 unreachable!("a value passed as an integer is in memory")
             }
-        })
+        }
     }
 
     /// The monomorphic type of `place`.
@@ -152,12 +146,12 @@ impl FunctionCx<'_, '_, '_> {
     }
 
     /// The place in memory of `operand`, a value in memory.
-    pub(super) fn memory_operand(&mut self, operand: &Operand) -> Result<PlaceRef, Unsupported> {
+    pub(super) fn memory_operand(&mut self, operand: &Operand) -> PlaceRef {
         match operand {
             Operand::Copy(place) | Operand::Move(place) => {
-                Ok((self.memory_place(place)?).expect("a value in memory has a place"))
+                (self.memory_place(place)).expect("a value in memory has a place")
             }
-            Operand::Constant(constant) => Ok(self.constant_place(constant)),
+            Operand::Constant(constant) => self.constant_place(constant),
         }
     }
 
@@ -192,8 +186,8 @@ impl FunctionCx<'_, '_, '_> {
     /// Pushes a pointer to the caller's copy of `operand`, a value in
     /// memory: a place moved is passed itself, any other is copied to a
     /// slot first, which the callee owns.
-    fn push_by_pointer(&mut self, operand: &Operand) -> Result<(), Unsupported> {
-        let place = self.memory_operand(operand)?;
+    fn push_by_pointer(&mut self, operand: &Operand) {
+        let place = self.memory_operand(operand);
         assert!(
             place.align >= place.layout.align,
             "a value passed by pointer is aligned"
@@ -205,6 +199,5 @@ impl FunctionCx<'_, '_, '_> {
             self.copy(&slot, &place);
             self.push_address(&slot);
         }
-        Ok(())
     }
 }

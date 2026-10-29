@@ -292,3 +292,18 @@ pub fn one_byte(x: u8) -> u8 {
 // run: four_bytes(0x44332211)
 // run: two_bytes(0x1122)
 // run: one_byte(201)
+
+// A zero-sized argument borrowed: in memory, with nothing passed.
+struct Unit;
+
+fn unit_address(u: Unit, x: u32) -> u32 {
+    let r = &u;
+    let _ = r;
+    x + 1
+}
+
+pub fn zero_sized_borrowed(x: u32) -> u32 {
+    unit_address(Unit, x)
+}
+
+// run: zero_sized_borrowed(41)

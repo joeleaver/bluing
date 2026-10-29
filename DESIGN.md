@@ -1129,7 +1129,7 @@ In parts, each complete for what it covers:
             script's path or import naming one (E0658, `unsupported`),
             except in a derive's expansion whose macro allows the feature
             (`Hir::internal_unstable`, rustc's `allow_internal_unstable`).
-4. **Wasm codegen** for integer and struct code: layout, a stackifier for
+4. *(done)* **Wasm codegen** for integer and struct code: layout, a stackifier for
    the control-flow graph, and the module writer. Decided on 2026-10-27:
    in five steps, each a commit. Steps 1 and 2
    are ports of rustc, checked against rustc's output; steps 3 to 5 are
@@ -1364,7 +1364,8 @@ In parts, each complete for what it covers:
            cast, constants and pointers into memory, aggregates. The
            frame on the shadow stack comes with step 5 too, since every
            local that needs one needs step 5's places first. The driver
-           calls code generation once all of it is lowered.
+           calls code generation once all of it is lowered. (Step 5.6
+           removed `Unsupported` once nothing reached it.)
          - The harness (`tests/run.rs`, `wasmi` with fuel bounding each
            call): a function called from the host takes and gives
            integers, `bool`s, `char`s or `()`, since rustc's Rust ABI on
@@ -1491,7 +1492,7 @@ In parts, each complete for what it covers:
       `wasm32-unknown-unknown`, with wasm's `unreachable` trap. The run
       harness was brought forward from part 5 on 2026-10-27, so that
       lowering is checked by running from the start.
-   5. **Lowering bodies: memory and aggregates**, in six commits
+   5. *(done)* **Lowering bodies: memory and aggregates**, in six commits
       (agreed 2026-10-28), each running under step 4's harness:
       1. *(done)* **The frame and places in memory**: each function's
          frame on the shadow stack for the locals that need a place
@@ -1638,9 +1639,40 @@ In parts, each complete for what it covers:
          (`tests/lower.rs` asserts it); what is left `Unsupported` is
          drop glue, which no type needs before `Drop` (milestone 6), and
          calls of intrinsics besides `panic`, which `std` has none of.
-      6. **The driver**: code generation for a crate without errors,
-         the module written out; what is still not lowered reported as
-         not supported; `subset_*` fixtures pinning codegen move.
+      6. *(done)* **The driver**: `bluing::check` generates the module of
+         a crate whose checking and collection found no errors (as rustc
+         generates code only then) and returns it in `Checked::module`,
+         kept only if lints denied afterwards add no error. Its functions
+         other crates could use are exported by their paths, with the
+         memory. `blu check` runs it all, as the fixture oracle's
+         `rustc --emit=obj` does; `blu build [-o <out.wasm>]` writes the
+         module, by default as the root's name with `.wasm` in the
+         current directory, as `rustc main.rs` names its output (decided
+         2026-10-29). Lowering cannot fail any more: nothing reaches
+         `Unsupported`'s last two cases, so they became assertions with
+         their reasons (drop glue comes with `Drop`; `panic` is `std`'s
+         only intrinsic) and `Unsupported` was removed (decided
+         2026-10-29), instead of a report no program could trigger. No
+         `subset_*` fixture pinned code generation. Every check of a
+         crate in the tests asserts it has a module exactly when it has
+         no errors, and that the module validates, so every accepted
+         fixture is compiled; `crates/bluing/tests/build.rs` runs one,
+         and `crates/bluing-cli/tests/cli.rs` the command. The gate is
+         the diagnostics at their lint levels (a deny-by-default lint a
+         fixture allows is no error). Compiling `std`'s own roots found
+         them made with no generic arguments where rustc's
+         `Instance::mono` gives the identity arguments with lifetimes
+         erased: a reachable method of an impl with a lifetime parameter
+         was then another instance than its calls (fixed,
+         `tests/mono/lifetime_roots.blu`). Compiling every fixture found
+         two more. `instance::monomorphize` and `resolve` kept type
+         checking's region variables (and those resolution unifies an
+         impl's lifetimes with), so one method called from several places
+         was several instances; they now erase lifetimes, as rustc's
+         `instantiate_mir_and_normalize_erasing_regions` and
+         `Instance::try_resolve` do (`tests/mono/region_instances.blu`). A
+         borrowed zero-sized argument has a slot and nothing to store in
+         it, as rustc's `arg_local_refs` (`tests/run/by_pointer.blu`).
 
    Drop glue (rustc's drop shims) is not part of this: no type needs
    dropping until `std` has `Drop` (milestone 6), so the collector's

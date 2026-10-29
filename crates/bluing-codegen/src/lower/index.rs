@@ -10,7 +10,6 @@ use bluing_mir::mono::instance;
 use bluing_ty::layout::FieldsShape;
 use bluing_ty::ty::{Ty, TyKind};
 
-use super::Unsupported;
 use super::analyze::layout_of;
 use super::function::FunctionCx;
 use super::place::{PlaceRef, restrict};
@@ -28,23 +27,19 @@ enum Index {
 impl FunctionCx<'_, '_, '_> {
     /// The element (or elements) of `place`, an array or slice, `elem`
     /// projects to.
-    pub(super) fn project_element(
-        &mut self,
-        place: PlaceRef,
-        elem: &PlaceElem,
-    ) -> Result<PlaceRef, Unsupported> {
+    pub(super) fn project_element(&mut self, place: PlaceRef, elem: &PlaceElem) -> PlaceRef {
         match *elem {
             PlaceElem::Index(local) => {
-                self.push_operand(&Operand::Copy(Place::local(local)))?;
+                self.push_operand(&Operand::Copy(Place::local(local)));
                 let index = self.new_local(ValType::I32);
                 self.code.push(Instr::LocalSet(index));
-                Ok(self.project_index(&place, Index::Local(index)))
+                self.project_index(&place, Index::Local(index))
             }
             PlaceElem::ConstantIndex {
                 offset,
                 from_end: false,
                 ..
-            } => Ok(self.project_index(&place, Index::Constant(offset))),
+            } => self.project_index(&place, Index::Constant(offset)),
             PlaceElem::ConstantIndex {
                 offset,
                 from_end: true,
@@ -60,7 +55,7 @@ impl FunctionCx<'_, '_, '_> {
                     Instr::Num(Num::I32Sub),
                     Instr::LocalSet(index),
                 ]);
-                Ok(self.project_index(&place, Index::Local(index)))
+                self.project_index(&place, Index::Local(index))
             }
             PlaceElem::Subslice { from, to, from_end } => {
                 let mut subslice = self.project_index(&place, Index::Constant(from));
@@ -81,7 +76,7 @@ impl FunctionCx<'_, '_, '_> {
                     ]);
                     subslice.meta = Some(rest);
                 }
-                Ok(subslice)
+                subslice
             }
             _ => unreachable!("`{elem:?}` is not an element"),
         }

@@ -9,8 +9,8 @@ use bluing_mir::mir::{Operand, Place};
 use bluing_mir::mono::instance::{self, InstanceDef};
 use bluing_ty::ty::{CallableId, FnSig, Substs, TyKind};
 
+use super::Functions;
 use super::function::FunctionCx;
-use super::{Functions, Unsupported};
 use crate::abi::fn_abi_of_fn_ptr;
 use crate::wasm::instr::Instr;
 
@@ -50,14 +50,13 @@ pub(super) fn function_slot(
 impl FunctionCx<'_, '_, '_> {
     /// Pushes the function item `operand` made a pointer
     /// (`PointerCoercion::ReifyFnPointer`).
-    pub(super) fn push_reified(&mut self, operand: &Operand) -> Result<(), Unsupported> {
+    pub(super) fn push_reified(&mut self, operand: &Operand) {
         let ty = self.operand_ty(operand);
         let TyKind::FnDef(callable, substs) = *self.ev.cx.interner.kind(ty) else {
             unreachable!("reifying what is not a function item")
         };
         let slot = slot_of(self.ev, self.functions, callable, substs);
         self.code.push(Instr::I32Const(slot as i32));
-        Ok(())
     }
 
     /// Calls the function pointer `func`, of signature `sig`, with `args`,
@@ -68,13 +67,12 @@ impl FunctionCx<'_, '_, '_> {
         sig: FnSig,
         args: &[Operand],
         destination: &Place,
-    ) -> Result<(), Unsupported> {
+    ) {
         let abi = fn_abi_of_fn_ptr(self.ev, sig).expect("collected functions' ABIs lay out");
         let ty = self.module.type_index(abi.wasm_sig());
         self.lower_call_with(&abi, args, destination, |fx| {
-            fx.push_operand(func)?;
+            fx.push_operand(func);
             fx.code.push(Instr::CallIndirect(ty));
-            Ok(())
         })
     }
 }

@@ -14,7 +14,6 @@ use bluing_ty::layout::abi::align_to;
 use bluing_ty::layout::{BackendRepr, Integer, Layout, Primitive, Scalar};
 use bluing_ty::ty::{FloatTy, Ty, TyKind};
 
-use super::Unsupported;
 use super::analyze::{layout_of, variant_index};
 use super::function::{FunctionCx, LocalRef, scalars_of};
 use crate::abi::{ValType, primitive_vals};
@@ -49,7 +48,7 @@ pub(super) fn restrict(align: u64, offset: u64) -> u64 {
 impl FunctionCx<'_, '_, '_> {
     /// The place in memory `place` is, or `None` for an operand local (and
     /// its fields, which `operand.rs` reads) or a zero-sized local.
-    pub fn memory_place(&mut self, place: &Place) -> Result<Option<PlaceRef>, Unsupported> {
+    pub fn memory_place(&mut self, place: &Place) -> Option<PlaceRef> {
         let mut projection = &place.projection[..];
         let mut current = match self.locals[place.local.index()].clone() {
             LocalRef::Place(place) => place,
@@ -62,12 +61,12 @@ impl FunctionCx<'_, '_, '_> {
                 projection = &projection[1..];
                 self.pointee(&pointer, ty)
             }
-            LocalRef::Operand { .. } | LocalRef::Zst | LocalRef::Unused => return Ok(None),
+            LocalRef::Operand { .. } | LocalRef::Zst | LocalRef::Unused => return None,
         };
         for elem in projection {
-            current = self.project(current, elem)?;
+            current = self.project(current, elem);
         }
-        Ok(Some(current))
+        Some(current)
     }
 
     /// The place a pointer of type `ty` points to: its address in wasm
@@ -99,7 +98,7 @@ impl FunctionCx<'_, '_, '_> {
         }
     }
 
-    fn project(&mut self, place: PlaceRef, elem: &PlaceElem) -> Result<PlaceRef, Unsupported> {
+    fn project(&mut self, place: PlaceRef, elem: &PlaceElem) -> PlaceRef {
         match *elem {
             PlaceElem::Deref => {
                 // The pointer, read from memory into wasm locals.
@@ -110,7 +109,7 @@ impl FunctionCx<'_, '_, '_> {
                 for &local in pointer.iter().rev() {
                     self.code.push(Instr::LocalSet(local));
                 }
-                Ok(self.pointee(&pointer, place.ty))
+                self.pointee(&pointer, place.ty)
             }
             PlaceElem::Field(field, ty) => {
                 let offset = place.layout.fields.offset(field);
@@ -121,23 +120,23 @@ impl FunctionCx<'_, '_, '_> {
                 } else {
                     None
                 };
-                Ok(PlaceRef {
+                PlaceRef {
                     base: place.base,
                     offset: place.offset + offset,
                     ty: instance::monomorphize(self.ev, ty, self.substs),
                     align: restrict(place.align, offset),
                     layout,
                     meta,
-                })
+                }
             }
             // The same place, with the variant's layout.
             PlaceElem::Downcast(variant) => {
                 let index = variant_index(self.ev, variant);
                 let layout = self.variant_layout(place.ty, &place.layout, index);
-                Ok(PlaceRef {
+                PlaceRef {
                     layout: Rc::new(layout),
                     ..place
-                })
+                }
             }
             PlaceElem::Index(_) | PlaceElem::ConstantIndex { .. } | PlaceElem::Subslice { .. } => {
                 self.project_element(place, elem)

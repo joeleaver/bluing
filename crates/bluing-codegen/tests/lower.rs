@@ -8,17 +8,13 @@ mod support;
 use std::fs;
 use std::path::Path;
 
-use bluing_codegen::lower::{
-    Functions, Unsupported, codegen_module, exported_functions, lower_function, new_module,
-    write_memory,
-};
-use bluing_codegen::memory::MemoryLayout;
+use bluing_codegen::lower::{Functions, codegen_module, exported_functions};
 use bluing_codegen::wasm::module::Module;
 use bluing_mir::mono::Reachability;
 use bluing_mir::mono::collector::collect;
 
 /// Bluing's module of `text`, exporting its functions.
-fn codegen(text: &str) -> Result<Module, Unsupported> {
+fn codegen(text: &str) -> Module {
     support::with_evaluator(text, |ev, _, script| {
         let reachability = Reachability::compute(ev, script);
         ev.q.build_other_crates();
@@ -33,8 +29,7 @@ fn codegen(text: &str) -> Result<Module, Unsupported> {
 fn modules_export_their_functions_and_memory() {
     let module = codegen(
         "pub fn one() -> u8 { 1 }\nfn private() {}\npub mod m { pub fn two() -> u8 { 2 } }",
-    )
-    .expect("lowered");
+    );
     let mut names: Vec<&str> = module.exports.iter().map(|e| e.name.as_str()).collect();
     names.sort();
     assert_eq!(names, ["m::two", "memory", "one"]);
@@ -44,7 +39,7 @@ fn modules_export_their_functions_and_memory() {
 #[test]
 fn builtins_are_added_once_when_called() {
     let names = |text: &str| -> Vec<String> {
-        let module = codegen(text).expect("lowered");
+        let module = codegen(text);
         wasmparser::validate(&module.encode()).expect("the module is valid");
         module.functions.iter().map(|f| f.name.clone()).collect()
     };
@@ -97,8 +92,7 @@ fn functions_made_pointers_have_one_slot_each() {
              let g: fn() -> u8 = one;
              f() + g() + ONE()
          }",
-    )
-    .expect("lowered");
+    );
     wasmparser::validate(&module.encode()).expect("the module is valid");
     // In the order lowering reached them.
     let mut names: Vec<&str> = (module.table.iter())
@@ -125,7 +119,6 @@ fn collected_functions_lower() {
     }
     programs.sort();
     let mut lowered = 0;
-    let mut failures = Vec::new();
     for program in &programs {
         let text = fs::read_to_string(program).expect("read the program");
         support::with_evaluator(&text, |ev, _, script| {
@@ -133,36 +126,12 @@ fn collected_functions_lower() {
             ev.q.build_other_crates();
             let mono = collect(ev, &[(script, &reachability)]);
             assert!(mono.diagnostics.is_empty(), "{:?}", mono.diagnostics);
-            let mut functions = Functions::of(&mono);
-            let mut memory = MemoryLayout::default();
-            let mut module = new_module();
-            for index in 0..functions.instances.len() {
-                let instance = functions.instances[index];
-                match lower_function(
-                    ev,
-                    &mono,
-                    &mut functions,
-                    &mut memory,
-                    &mut module,
-                    instance,
-                ) {
-                    Ok(function) => {
-                        lowered += 1;
-                        module.functions.push(function);
-                    }
-                    Err(Unsupported(what)) => {
-                        failures.push(format!("{}: {what}", program.display()));
-                        return;
-                    }
-                }
-            }
-            write_memory(ev, &mut functions, &memory, &mut module);
-            functions.finish(&mut module);
+            lowered += Functions::of(&mono).instances.len();
+            let module = codegen_module(ev, &mono, &[]);
             if let Err(error) = wasmparser::validate(&module.encode()) {
                 panic!("{}: {error}", program.display());
             }
         });
     }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
     assert!(lowered > 100, "{lowered} lowered");
 }

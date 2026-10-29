@@ -4,10 +4,9 @@
 //! stackifier structures it, its locals as wasm locals where they can be
 //! (`analyze.rs`), its statements and terminators as instructions.
 //!
-//! What the rest of step 5 of DESIGN.md's part 4 lowers is still
-//! [`Unsupported`]: constants in memory and statics, wide pointers and
-//! indexing. The driver does not call code generation until all of it is
-//! lowered.
+//! Lowering cannot fail: what code generation does not handle yet cannot
+//! reach it (drop glue: no type needs dropping before `std` has `Drop`,
+//! milestone 6).
 
 mod aggregate;
 mod analyze;
@@ -46,16 +45,6 @@ use crate::wasm::module::{Export, ExportKind, Function, Global, Module};
 
 pub use analyze::{LocalKind, local_kinds};
 pub use builtins::Builtin;
-
-/// Valid code that lowering does not handle yet, with what it is.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Unsupported(pub String);
-
-impl Unsupported {
-    fn new(what: impl Into<String>) -> Unsupported {
-        Unsupported(what.into())
-    }
-}
 
 /// The functions of the module: each collected instance's index, in the
 /// order collection found them, then the builtins code calls, in the order
@@ -140,14 +129,13 @@ pub fn codegen_module(
     ev: &mut Evaluator<'_, '_>,
     mono: &MonoItems,
     exports: &[(String, Instance)],
-) -> Result<Module, Unsupported> {
+) -> Module {
     let mut functions = Functions::of(mono);
     let mut memory = MemoryLayout::default();
     let mut module = new_module();
     for index in 0..functions.instances.len() {
         let instance = functions.instances[index];
-        let function =
-            lower_function(ev, mono, &mut functions, &mut memory, &mut module, instance)?;
+        let function = lower_function(ev, mono, &mut functions, &mut memory, &mut module, instance);
         module.functions.push(function);
     }
     write_memory(ev, &mut functions, &memory, &mut module);
@@ -164,7 +152,7 @@ pub fn codegen_module(
         kind: ExportKind::Memory,
         index: 0,
     });
-    Ok(module)
+    module
 }
 
 /// Writes the global memory the code points into as `module`'s data,
@@ -211,13 +199,9 @@ pub fn lower_function(
     memory: &mut MemoryLayout,
     module: &mut Module,
     instance: Instance,
-) -> Result<Function, Unsupported> {
-    instance_body(ev, mono, instance)
-        .and_then(|body| function::lower(ev, functions, memory, module, instance, &body))
-        .map_err(|Unsupported(what)| {
-            let name = bluing_mir::mono::print::instance(ev.cx, instance);
-            Unsupported(format!("{what}, in `{name}`"))
-        })
+) -> Function {
+    let body = instance_body(ev, mono, instance);
+    function::lower(ev, functions, memory, module, instance, &body)
 }
 
 /// The functions `krate` exports, by their paths in it: those collected
@@ -249,20 +233,16 @@ pub fn exported_functions(
 }
 
 /// The runtime MIR `instance` runs.
-fn instance_body(
-    ev: &mut Evaluator<'_, '_>,
-    mono: &MonoItems,
-    instance: Instance,
-) -> Result<Rc<Body>, Unsupported> {
+fn instance_body(ev: &mut Evaluator<'_, '_>, mono: &MonoItems, instance: Instance) -> Rc<Body> {
     match instance.def {
         InstanceDef::Item(CallableId::Fn(id)) => {
             let mir = ev
                 .runtime_mir(BodyOwner::Fn(id))
                 .expect("collected functions have MIR");
-            Ok(mir.body.clone())
+            mir.body.clone()
         }
-        InstanceDef::CloneShim(_, ty) => Ok(mono.shims[&ty].clone()),
-        InstanceDef::Item(ctor) => Ok(mono.ctors[&ctor].clone()),
+        InstanceDef::CloneShim(_, ty) => mono.shims[&ty].clone(),
+        InstanceDef::Item(ctor) => mono.ctors[&ctor].clone(),
         InstanceDef::Intrinsic(_) => unreachable!("intrinsics have no function"),
     }
 }

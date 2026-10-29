@@ -8,7 +8,6 @@
 
 use bluing_mir::mir::{BinOp, Operand, UnOp};
 
-use super::Unsupported;
 use super::builtins::Builtin;
 use super::function::FunctionCx;
 use super::rvalue::Int;
@@ -25,9 +24,9 @@ pub(super) struct Halves {
 
 impl FunctionCx<'_, '_, '_> {
     /// `operand`'s value, in new locals.
-    fn wide_operand(&mut self, operand: &Operand) -> Result<Halves, Unsupported> {
-        self.push_operand(operand)?;
-        Ok(self.pop_halves())
+    fn wide_operand(&mut self, operand: &Operand) -> Halves {
+        self.push_operand(operand);
+        self.pop_halves()
     }
 
     /// Pops a 128-bit value into new locals.
@@ -47,7 +46,7 @@ impl FunctionCx<'_, '_, '_> {
         signed: bool,
         lhs: &Operand,
         rhs: &Operand,
-    ) -> Result<(), Unsupported> {
+    ) {
         match op {
             BinOp::Shl | BinOp::Shr => return self.push_wide_shift(op, signed, lhs, rhs),
             BinOp::Mul | BinOp::Div | BinOp::Rem => {
@@ -67,8 +66,8 @@ impl FunctionCx<'_, '_, '_> {
             BinOp::MulWithOverflow => return self.push_unsigned_mul_with_overflow(lhs, rhs),
             _ => {}
         }
-        let a = self.wide_operand(lhs)?;
-        let b = self.wide_operand(rhs)?;
+        let a = self.wide_operand(lhs);
+        let b = self.wide_operand(rhs);
         let get = Instr::LocalGet;
         match op {
             BinOp::Add => self.push_add(a, b),
@@ -150,21 +149,14 @@ impl FunctionCx<'_, '_, '_> {
                 unreachable!("handled above")
             }
         }
-        Ok(())
     }
 
     /// Pushes what `builtin` gives for `lhs` and `rhs`.
-    fn push_wide_call(
-        &mut self,
-        builtin: Builtin,
-        lhs: &Operand,
-        rhs: &Operand,
-    ) -> Result<(), Unsupported> {
-        self.push_operand(lhs)?;
-        self.push_operand(rhs)?;
+    fn push_wide_call(&mut self, builtin: Builtin, lhs: &Operand, rhs: &Operand) {
+        self.push_operand(lhs);
+        self.push_operand(rhs);
         let index = self.functions.builtin(builtin);
         self.code.push(Instr::Call(index));
-        Ok(())
     }
 
     /// `(a * b, whether it overflowed)` for `u128`s, as LLVM expands it on
@@ -173,13 +165,9 @@ impl FunctionCx<'_, '_, '_> {
     /// first's plus the others' low halves. It overflowed if both high
     /// halves are not zero, if either other product has a high half, or if
     /// that sum carries.
-    fn push_unsigned_mul_with_overflow(
-        &mut self,
-        lhs: &Operand,
-        rhs: &Operand,
-    ) -> Result<(), Unsupported> {
-        let a = self.wide_operand(lhs)?;
-        let b = self.wide_operand(rhs)?;
+    fn push_unsigned_mul_with_overflow(&mut self, lhs: &Operand, rhs: &Operand) {
+        let a = self.wide_operand(lhs);
+        let b = self.wide_operand(rhs);
         let multi3 = self.functions.builtin(Builtin::Multi3);
         let get = Instr::LocalGet;
         let product = |fx: &mut Self, x: u32, y: u32| {
@@ -230,7 +218,6 @@ impl FunctionCx<'_, '_, '_> {
             Instr::Num(Num::I64LtU),
             Instr::Num(Num::I32Or),
         ]);
-        Ok(())
     }
 
     /// Pushes `a + b`, wrapping: the low halves' sum, then the high halves'
@@ -304,15 +291,9 @@ impl FunctionCx<'_, '_, '_> {
 
     /// A shift by its amount modulo 128 (of any integer type), by the
     /// builtin rustc's code calls.
-    fn push_wide_shift(
-        &mut self,
-        op: BinOp,
-        signed: bool,
-        lhs: &Operand,
-        rhs: &Operand,
-    ) -> Result<(), Unsupported> {
-        self.push_operand(lhs)?;
-        self.push_shift_amount(rhs)?;
+    fn push_wide_shift(&mut self, op: BinOp, signed: bool, lhs: &Operand, rhs: &Operand) {
+        self.push_operand(lhs);
+        self.push_shift_amount(rhs);
         self.code
             .extend([Instr::I32Const(127), Instr::Num(Num::I32And)]);
         let builtin = match (op, signed) {
@@ -322,30 +303,24 @@ impl FunctionCx<'_, '_, '_> {
         };
         let index = self.functions.builtin(builtin);
         self.code.push(Instr::Call(index));
-        Ok(())
     }
 
     /// Pushes the low 32 bits of a shift amount of any integer type: all
     /// that a shift of up to 128 bits reads.
-    fn push_shift_amount(&mut self, amount: &Operand) -> Result<(), Unsupported> {
+    fn push_shift_amount(&mut self, amount: &Operand) {
         let ty = self.operand_ty(amount);
-        let int = self.int_of(ty)?;
-        self.push_operand(amount)?;
+        let int = self.int_of(ty);
+        self.push_operand(amount);
         if int.size == 16 {
             self.code.push(Instr::Drop);
         }
         if int.size >= 8 {
             self.code.push(Instr::Num(Num::I32WrapI64));
         }
-        Ok(())
     }
 
-    pub(super) fn push_wide_unary(
-        &mut self,
-        op: UnOp,
-        operand: &Operand,
-    ) -> Result<(), Unsupported> {
-        let x = self.wide_operand(operand)?;
+    pub(super) fn push_wide_unary(&mut self, op: UnOp, operand: &Operand) {
+        let x = self.wide_operand(operand);
         let get = Instr::LocalGet;
         match op {
             UnOp::Not => self.code.extend([
@@ -362,7 +337,6 @@ impl FunctionCx<'_, '_, '_> {
             }
             UnOp::PtrMetadata => unreachable!("not an operator on integers"),
         }
-        Ok(())
     }
 
     /// Casts the integer on the stack where either type is 128 bits: truncating keeps

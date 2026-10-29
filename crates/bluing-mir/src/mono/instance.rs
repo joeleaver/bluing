@@ -4,7 +4,7 @@
 
 use bluing_hir::FnId;
 use bluing_hir::hir::Container;
-use bluing_ty::ty::{CallableId, GenericArg, Substs, Ty, TyKind};
+use bluing_ty::ty::{CallableId, GenericArg, Region, Substs, Ty, TyKind};
 use bluing_typeck::FnResolution;
 
 use crate::interpret::Evaluator;
@@ -72,7 +72,12 @@ pub fn resolve(
         });
     }
     match ev.env.resolve_fn(ev.cx, ev.q, id, substs) {
-        FnResolution::Item(id, substs) => Ok(Instance::mono(CallableId::Fn(id), substs)),
+        // Resolution unifies with an impl's lifetimes: erased, as rustc's
+        // `Instance::try_resolve` gives them.
+        FnResolution::Item(id, substs) => {
+            let substs = erase_substs(ev, substs);
+            Ok(Instance::mono(CallableId::Fn(id), substs))
+        }
         FnResolution::Builtin => {
             // Only `Clone` of the traits with built-in impls has methods.
             let Container::Trait(trait_id) = ev.cx.hir.functions[id].container else {
@@ -106,17 +111,37 @@ pub fn resolve(
 }
 
 /// `ty` with `substs` for its parameters, its associated types normalized
-/// (rustc's `instantiate_mir_and_normalize_erasing_regions`).
+/// and its lifetimes erased (rustc's
+/// `instantiate_mir_and_normalize_erasing_regions`): MIR's types keep
+/// type checking's region variables, which code generation and instances
+/// do not tell apart.
 pub fn monomorphize(ev: &mut Evaluator<'_, '_>, ty: Ty, substs: Substs) -> Ty {
     let ty = bluing_ty::fold::subst(&mut ev.cx.interner, ty, substs);
-    ev.env.normalize(ev.cx, ev.q, ty)
+    let ty = ev.env.normalize(ev.cx, ev.q, ty);
+    bluing_ty::fold::erase_regions(&mut ev.cx.interner, ty)
 }
 
+/// `args` with `substs` for their parameters, as [`monomorphize`].
 pub fn monomorphize_substs(ev: &mut Evaluator<'_, '_>, args: Substs, substs: Substs) -> Substs {
     let args = bluing_ty::fold::subst_substs(&mut ev.cx.interner, args, substs);
     let args: Vec<GenericArg> = (ev.cx.interner.args(args).to_vec().into_iter())
         .map(|arg| match arg {
             GenericArg::Ty(ty) => GenericArg::Ty(ev.env.normalize(ev.cx, ev.q, ty)),
+            other => other,
+        })
+        .collect();
+    let args = ev.cx.interner.substs(args);
+    erase_substs(ev, args)
+}
+
+/// `substs` with every lifetime erased.
+fn erase_substs(ev: &mut Evaluator<'_, '_>, substs: Substs) -> Substs {
+    let args: Vec<GenericArg> = (ev.cx.interner.args(substs).to_vec().into_iter())
+        .map(|arg| match arg {
+            GenericArg::Ty(ty) => {
+                GenericArg::Ty(bluing_ty::fold::erase_regions(&mut ev.cx.interner, ty))
+            }
+            GenericArg::Region(_) => GenericArg::Region(Region::Erased),
             other => other,
         })
         .collect();

@@ -34,12 +34,12 @@ for wasm32), step 2 (the ABI, the encoder, linear memory, in
 `bluing-codegen`), step 3 (the stackifier) and step 4 (lowering
 scalars, calls and control flow: module assembly and the run harness,
 integer operators, floats, 128-bit integers and float `%`, function
-pointers) are done. Step 5, lowering memory and aggregates, is six
-commits (DESIGN.md); 4.5.1 (the frame and places in memory), 4.5.2
-(arguments and results by pointer or cast, copies of values in memory)
-and 4.5.3 (aggregates: structs, tuples, arrays, `[x; N]`, constructor
-MIR, then enums' tags and downcasts), 4.5.4 (global memory) and 4.5.5
-(arrays, slices and `&str`) are done. **Next is 4.5.6, the driver** (see "Part 4 (wasm codegen)" below). What is not supported yet is listed in
+pointers) and step 5 (lowering memory and aggregates, six commits:
+the frame and places, arguments by pointer and copies, aggregates and
+enums, global memory, arrays and slices, and the driver) are done: part 4
+is complete. `bluing::check` generates the module of a crate without
+errors (`Checked::module`) and `blu build` writes it. **Next is part 5,
+running scripts** (DESIGN.md, "Milestone 4"; propose its split first). What is not supported yet is listed in
 DESIGN.md and pinned by `subset_*` fixtures. Lints are diagnostics with a `bluing_base::lint::Lint`, whose levels
 `bluing_hir::lint` applies last ("Lints and attributes" in DESIGN.md);
 attribute checks are `bluing-syntax/src/attrs/`. The trait solver is `crates/bluing-typeck/src/traits/`; operators
@@ -199,7 +199,7 @@ generate impl source in
 ### Lowering (step 4)
 
 - `bluing-codegen/src/lower/`: `mod.rs` (the module, `Functions`,
-  exports, `Unsupported`), `analyze.rs` (which locals are wasm locals:
+  exports), `analyze.rs` (which locals are wasm locals:
   rustc's `analyze.rs` without the SSA rule, see DESIGN.md),
   `function.rs` (locals, the walk over the stackifier's items,
   statements, `push_rvalue`), `operand.rs` (operands, fields of
@@ -268,8 +268,8 @@ generate impl source in
   included (a failing assertion traps in both).
 - `tests/lower.rs` checks exports, builtins and the table, and that
   every function collected from `bluing-mir`'s test programs lowers to
-  valid wasm. `Unsupported` is left for drop glue (milestone 6) and
-  intrinsics besides `panic`, neither reachable yet.
+  valid wasm. Lowering cannot fail: drop glue (milestone 6) and
+  intrinsics besides `panic` are assertions, neither reachable yet.
 - The full test suite takes about 8 minutes (the fixture oracle about 5:
   every fixture runs the collector); run single test binaries while
   working (`cargo test -p bluing-codegen`, `--test mono`).
@@ -312,9 +312,10 @@ generate impl source in
 6. After the known-panics lint, for a crate without errors: the reachable
    set (`bluing-mir/src/mono/reachable.rs`), the collector
    (`mono/collector/`), types too big for wasm32 (`mono/layouts.rs`),
-   then the lint on promoted constants. `bluing-codegen` (ABI, memory,
-   stackifier, lowering, encoder) is not called by the driver until
-   lowering handles everything (end of step 5).
+   then the lint on promoted constants; then, still without errors,
+   `bluing-codegen` (ABI, memory, stackifier, lowering, encoder)
+   generates the module (`Checked::module`, which `blu build` writes).
+   Every test check asserts a module exactly without errors, and valid.
 
 `bluing-std` embeds the standard library's Bluing sources; `bluing-base`
 holds file ids and the one list of diagnostic codes.

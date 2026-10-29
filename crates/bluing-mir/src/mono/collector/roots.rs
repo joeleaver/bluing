@@ -51,8 +51,12 @@ fn root_fn(
 ) -> Option<MonoItem> {
     let is_root = !requires_monomorphization(ev.cx, GenericOwner::Fn(id))
         && reachability.is_reachable_non_generic(ev.cx, VisDef::Def(DefId::Fn(id)));
+    // rustc's `Instance::mono`: the identity arguments, lifetimes erased
+    // (a function needing no monomorphization has only lifetime
+    // parameters, its impl's among them).
     is_root.then(|| {
-        let substs = ev.cx.interner.substs(Vec::new());
+        let env = bluing_typeck::BodyEnv::new(ev.cx, bluing_hir::BodyOwner::Fn(id));
+        let substs = env.identity_substs(ev.cx);
         MonoItem::Fn(Instance::mono(CallableId::Fn(id), substs))
     })
 }

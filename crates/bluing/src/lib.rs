@@ -5,7 +5,9 @@
 //! the THIR of each body, and, for a crate without
 //! errors, building the MIR of every body, promoting its constant
 //! expressions behind references, evaluating its constants and statics,
-//! and lowering it to runtime MIR, where the known-panics lint runs.
+//! lowering it to runtime MIR, where the known-panics lint runs, collecting
+//! what code generation compiles and, still without errors, generating
+//! the crate's wasm module.
 //!
 //! The standard library is embedded; hosts only supply the script's files.
 
@@ -34,6 +36,9 @@ pub struct Checked {
     pub files: Files,
     /// Every diagnostic, ordered by file and position.
     pub diagnostics: Vec<Diagnostic>,
+    /// The script's wasm module, if it has no errors: its functions that
+    /// other crates could use exported by their paths, and its memory.
+    pub module: Option<Vec<u8>>,
 }
 
 /// Checks the script crate rooted at `root`, reading its files from
@@ -84,6 +89,7 @@ pub fn check(
     diagnostics.extend(std::mem::take(&mut types.diagnostics));
     diagnostics.extend(std::mem::take(&mut queries.diagnostics));
     let mut diagnostics = queries.lints.apply(diagnostics);
+    let mut module = None;
     // Like rustc, which stops before checking expectations when it found
     // errors.
     if !diagnostics.iter().any(Diagnostic::is_error) {
@@ -142,15 +148,36 @@ pub fn check(
         // needs reports nothing: it is checked by a test.
         let late = std::mem::take(&mut evaluator.cx.diagnostics);
         evaluator.q.diagnostics.extend(late);
-        let evaluated = std::mem::take(&mut queries.diagnostics);
-        diagnostics.extend(queries.lints.apply(evaluated));
+        let evaluated = std::mem::take(&mut evaluator.q.diagnostics);
+        let evaluated = evaluator.q.lints.apply(evaluated);
+        // Code generation, for a crate whose diagnostics at their lint
+        // levels have no error, as rustc generates code only then.
+        if !evaluated.iter().any(Diagnostic::is_error) {
+            let script_reachability = &reachability[crates
+                .iter()
+                .position(|&k| k == script)
+                .expect("the script is checked")];
+            let exports = bluing_codegen::lower::exported_functions(
+                &mut evaluator,
+                &mono,
+                script,
+                script_reachability,
+            );
+            let lowered = bluing_codegen::lower::codegen_module(&mut evaluator, &mono, &exports);
+            module = Some(lowered.encode());
+        }
+        diagnostics.extend(evaluated);
         diagnostics.extend(queries.lints.unfulfilled_expectations());
     }
     let mut diagnostics = report_expansions_at_derives(&analysis.files, diagnostics);
     diagnostics.sort_by_key(|d| (d.file, d.range.start(), d.range.end()));
+    // An unfulfilled expectation denied after code generation is still an
+    // error: there is no module then.
+    let module = module.filter(|_| !diagnostics.iter().any(Diagnostic::is_error));
     Ok(Checked {
         files: analysis.files,
         diagnostics,
+        module,
     })
 }
 

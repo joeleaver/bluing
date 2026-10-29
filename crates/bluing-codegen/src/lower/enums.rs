@@ -13,7 +13,6 @@ use bluing_ty::layout::abi::{sign_extend, unsigned_int_max};
 use bluing_ty::layout::{Layout, Primitive, Scalar, TagEncoding, Variants, calc};
 use bluing_ty::ty::{AdtId, IntTy, Ty, TyKind};
 
-use super::Unsupported;
 use super::analyze::layout_of;
 use super::function::FunctionCx;
 use super::place::PlaceRef;
@@ -159,9 +158,9 @@ impl FunctionCx<'_, '_, '_> {
 
     /// Pushes the discriminant of the value at `place`, an `isize`
     /// (rustc's `codegen_get_discr`).
-    pub(super) fn push_discriminant(&mut self, place: &Place) -> Result<(), Unsupported> {
+    pub(super) fn push_discriminant(&mut self, place: &Place) {
         let isize = self.ev.cx.interner.intern(TyKind::Int(IntTy::Isize));
-        let cast_to = self.int_of(isize)?;
+        let cast_to = self.int_of(isize);
         let ty = place
             .ty(&self.body.local_decls, &mut self.ev.cx.interner)
             .ty;
@@ -170,14 +169,14 @@ impl FunctionCx<'_, '_, '_> {
         // No value has it: any discriminant.
         if layout.uninhabited {
             self.code.push(Instr::I32Const(0));
-            return Ok(());
+            return;
         }
         let (tag, tag_encoding, tag_field) = match layout.variants {
             Variants::Empty => unreachable!("an uninhabited value is handled above"),
             Variants::Single { index } => {
                 let discr = self.discriminant_of(ty, index);
                 self.code.push(Instr::I32Const(discr as i32));
-                return Ok(());
+                return;
             }
             Variants::Multiple {
                 tag,
@@ -187,14 +186,14 @@ impl FunctionCx<'_, '_, '_> {
             } => (tag, tag_encoding, tag_field as usize),
         };
         let offset = layout.fields.offset(tag_field);
-        match self.memory_place(place)? {
+        match self.memory_place(place) {
             Some(place) => {
                 let tag_place = self.tag_place(&place, offset, tag);
                 self.load(&tag_place);
             }
             // An operand local: the tag is its value, or one of its pair.
             None => {
-                let scalars = self.place_scalars(place)?;
+                let scalars = self.place_scalars(place);
                 let part = if tag.size() == layout.size {
                     0
                 } else {
@@ -244,7 +243,6 @@ impl FunctionCx<'_, '_, '_> {
                 self.push_niche_discriminant(&niche, cast_to);
             }
         }
-        Ok(())
     }
 
     /// Pushes the discriminant a niche-encoded tag says, as rustc's

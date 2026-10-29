@@ -10,7 +10,6 @@ use bluing_mir::mir::{Constant, Operand, Place, PlaceElem};
 use bluing_ty::layout::{BackendRepr, FieldsShape, Integer, Primitive, Scalar};
 use bluing_ty::ty::FloatTy;
 
-use super::Unsupported;
 use super::analyze::{is_operand_layout, layout_of, variant_index};
 use super::fn_ptr::function_slot;
 use super::function::{FunctionCx, LocalRef, scalars_of};
@@ -19,24 +18,23 @@ use crate::wasm::instr::Instr;
 
 impl FunctionCx<'_, '_, '_> {
     /// Pushes the value of `operand`.
-    pub fn push_operand(&mut self, operand: &Operand) -> Result<(), Unsupported> {
+    pub fn push_operand(&mut self, operand: &Operand) {
         match operand {
             Operand::Copy(place) | Operand::Move(place) => {
-                if let Some(place) = self.memory_place(place)? {
+                if let Some(place) = self.memory_place(place) {
                     if place.layout.is_zst() {
-                        return Ok(());
+                        return;
                     }
                     assert!(
                         is_operand_layout(&place.layout),
                         "a value in memory is copied, not pushed"
                     );
                     self.load(&place);
-                    return Ok(());
+                    return;
                 }
-                for index in self.place_scalars(place)?.into_iter().flatten() {
+                for index in self.place_scalars(place).into_iter().flatten() {
                     self.code.push(Instr::LocalGet(index));
                 }
-                Ok(())
             }
             Operand::Constant(constant) => self.push_constant(constant),
         }
@@ -44,21 +42,20 @@ impl FunctionCx<'_, '_, '_> {
 
     /// Pushes a reference or raw pointer to `place` (`&place`,
     /// `&raw place`): its address, and an unsized place's metadata.
-    pub fn push_reference(&mut self, place: &Place) -> Result<(), Unsupported> {
-        let place = (self.memory_place(place)?).expect("a place borrowed is in memory");
+    pub fn push_reference(&mut self, place: &Place) {
+        let place = (self.memory_place(place)).expect("a place borrowed is in memory");
         self.push_address(&place);
         if let Some(meta) = place.meta {
             self.code.push(Instr::LocalGet(meta));
         }
-        Ok(())
     }
 
     /// The wasm locals of the scalars of `place`'s value, which is a local
     /// that is an operand or a field of one (rustc's
     /// `maybe_codegen_consume_direct`).
-    pub fn place_scalars(&mut self, place: &Place) -> Result<Vec<Vec<u32>>, Unsupported> {
+    pub fn place_scalars(&mut self, place: &Place) -> Vec<Vec<u32>> {
         let (mut layout, mut scalars) = match self.locals[place.local.index()].clone() {
-            LocalRef::Zst => return Ok(Vec::new()),
+            LocalRef::Zst => return Vec::new(),
             LocalRef::Operand { layout, scalars } => (layout, scalars),
             LocalRef::Unused => unreachable!("a local read is defined"),
             LocalRef::Place(_) => unreachable!("a place in memory is read by `load`"),
@@ -101,10 +98,10 @@ impl FunctionCx<'_, '_, '_> {
                 }
             }
         }
-        Ok(scalars)
+        scalars
     }
 
-    fn push_constant(&mut self, constant: &Constant) -> Result<(), Unsupported> {
+    fn push_constant(&mut self, constant: &Constant) {
         let layout = layout_of(self.ev, constant.ty, self.substs);
         let value = (self.ev.eval_mir_constant(constant, self.substs))
             .expect("collection evaluated the constants of the code it collected");
@@ -120,7 +117,6 @@ impl FunctionCx<'_, '_, '_> {
                 None => self.push_poison_scalar(scalar),
             }
         }
-        Ok(())
     }
 
     /// Pushes any value of `scalar` (rustc's poison): what no valid

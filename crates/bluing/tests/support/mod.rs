@@ -20,7 +20,18 @@ pub fn check_files_with(files: &[(&str, &str)], options: &Options) -> Checked {
         provider.insert(VfsPath::new(format!("{ROOT_DIR}/{path}")), *text);
     }
     let root = VfsPath::new(format!("{ROOT_DIR}/{}", files[0].0));
-    check(root, &provider, options).expect("the crate root exists")
+    let checked = check(root, &provider, options).expect("the crate root exists");
+    // A crate without errors has a module, which is valid wasm.
+    let has_errors = checked.diagnostics.iter().any(|d| d.is_error());
+    assert_eq!(
+        checked.module.is_none(),
+        has_errors,
+        "a module unless errors"
+    );
+    if let Some(module) = &checked.module {
+        wasmparser::validate(module).expect("the module is valid wasm");
+    }
+    checked
 }
 
 /// The codes of every diagnostic, in order.

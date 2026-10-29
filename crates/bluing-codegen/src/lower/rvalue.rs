@@ -13,7 +13,6 @@ use bluing_mir::mir::{BinOp, CastKind, Operand, UnOp};
 use bluing_ty::layout::{BackendRepr, Primitive};
 use bluing_ty::ty::{Ty, TyKind};
 
-use super::Unsupported;
 use super::analyze::layout_of;
 use super::function::{FunctionCx, scalars_of};
 use crate::abi::ValType;
@@ -51,23 +50,23 @@ impl Int {
 
 impl FunctionCx<'_, '_, '_> {
     /// The integer type `ty` is, or what about it is not lowered yet.
-    pub(super) fn int_of(&mut self, ty: Ty) -> Result<Int, Unsupported> {
+    pub(super) fn int_of(&mut self, ty: Ty) -> Int {
         let layout = layout_of(self.ev, ty, self.substs);
         let [scalar] = scalars_of(&layout)[..] else {
             unreachable!("an integer is one scalar")
         };
         match scalar.primitive() {
-            Primitive::Int(integer, signed) => Ok(Int {
+            Primitive::Int(integer, signed) => Int {
                 size: integer.size(),
                 signed,
-            }),
+            },
             Primitive::Float(_) => unreachable!("floats are `float.rs`'s"),
             // A thin pointer is an address, or a function pointer a table
             // slot (`fn_ptr.rs`): they compare unsigned.
-            Primitive::Pointer => Ok(Int {
+            Primitive::Pointer => Int {
                 size: 4,
                 signed: false,
-            }),
+            },
         }
     }
 
@@ -91,12 +90,7 @@ impl FunctionCx<'_, '_, '_> {
         }
     }
 
-    pub fn push_binary(
-        &mut self,
-        op: BinOp,
-        lhs: &Operand,
-        rhs: &Operand,
-    ) -> Result<(), Unsupported> {
+    pub fn push_binary(&mut self, op: BinOp, lhs: &Operand, rhs: &Operand) {
         let ty = self.operand_ty(lhs);
         if let Some(float) = self.float_of(ty) {
             return self.push_float_binary(op, float, lhs, rhs);
@@ -105,7 +99,7 @@ impl FunctionCx<'_, '_, '_> {
         if let BackendRepr::ScalarPair(..) = layout.backend_repr {
             return self.push_wide_ptr_binary(op, lhs, rhs);
         }
-        let int = self.int_of(ty)?;
+        let int = self.int_of(ty);
         if int.size == 16 {
             return self.push_wide_binary(op, int.signed, lhs, rhs);
         }
@@ -116,8 +110,8 @@ impl FunctionCx<'_, '_, '_> {
             BinOp::Shl | BinOp::Shr => return self.push_shift(op, int, lhs, rhs),
             _ => {}
         }
-        self.push_operand(lhs)?;
-        self.push_operand(rhs)?;
+        self.push_operand(lhs);
+        self.push_operand(rhs);
         let s = int.signed;
         let instr = match op {
             BinOp::Add => int.num(Num::I32Add, Num::I64Add),
@@ -152,22 +146,15 @@ impl FunctionCx<'_, '_, '_> {
         if matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul) {
             self.extend_narrow(int);
         }
-        Ok(())
     }
 
     /// A shift by its amount modulo the width (the amount may be of any
     /// integer type).
-    fn push_shift(
-        &mut self,
-        op: BinOp,
-        int: Int,
-        lhs: &Operand,
-        rhs: &Operand,
-    ) -> Result<(), Unsupported> {
-        self.push_operand(lhs)?;
+    fn push_shift(&mut self, op: BinOp, int: Int, lhs: &Operand, rhs: &Operand) {
+        self.push_operand(lhs);
         let amount_ty = self.operand_ty(rhs);
-        let amount = self.int_of(amount_ty)?;
-        self.push_operand(rhs)?;
+        let amount = self.int_of(amount_ty);
+        self.push_operand(rhs);
         // The amount in the shifted value's type: its low bits are all
         // that matter (a 128-bit amount's low half).
         if amount.size == 16 {
@@ -190,17 +177,10 @@ impl FunctionCx<'_, '_, '_> {
         if op == BinOp::Shl {
             self.extend_narrow(int);
         }
-        Ok(())
     }
 
     /// `(a op b, whether it overflowed)`.
-    fn push_with_overflow(
-        &mut self,
-        op: BinOp,
-        int: Int,
-        lhs: &Operand,
-        rhs: &Operand,
-    ) -> Result<(), Unsupported> {
+    fn push_with_overflow(&mut self, op: BinOp, int: Int, lhs: &Operand, rhs: &Operand) {
         if !int.wide() {
             // Exactly in an `i64`: the result overflowed if wrapping it to
             // the width changes it.
@@ -211,9 +191,9 @@ impl FunctionCx<'_, '_, '_> {
             };
             let exact = self.new_local(ValType::I64);
             let result = self.new_local(ValType::I32);
-            self.push_operand(lhs)?;
+            self.push_operand(lhs);
             self.code.push(Instr::Num(extend));
-            self.push_operand(rhs)?;
+            self.push_operand(rhs);
             self.code.push(Instr::Num(extend));
             self.code.push(Instr::Num(match op {
                 BinOp::AddWithOverflow => Num::I64Add,
@@ -230,12 +210,12 @@ impl FunctionCx<'_, '_, '_> {
                 Instr::LocalGet(exact),
                 Instr::Num(Num::I64Ne),
             ]);
-            return Ok(());
+            return;
         }
         let [a, b, result] = [(); 3].map(|()| self.new_local(ValType::I64));
-        self.push_operand(lhs)?;
+        self.push_operand(lhs);
         self.code.push(Instr::LocalSet(a));
-        self.push_operand(rhs)?;
+        self.push_operand(rhs);
         self.code.push(Instr::LocalSet(b));
         let get = Instr::LocalGet;
         let num = |num| Instr::Num(num);
@@ -319,10 +299,9 @@ impl FunctionCx<'_, '_, '_> {
             }
         };
         self.code.extend(overflowed);
-        Ok(())
     }
 
-    pub fn push_unary(&mut self, op: UnOp, operand: &Operand) -> Result<(), Unsupported> {
+    pub fn push_unary(&mut self, op: UnOp, operand: &Operand) {
         let ty = self.operand_ty(operand);
         if op == UnOp::PtrMetadata {
             return self.push_ptr_metadata(operand);
@@ -332,38 +311,32 @@ impl FunctionCx<'_, '_, '_> {
             return self.push_float_neg(float, operand);
         }
         let is_bool = matches!(self.ev.cx.interner.kind(ty), TyKind::Bool);
-        let int = self.int_of(ty)?;
+        let int = self.int_of(ty);
         if int.size == 16 {
             return self.push_wide_unary(op, operand);
         }
         match op {
             UnOp::Not if is_bool => {
-                self.push_operand(operand)?;
+                self.push_operand(operand);
                 self.code.push(Instr::Num(Num::I32Eqz));
             }
             UnOp::Not => {
-                self.push_operand(operand)?;
+                self.push_operand(operand);
                 self.code.push(int.constant(-1));
                 self.code.push(int.num(Num::I32Xor, Num::I64Xor));
                 self.extend_narrow(int);
             }
             UnOp::Neg => {
                 self.code.push(int.constant(0));
-                self.push_operand(operand)?;
+                self.push_operand(operand);
                 self.code.push(int.num(Num::I32Sub, Num::I64Sub));
                 self.extend_narrow(int);
             }
             UnOp::PtrMetadata => unreachable!("handled above"),
         }
-        Ok(())
     }
 
-    pub fn push_cast(
-        &mut self,
-        kind: CastKind,
-        operand: &Operand,
-        target: Ty,
-    ) -> Result<(), Unsupported> {
+    pub fn push_cast(&mut self, kind: CastKind, operand: &Operand, target: Ty) {
         match kind {
             CastKind::IntToInt => {}
             CastKind::IntToFloat | CastKind::FloatToInt | CastKind::FloatToFloat => {
@@ -380,12 +353,11 @@ impl FunctionCx<'_, '_, '_> {
             }
         }
         let source_ty = self.operand_ty(operand);
-        let source = self.int_of(source_ty)?;
+        let source = self.int_of(source_ty);
         let target_ty = bluing_mir::mono::instance::monomorphize(self.ev, target, self.substs);
-        let target = self.int_of(target_ty)?;
-        self.push_operand(operand)?;
+        let target = self.int_of(target_ty);
+        self.push_operand(operand);
         self.push_int_cast(source, target);
-        Ok(())
     }
 
     /// Casts the integer of type `source` on the stack to `target`.

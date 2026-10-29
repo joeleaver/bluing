@@ -9,7 +9,6 @@
 use bluing_mir::mir::{BinOp, CastKind, Operand};
 use bluing_ty::ty::{FloatTy, Ty, TyKind};
 
-use super::Unsupported;
 use super::builtins::Builtin;
 use super::function::FunctionCx;
 use crate::abi::ValType;
@@ -39,7 +38,7 @@ impl FunctionCx<'_, '_, '_> {
         float: FloatTy,
         lhs: &Operand,
         rhs: &Operand,
-    ) -> Result<(), Unsupported> {
+    ) {
         let instr = match op {
             BinOp::Add => num(float, Num::F32Add, Num::F64Add),
             BinOp::Sub => num(float, Num::F32Sub, Num::F64Sub),
@@ -52,11 +51,11 @@ impl FunctionCx<'_, '_, '_> {
             BinOp::Gt => num(float, Num::F32Gt, Num::F64Gt),
             BinOp::Ge => num(float, Num::F32Ge, Num::F64Ge),
             BinOp::Rem => {
-                self.push_operand(lhs)?;
-                self.push_operand(rhs)?;
+                self.push_operand(lhs);
+                self.push_operand(rhs);
                 let index = self.functions.builtin(Builtin::Fmod(float));
                 self.code.push(Instr::Call(index));
-                return Ok(());
+                return;
             }
             BinOp::BitAnd
             | BinOp::BitOr
@@ -67,37 +66,26 @@ impl FunctionCx<'_, '_, '_> {
             | BinOp::SubWithOverflow
             | BinOp::MulWithOverflow => unreachable!("`{op:?}` is not an operator on floats"),
         };
-        self.push_operand(lhs)?;
-        self.push_operand(rhs)?;
+        self.push_operand(lhs);
+        self.push_operand(rhs);
         self.code.push(instr);
-        Ok(())
     }
 
-    pub(super) fn push_float_neg(
-        &mut self,
-        float: FloatTy,
-        operand: &Operand,
-    ) -> Result<(), Unsupported> {
-        self.push_operand(operand)?;
+    pub(super) fn push_float_neg(&mut self, float: FloatTy, operand: &Operand) {
+        self.push_operand(operand);
         self.code.push(num(float, Num::F32Neg, Num::F64Neg));
-        Ok(())
     }
 
     /// A cast from an integer to a float, a float to an integer, or a float
     /// to a float.
-    pub(super) fn push_float_cast(
-        &mut self,
-        kind: CastKind,
-        operand: &Operand,
-        target: Ty,
-    ) -> Result<(), Unsupported> {
+    pub(super) fn push_float_cast(&mut self, kind: CastKind, operand: &Operand, target: Ty) {
         let source_ty = self.operand_ty(operand);
         match kind {
             CastKind::IntToFloat => {
-                let source = self.int_of(source_ty)?;
+                let source = self.int_of(source_ty);
                 let target = self.float_of(target).expect("a cast to a float");
                 if source.size == 16 {
-                    self.push_operand(operand)?;
+                    self.push_operand(operand);
                     let builtin = if source.signed {
                         Builtin::Floatti(target)
                     } else {
@@ -105,9 +93,9 @@ impl FunctionCx<'_, '_, '_> {
                     };
                     let index = self.functions.builtin(builtin);
                     self.code.push(Instr::Call(index));
-                    return Ok(());
+                    return;
                 }
-                self.push_operand(operand)?;
+                self.push_operand(operand);
                 // A narrow integer is extended in its `i32` already.
                 let instr = match (target, source.wide(), source.signed) {
                     (FloatTy::F32, false, true) => Num::F32ConvertI32S,
@@ -123,11 +111,11 @@ impl FunctionCx<'_, '_, '_> {
             }
             CastKind::FloatToInt => {
                 let source = self.float_of(source_ty).expect("a cast from a float");
-                let target = self.int_of(target)?;
+                let target = self.int_of(target);
                 if target.size == 16 {
                     return self.push_float_to_wide(source, target.signed, operand);
                 }
-                self.push_operand(operand)?;
+                self.push_operand(operand);
                 let f64 = source == FloatTy::F64;
                 if target.size < 4 {
                     // Saturating to `i32` first, then to the width.
@@ -160,7 +148,7 @@ impl FunctionCx<'_, '_, '_> {
             CastKind::FloatToFloat => {
                 let source = self.float_of(source_ty).expect("a cast from a float");
                 let target = self.float_of(target).expect("a cast to a float");
-                self.push_operand(operand)?;
+                self.push_operand(operand);
                 match (source, target) {
                     (FloatTy::F32, FloatTy::F64) => self.code.push(Instr::Num(Num::F64PromoteF32)),
                     (FloatTy::F64, FloatTy::F32) => self.code.push(Instr::Num(Num::F32DemoteF64)),
@@ -169,21 +157,15 @@ impl FunctionCx<'_, '_, '_> {
             }
             _ => unreachable!("`{kind:?}` is not a float cast"),
         }
-        Ok(())
     }
 
     /// A float `as` a 128-bit integer, as LLVM lowers the saturating cast
     /// on wasm32: the builtin's result, chosen by selects that saturate
     /// (the builtin saturates already, so they keep its result).
-    fn push_float_to_wide(
-        &mut self,
-        float: FloatTy,
-        signed: bool,
-        operand: &Operand,
-    ) -> Result<(), Unsupported> {
+    fn push_float_to_wide(&mut self, float: FloatTy, signed: bool, operand: &Operand) {
         let f64 = float == FloatTy::F64;
         let value = self.new_local(if f64 { ValType::F64 } else { ValType::F32 });
-        self.push_operand(operand)?;
+        self.push_operand(operand);
         self.code.push(Instr::LocalTee(value));
         let builtin = if signed {
             Builtin::Fixti(float)
@@ -252,7 +234,6 @@ impl FunctionCx<'_, '_, '_> {
                 ]);
             }
         }
-        Ok(())
     }
 
     /// Clamps the `i32` on the stack to `min..=max`.

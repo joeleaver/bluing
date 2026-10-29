@@ -11,7 +11,6 @@ use bluing_mir::mir::{AggregateKind, Operand, Rvalue};
 use bluing_ty::layout::{BackendRepr, FieldsShape, Integer, Layout, Primitive, Scalar};
 use bluing_ty::ty::Ty;
 
-use super::Unsupported;
 use super::analyze::{is_operand_layout, layout_of, variant_index};
 use super::enums::Uninhabited;
 use super::function::{FunctionCx, scalars_of};
@@ -23,37 +22,31 @@ use crate::wasm::num::Num;
 
 impl FunctionCx<'_, '_, '_> {
     /// Stores the value of `rvalue` into `dst`, which is not zero-sized.
-    pub(super) fn store_rvalue(
-        &mut self,
-        dst: &PlaceRef,
-        rvalue: &Rvalue,
-    ) -> Result<(), Unsupported> {
+    pub(super) fn store_rvalue(&mut self, dst: &PlaceRef, rvalue: &Rvalue) {
         match rvalue {
             Rvalue::Use(operand, _) => self.store_operand(dst, operand),
             Rvalue::Repeat(elem, _) => self.store_repeat(dst, elem),
             Rvalue::Aggregate(kind, operands) => self.store_aggregate(dst, kind, operands),
             _ => {
-                self.push_rvalue(rvalue)?;
+                self.push_rvalue(rvalue);
                 self.store(dst);
-                Ok(())
             }
         }
     }
 
     /// Stores the value of `operand` into `dst`: its values, or a copy of
     /// the place in memory it is.
-    fn store_operand(&mut self, dst: &PlaceRef, operand: &Operand) -> Result<(), Unsupported> {
+    fn store_operand(&mut self, dst: &PlaceRef, operand: &Operand) {
         if dst.layout.is_zst() {
-            return Ok(());
+            return;
         }
         if is_operand_layout(&dst.layout) {
-            self.push_operand(operand)?;
+            self.push_operand(operand);
             self.store(dst);
         } else {
-            let src = self.memory_operand(operand)?;
+            let src = self.memory_operand(operand);
             self.copy(dst, &src);
         }
-        Ok(())
     }
 
     /// The place of the field at `offset` of `place`, of type `ty`
@@ -72,28 +65,22 @@ impl FunctionCx<'_, '_, '_> {
 
     /// Stores an aggregate of `kind` from `operands` into `dst`: each
     /// field that has data, then the variant's tag.
-    fn store_aggregate(
-        &mut self,
-        dst: &PlaceRef,
-        kind: &AggregateKind,
-        operands: &[Operand],
-    ) -> Result<(), Unsupported> {
+    fn store_aggregate(&mut self, dst: &PlaceRef, kind: &AggregateKind, operands: &[Operand]) {
         let variant = aggregate_variant(self, kind);
         let variant_layout = self.variant_layout(dst.ty, &dst.layout, variant);
         for (index, operand) in operands.iter().enumerate() {
             let ty = self.operand_ty(operand);
             let offset = variant_layout.fields.offset(index);
             let field = self.field_at(dst, offset, ty);
-            self.store_operand(&field, operand)?;
+            self.store_operand(&field, operand);
         }
         self.set_discr(dst, variant);
-        Ok(())
     }
 
     /// Stores `[elem; N]` into `dst`, which is not zero-sized: by filling
     /// memory with a byte when the element is a constant integer whose
     /// bytes are all one value or is a byte, else element by element.
-    fn store_repeat(&mut self, dst: &PlaceRef, elem: &Operand) -> Result<(), Unsupported> {
+    fn store_repeat(&mut self, dst: &PlaceRef, elem: &Operand) {
         let FieldsShape::Array { stride, count } = dst.layout.fields else {
             unreachable!("`[x; N]` is an array")
         };
@@ -104,18 +91,18 @@ impl FunctionCx<'_, '_, '_> {
                 self.push_address(dst);
                 self.code.push(Instr::I32Const(i32::from(byte)));
                 self.fill(dst.layout.size);
-                return Ok(());
+                return;
             }
             if let Primitive::Int(Integer::I8, _) = scalar.primitive() {
                 self.push_address(dst);
-                self.push_operand(elem)?;
+                self.push_operand(elem);
                 self.fill(dst.layout.size);
-                return Ok(());
+                return;
             }
         }
         // The element once, then each element's place in turn.
         let value = if is_operand_layout(&elem_layout) {
-            self.push_operand(elem)?;
+            self.push_operand(elem);
             let locals: Vec<u32> = (scalars_of(&elem_layout).iter())
                 .flat_map(|scalar| primitive_vals(scalar.primitive()))
                 .map(|ty| self.new_local(ty))
@@ -125,7 +112,7 @@ impl FunctionCx<'_, '_, '_> {
             }
             Ok(locals)
         } else {
-            Err(self.memory_operand(elem)?)
+            Err(self.memory_operand(elem))
         };
         let at = self.new_local(ValType::I32);
         let end = self.new_local(ValType::I32);
@@ -169,7 +156,6 @@ impl FunctionCx<'_, '_, '_> {
             Instr::End,
             Instr::End,
         ]);
-        Ok(())
     }
 
     /// The byte every byte of `elem` is, if it is a constant integer
@@ -216,7 +202,7 @@ impl FunctionCx<'_, '_, '_> {
         operands: &[Operand],
         ty: Ty,
         layout: &Layout,
-    ) -> Result<(), Unsupported> {
+    ) {
         let variant = aggregate_variant(self, kind);
         let variant_layout = self.variant_layout(ty, layout, variant);
         let scalars = scalars_of(layout);
@@ -237,7 +223,7 @@ impl FunctionCx<'_, '_, '_> {
                 (BackendRepr::ScalarPair(..), 2) => vec![0, 1],
                 _ => unreachable!("a field of {layout:?} is {field:?}"),
             };
-            self.push_operand(operand)?;
+            self.push_operand(operand);
             let mut locals = Vec::new();
             for (&target, scalar) in targets.iter().zip(&scalars_of(&field)) {
                 let part: Vec<u32> = (primitive_vals(scalar.primitive()).into_iter())
@@ -260,7 +246,7 @@ impl FunctionCx<'_, '_, '_> {
                 // Code that cannot run: it aborts, with any values after.
                 self.code.push(Instr::Unreachable);
                 self.push_poison(layout);
-                return Ok(());
+                return;
             }
             Ok(tag) => tag,
         };
@@ -293,7 +279,6 @@ impl FunctionCx<'_, '_, '_> {
                 }
             }
         }
-        Ok(())
     }
 
     /// Makes the value on the stack, of primitive `from`, one of `to`, the

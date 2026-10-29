@@ -9,10 +9,10 @@ use bluing_mir::mono::instance::{self, Instance};
 use bluing_ty::layout::{BackendRepr, Layout, Scalar};
 use bluing_ty::ty::Substs;
 
+use super::Functions;
 use super::analyze::{LocalKind, layout_of, local_kinds};
 use super::frame::Frame;
 use super::place::PlaceRef;
-use super::{Functions, Unsupported};
 use crate::abi::{FnAbi, PassMode, ValType, fn_abi_of_instance, primitive_vals};
 use crate::memory::MemoryLayout;
 use crate::stackify::{Cfg, Item, stackify};
@@ -67,7 +67,7 @@ pub(super) fn lower(
     module: &mut Module,
     instance: Instance,
     body: &Body,
-) -> Result<Function, Unsupported> {
+) -> Function {
     let substs = instance.substs;
     let cfg = Cfg::of_body(ev, body, substs);
     let kinds = local_kinds(ev, body, substs, &cfg);
@@ -98,7 +98,7 @@ pub(super) fn lower(
             Item::If => fx.code.push(Instr::If(BlockType::Empty)),
             Item::Else => fx.code.push(Instr::Else),
             Item::End => fx.code.push(Instr::End),
-            &Item::Code(block) => fx.lower_block(block, items.get(index + 1))?,
+            &Item::Code(block) => fx.lower_block(block, items.get(index + 1)),
             &Item::Br(depth) => fx.code.push(Instr::Br(depth)),
             // The code before it branched.
             Item::Table { .. } => {}
@@ -110,12 +110,12 @@ pub(super) fn lower(
         fx.code.push(Instr::Unreachable);
     }
     fx.place_frame();
-    Ok(Function {
+    Function {
         ty: fx.module.type_index(sig),
         locals: fx.wasm_locals,
         body: fx.code,
         name: bluing_mir::mono::print::instance(fx.ev.cx, instance),
-    })
+    }
 }
 
 /// The scalars a layout's value is held as.
@@ -179,7 +179,9 @@ impl FunctionCx<'_, '_, '_> {
                 LocalKind::Memory => {
                     let place = self.slot(ty, layout);
                     match mode {
-                        None => {}
+                        // Not an argument, or a zero-sized one (borrowed,
+                        // so in memory): nothing to store.
+                        None | Some(PassMode::Ignore) => {}
                         Some(PassMode::Direct { .. } | PassMode::Pair) => {
                             for &param in &params {
                                 self.code.push(Instr::LocalGet(param));
@@ -190,9 +192,8 @@ impl FunctionCx<'_, '_, '_> {
                             self.code.push(Instr::LocalGet(params[0]));
                             self.store_cast(&place, size);
                         }
-                        // Zero-sized, or at its pointer (above).
-                        Some(PassMode::Ignore | PassMode::Indirect) => {
-                            unreachable!("an argument in memory has data and a copy here")
+                        Some(PassMode::Indirect) => {
+                            unreachable!("an argument passed by pointer is at it (above)")
                         }
                     }
                     LocalRef::Place(place)
@@ -228,11 +229,11 @@ impl FunctionCx<'_, '_, '_> {
 
     /// `block`'s statements and terminator; `next` is the item after its
     /// code, which says how a switch branches.
-    fn lower_block(&mut self, block: BasicBlock, next: Option<&Item>) -> Result<(), Unsupported> {
+    fn lower_block(&mut self, block: BasicBlock, next: Option<&Item>) {
         let data = self.body.block(block);
         for statement in &data.statements {
             match &statement.kind {
-                StatementKind::Assign(place, rvalue) => self.lower_assign(place, rvalue)?,
+                StatementKind::Assign(place, rvalue) => self.lower_assign(place, rvalue),
                 StatementKind::FakeRead(..)
                 | StatementKind::StorageLive(_)
                 | StatementKind::StorageDead(_)
@@ -244,12 +245,12 @@ impl FunctionCx<'_, '_, '_> {
     }
 
     /// `place = rvalue`.
-    fn lower_assign(&mut self, place: &Place, rvalue: &Rvalue) -> Result<(), Unsupported> {
-        if let Some(dst) = self.memory_place(place)? {
+    fn lower_assign(&mut self, place: &Place, rvalue: &Rvalue) {
+        if let Some(dst) = self.memory_place(place) {
             if !dst.layout.is_zst() {
-                self.store_rvalue(&dst, rvalue)?;
+                self.store_rvalue(&dst, rvalue);
             }
-            return Ok(());
+            return;
         }
         // An operand local (the analysis gave any local written through a
         // projection a place).
@@ -263,16 +264,15 @@ impl FunctionCx<'_, '_, '_> {
                     Rvalue::Aggregate(kind, operands) => {
                         let ty = self.body.local(local).ty;
                         let ty = instance::monomorphize(self.ev, ty, self.substs);
-                        self.push_aggregate(kind, operands, ty, &layout)?;
+                        self.push_aggregate(kind, operands, ty, &layout);
                     }
-                    _ => self.push_rvalue(rvalue)?,
+                    _ => self.push_rvalue(rvalue),
                 }
                 self.set_scalars(&scalars);
             }
             LocalRef::Unused => unreachable!("an assigned local is defined"),
             LocalRef::Place(_) => unreachable!("a place in memory is found above"),
         }
-        Ok(())
     }
 
     /// Pops a value into the wasm locals of `scalars`.
@@ -283,7 +283,7 @@ impl FunctionCx<'_, '_, '_> {
     }
 
     /// Pushes the value of `rvalue`.
-    pub(super) fn push_rvalue(&mut self, rvalue: &Rvalue) -> Result<(), Unsupported> {
+    pub(super) fn push_rvalue(&mut self, rvalue: &Rvalue) {
         match rvalue {
             Rvalue::Use(operand, _) => self.push_operand(operand),
             Rvalue::BinaryOp(op, operands) => self.push_binary(*op, &operands.0, &operands.1),
