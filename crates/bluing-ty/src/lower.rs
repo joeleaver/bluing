@@ -10,7 +10,7 @@ use bluing_hir::{DefId, GenericOwner, Resolutions};
 use crate::TyCx;
 use crate::generics::{Generics, generics_of, param_index};
 use crate::ty::{
-    AdtId, FloatTy, FnSig, IntTy, Interner, Mutability, ParamIndex, Region, Ty, TyKind, UintTy,
+    Abi, AdtId, FloatTy, FnSig, IntTy, Interner, Mutability, ParamIndex, Region, Ty, TyKind, UintTy,
 };
 
 /// Where the resolutions of the paths being lowered are.
@@ -219,6 +219,7 @@ impl TyCx<'_> {
         let sig = FnSig {
             inputs_and_output: self.interner.ty_list(tys),
             is_unsafe,
+            abi: Abi::Rust,
         };
         self.interner.intern(TyKind::FnPtr(sig))
     }

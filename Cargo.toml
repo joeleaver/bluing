@@ -22,8 +22,11 @@ bluing-mir = { path = "crates/bluing-mir" }
 bluing-std = { path = "crates/bluing-std" }
 bluing-ty = { path = "crates/bluing-ty" }
 bluing-typeck = { path = "crates/bluing-typeck" }
+bluing-wasi = { path = "crates/bluing-wasi" }
 ena = "0.14.4"
 rustc-hash = "2.1.3"
+# Runs scripts (`bluing-wasi`, `blu run`) and the tests' modules.
+wasmi = { version = "=2.0.0", default-features = false, features = ["std", "validate"] }
 
 # Dependencies (above all rust-analyzer's parser, which parses the whole
 # standard library on every check) are optimized even in debug builds, so

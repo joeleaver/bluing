@@ -54,6 +54,7 @@ dependencies = [
  "bluing-std",
  "bluing-ty",
  "bluing-typeck",
+ "bluing-wasi",
  "rustc-hash 2.1.3",
  "wasmi",
  "wasmparser 0.261.0",
@@ -117,6 +118,14 @@ dependencies = [
  "ena",
  "la-arena",
  "rustc-hash 2.1.3",
+]
+
+[[package]]
+name = "bluing-wasi"
+version = "0.1.0"
+dependencies = [
+ "bluing-codegen",
+ "wasmi",
 ]
 
 [[package]]

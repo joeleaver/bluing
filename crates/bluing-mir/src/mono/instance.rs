@@ -52,8 +52,14 @@ impl Instance {
 /// Whether `id` is an intrinsic: a `std` function marked `#[lang]` and
 /// written without a body, which the compiler provides.
 pub fn is_intrinsic(ev: &Evaluator<'_, '_>, id: FnId) -> bool {
-    let function = &ev.cx.hir.functions[id];
-    function.body.is_none() && matches!(function.container, Container::Module(_))
+    ev.cx.hir.functions[id].is_intrinsic()
+}
+
+/// Whether `instance` is of a function the host provides, a wasm import
+/// (rustc's foreign items, which are not code generated locally).
+pub fn is_foreign(ev: &Evaluator<'_, '_>, instance: Instance) -> bool {
+    matches!(instance.def, InstanceDef::Item(CallableId::Fn(id))
+        if ev.cx.hir.functions[id].foreign.is_some())
 }
 
 /// The instance a call of `callable` with `substs` (fully known) runs.

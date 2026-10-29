@@ -1,0 +1,11 @@
+//! Processes: ending this one.
+
+/// Terminates the current process with `code` as its exit status.
+pub fn exit(code: i32) -> ! {
+    crate::sys::exit(code)
+}
+
+/// Terminates the process abnormally, at once.
+pub fn abort() -> ! {
+    crate::intrinsics::abort()
+}

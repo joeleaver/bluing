@@ -164,3 +164,26 @@ pub(crate) fn repr(node: &impl HasAttrs) -> Repr {
     }
     repr
 }
+
+/// The module of `#[link(wasm_import_module = "...")]` on `node`, which
+/// the syntax check validated.
+pub(crate) fn wasm_import_module(node: &impl HasAttrs) -> Option<String> {
+    node.attrs().find_map(|attr| {
+        let ast::Meta::TokenTreeMeta(meta) = attr.meta()? else {
+            return None;
+        };
+        let name = meta.path()?.as_single_name_ref()?;
+        if name.text() != "link" {
+            return None;
+        }
+        let tokens: Vec<_> = (meta.token_tree()?.syntax().children_with_tokens())
+            .filter_map(NodeOrToken::into_token)
+            .filter(|token| !token.kind().is_trivia())
+            .collect();
+        let position = tokens
+            .iter()
+            .position(|token| token.text() == "wasm_import_module")?;
+        let string = ast::String::cast(tokens.get(position + 2)?.clone())?;
+        Some(string.value().ok()?.into_owned())
+    })
+}

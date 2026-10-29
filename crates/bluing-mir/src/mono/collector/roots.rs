@@ -49,7 +49,10 @@ fn root_fn(
     reachability: &Reachability,
     id: bluing_hir::FnId,
 ) -> Option<MonoItem> {
-    let is_root = !requires_monomorphization(ev.cx, GenericOwner::Fn(id))
+    // Functions of `extern` blocks are foreign items, which rustc's root
+    // collector does not visit.
+    let is_root = ev.cx.hir.functions[id].foreign.is_none()
+        && !requires_monomorphization(ev.cx, GenericOwner::Fn(id))
         && reachability.is_reachable_non_generic(ev.cx, VisDef::Def(DefId::Fn(id)));
     // rustc's `Instance::mono`: the identity arguments, lifetimes erased
     // (a function needing no monomorphization has only lifetime

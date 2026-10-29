@@ -8,8 +8,8 @@ use bluing_hir::{Files, Hir};
 
 use crate::generics::Generics;
 use crate::ty::{
-    AdtId, CallableId, Const, FloatTy, GenericArg, InferTy, IntTy, Interner, Mutability, Region,
-    Ty, TyKind, UintTy,
+    Abi, AdtId, CallableId, Const, FloatTy, GenericArg, InferTy, IntTy, Interner, Mutability,
+    Region, Ty, TyKind, UintTy,
 };
 
 /// A type ready to print. `generics` names the generic parameters in scope;
@@ -165,6 +165,9 @@ impl fmt::Display for TyDisplay<'_> {
                 let (inputs, output) = self.interner.sig_parts(*sig);
                 if sig.is_unsafe {
                     write!(f, "unsafe ")?;
+                }
+                if sig.abi == Abi::C {
+                    write!(f, "extern \"C\" ")?;
                 }
                 write!(f, "fn(")?;
                 self.list(f, inputs)?;

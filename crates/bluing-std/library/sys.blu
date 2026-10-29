@@ -1,0 +1,15 @@
+//! What the host provides: WASI preview 1, which every Bluing host
+//! implements (DESIGN.md, "Hosts"). Only the functions code calls become
+//! the module's imports.
+
+#[link(wasm_import_module = "wasi_snapshot_preview1")]
+unsafe extern "C" {
+    /// Ends the process with exit status `rval`.
+    fn proc_exit(rval: u32) -> !;
+}
+
+/// Ends the process with exit status `code`, as wasi-libc's `exit`
+/// (which Rust's `std` calls on `wasm32-wasip1`) does.
+pub(crate) fn exit(code: i32) -> ! {
+    unsafe { proc_exit(code as u32) }
+}

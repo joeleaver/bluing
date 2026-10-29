@@ -41,17 +41,20 @@ use bluing_ty::ty::CallableId;
 use crate::abi::ValType;
 use crate::memory::{MemoryLayout, STACK_SIZE};
 use crate::wasm::instr::Instr;
-use crate::wasm::module::{Export, ExportKind, Function, Global, Module};
+use crate::wasm::module::{Export, ExportKind, Function, Global, Import, Module};
 
 pub use analyze::{LocalKind, local_kinds};
 pub use builtins::Builtin;
 
-/// The functions of the module: each collected instance's index, in the
-/// order collection found them, then the builtins code calls, in the order
+/// The functions of the module: the imports (the functions the host
+/// provides that code uses, as collection found them) first, as wasm
+/// numbers them; then each collected instance's index, in the order
+/// collection found them; then the builtins code calls, in the order
 /// first called. Intrinsics have none: they are lowered where they are
-/// called. The instances made function pointers have slots in the table,
+/// called. The functions made function pointers have slots in the table,
 /// from 1 in the order first made one: a function pointer is its slot.
 pub struct Functions {
+    pub imports: Vec<Instance>,
     pub instances: Vec<Instance>,
     indices: BTreeMap<Instance, u32>,
     builtins: Vec<Builtin>,
@@ -68,10 +71,12 @@ impl Functions {
                 _ => None,
             })
             .collect();
-        let indices = (instances.iter().enumerate())
+        let imports = mono.imports.clone();
+        let indices = (imports.iter().chain(&instances).enumerate())
             .map(|(index, &instance)| (instance, index as u32))
             .collect();
         Functions {
+            imports,
             instances,
             indices,
             builtins: Vec::new(),
@@ -92,7 +97,8 @@ impl Functions {
         position as u32 + 1
     }
 
-    /// The index of `instance`, which collection found.
+    /// The index of `instance`, which collection found (an import or a
+    /// function of the module).
     pub fn index(&self, instance: Instance) -> u32 {
         *(self.indices.get(&instance)).expect("calls are of collected instances")
     }
@@ -106,7 +112,7 @@ impl Functions {
                 self.builtins.len() - 1
             }
         };
-        (self.instances.len() + position) as u32
+        (self.imports.len() + self.instances.len() + position) as u32
     }
 
     /// Completes `module`, which has the instances' functions: the
@@ -133,6 +139,7 @@ pub fn codegen_module(
     let mut functions = Functions::of(mono);
     let mut memory = MemoryLayout::default();
     let mut module = new_module();
+    add_imports(ev, &functions, &mut module);
     for index in 0..functions.instances.len() {
         let instance = functions.instances[index];
         let function = lower_function(ev, mono, &mut functions, &mut memory, &mut module, instance);
@@ -153,6 +160,31 @@ pub fn codegen_module(
         index: 0,
     });
     module
+}
+
+/// Adds the functions the host provides to `module`'s imports, in the
+/// order `functions` numbers them: each from its block's wasm module, by
+/// its name, with the wasm signature of its C ABI.
+pub fn add_imports(ev: &mut Evaluator<'_, '_>, functions: &Functions, module: &mut Module) {
+    for &instance in &functions.imports {
+        let InstanceDef::Item(CallableId::Fn(id)) = instance.def else {
+            unreachable!("imports are functions of `extern` blocks")
+        };
+        let function = &ev.cx.hir.functions[id];
+        let foreign = function
+            .foreign
+            .as_ref()
+            .expect("an import is a foreign function");
+        let (module_name, name) = (foreign.module.clone(), function.name.as_str().to_owned());
+        let abi =
+            crate::abi::fn_abi_of_instance(ev, instance).expect("an import's scalars lay out");
+        let ty = module.type_index(abi.wasm_sig());
+        module.imports.push(Import {
+            module: module_name,
+            name,
+            ty,
+        });
+    }
 }
 
 /// Writes the global memory the code points into as `module`'s data,

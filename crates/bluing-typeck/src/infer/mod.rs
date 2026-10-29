@@ -319,7 +319,9 @@ impl InferCtxt {
                 let (xs, ys) = (interner.tys(xs).to_vec(), interner.tys(ys).to_vec());
                 self.unify_lists(interner, &xs, &ys)
             }
-            (TyKind::FnPtr(x), TyKind::FnPtr(y)) if x.is_unsafe == y.is_unsafe => {
+            (TyKind::FnPtr(x), TyKind::FnPtr(y))
+                if x.is_unsafe == y.is_unsafe && x.abi == y.abi =>
+            {
                 let xs = interner.tys(x.inputs_and_output).to_vec();
                 let ys = interner.tys(y.inputs_and_output).to_vec();
                 self.unify_lists(interner, &xs, &ys)

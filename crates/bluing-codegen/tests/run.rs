@@ -2,9 +2,10 @@
 //! give. Each program in `tests/run` has lines `// run: f(1, true)`
 //! naming an exported function and its arguments (literals of its
 //! parameters' types, integers in decimal or `0x` hexadecimal). Bluing's module exports the function by its path;
-//! rustc compiles the same file as a `cdylib` for wasm32 with a generated
-//! `#[no_mangle]` wrapper that calls it. Both run on `wasmi`, and the
-//! results (or traps) must agree.
+//! rustc compiles the same file as a `cdylib` for `wasm32-wasip1` with a
+//! generated `#[no_mangle]` wrapper that calls it. Both run on `wasmi`
+//! with the WASI host (`bluing-wasi`), and the results, traps or exit
+//! statuses (`std::process::exit`) must agree.
 //!
 //! The two modules' ABIs agree only for scalars (rustc returns a pair or
 //! a 128-bit integer through a pointer, Bluing a pair as two results), so
@@ -28,6 +29,7 @@ use bluing_codegen::lower::{codegen_module, exported_functions};
 use bluing_mir::mono::Reachability;
 use bluing_mir::mono::collector::collect;
 use bluing_mir::mono::instance::InstanceDef;
+use bluing_wasi::Wasi;
 use wasmi::{Config, Engine, F32, F64, Linker, Module, Store, TrapCode, Val};
 
 /// How much a call may run: far more than any program here needs.
@@ -263,7 +265,7 @@ fn compile_with_rustc(name: &str, source: &str) -> Vec<u8> {
     fs::write(&source_path, source).expect("write the source");
     let output = Command::new("rustc")
         .args(["--edition", "2024", "--crate-type", "cdylib"])
-        .args(["--target", "wasm32-unknown-unknown", "-C", "panic=abort"])
+        .args(["--target", "wasm32-wasip1", "-C", "panic=abort"])
         .arg("-o")
         .arg(&output_path)
         .arg(&source_path)
@@ -278,7 +280,7 @@ fn compile_with_rustc(name: &str, source: &str) -> Vec<u8> {
 }
 
 /// What `run` gives on `module` (Bluing's if `bluing`): its result as
-/// Rust writes it, or the trap.
+/// Rust writes it, the trap, or the exit status.
 fn run_on(module: &[u8], run: &Run, signature: &Signature, bluing: bool) -> String {
     let Some(parts) = parts_of(&signature.result) else {
         let export = if bluing {
@@ -325,7 +327,7 @@ fn run_on(module: &[u8], run: &Run, signature: &Signature, bluing: bool) -> Stri
 }
 
 /// Calls `export` of `module` with `args`, of types `params`, giving its
-/// wasm results, or the trap.
+/// wasm results, or the trap or exit status.
 fn call(
     module: &[u8],
     export: &str,
@@ -337,9 +339,11 @@ fn call(
     config.consume_fuel(true);
     let engine = Engine::new(&config);
     let module = Module::new(&engine, module).expect("the module is valid");
-    let mut store = Store::new(&engine, ());
+    let mut store = Store::new(&engine, Wasi::capture());
     store.set_fuel(FUEL).expect("fuel is on");
-    let instance = Linker::<()>::new(&engine)
+    let mut linker = Linker::<Wasi>::new(&engine);
+    bluing_wasi::add_to_linker(&mut linker, |wasi| wasi).expect("WASI is defined once");
+    let instance = linker
         .instantiate_and_start(&mut store, &module)
         .expect("the module instantiates");
     let func =
@@ -356,7 +360,10 @@ fn call(
             // never ends.
             Some(TrapCode::OutOfFuel) => panic!("`{export}` runs out of fuel"),
             Some(code) => Err(format!("a trap ({code})")),
-            None => panic!("`{export}` fails: {error}"),
+            None => match bluing_wasi::exit_status(&error) {
+                Some(status) => Err(format!("exit {status}")),
+                None => panic!("`{export}` fails: {error}"),
+            },
         },
     }
 }

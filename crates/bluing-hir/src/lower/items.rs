@@ -8,8 +8,8 @@ use bluing_syntax::ra_ap_syntax::{
 
 use super::{Collector, ModCtx, VisRule, range_of};
 use crate::hir::{
-    Container, Enum, Field, Fields, Function, InFile, Loc, Param, RawVisibility, SelfParam,
-    SelfParamKind, Struct, Variant,
+    Container, Enum, Field, Fields, ForeignFn, Function, InFile, Loc, Param, RawVisibility,
+    SelfParam, SelfParamKind, Struct, Variant,
 };
 use crate::{DefId, EnumId, FnId, Name, StructId};
 
@@ -178,16 +178,19 @@ impl Collector<'_> {
     }
 
     pub(super) fn module_fn(&mut self, ctx: &ModCtx<'_>, it: &ast::Fn) -> Option<FnId> {
-        self.function(ctx, it, Container::Module(ctx.module), VisRule::Allowed)
+        let container = Container::Module(ctx.module);
+        self.function(ctx, it, container, VisRule::Allowed, None)
     }
 
-    /// Lowers a function in any container.
+    /// Lowers a function in any container; `foreign` for one of an
+    /// `extern` block.
     pub(super) fn function(
         &mut self,
         ctx: &ModCtx<'_>,
         it: &ast::Fn,
         container: Container,
         vis_rule: VisRule,
+        foreign: Option<ForeignFn>,
     ) -> Option<FnId> {
         let name = it.name()?;
         let file = ctx.file;
@@ -223,7 +226,7 @@ impl Collector<'_> {
         // intrinsic: the compiler provides it.
         let is_intrinsic = ctx.library && !super::attrs::lang(it).is_empty();
         match (&body, container) {
-            (None, Container::Module(_)) if !is_intrinsic => {
+            (None, Container::Module(_)) if !is_intrinsic && foreign.is_none() => {
                 let message = "free function without a body";
                 self.error(file, range_of(&name), Code::Syntax, message);
             }
@@ -250,12 +253,16 @@ impl Collector<'_> {
             ret,
             is_const: it.const_token().is_some(),
             is_async: it.async_token().is_some(),
-            is_unsafe: it.unsafe_token().is_some(),
+            // In an `unsafe extern` block (the only kind there is in
+            // the 2024 edition), a function is unsafe unless marked `safe`.
+            is_unsafe: it.unsafe_token().is_some()
+                || (foreign.is_some() && it.safe_token().is_none()),
             inline: super::attrs::inline(it),
             body: body.map(|body| InFile {
                 file,
                 value: AstPtr::new(&body),
             }),
+            foreign,
         });
         self.library_attrs(ctx, it, Some(DefId::Fn(id)));
         Some(id)

@@ -78,6 +78,7 @@ pub fn fold_sig<F: TyFolder + ?Sized>(folder: &mut F, sig: FnSig) -> FnSig {
     FnSig {
         inputs_and_output: folder.interner().ty_list(tys),
         is_unsafe: sig.is_unsafe,
+        abi: sig.abi,
     }
 }
 

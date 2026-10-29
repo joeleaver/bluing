@@ -38,8 +38,13 @@ pointers) and step 5 (lowering memory and aggregates, six commits:
 the frame and places, arguments by pointer and copies, aggregates and
 enums, global memory, arrays and slices, and the driver) are done: part 4
 is complete. `bluing::check` generates the module of a crate without
-errors (`Checked::module`) and `blu build` writes it. **Next is part 5,
-running scripts** (DESIGN.md, "Milestone 4"; propose its split first). What is not supported yet is listed in
+errors (`Checked::module`) and `blu build` writes it. **Part 5, running
+scripts, is next** (DESIGN.md, "Milestone 4", part 5, split into three
+commits on 2026-10-29): a script is a WASI preview 1 command, rustc's
+`wasm32-wasip1` output is the oracle for runs, and `bluing-wasi` hosts
+modules on wasmi. Commit 5.1 (host imports, `bluing-wasi`,
+`std::process::{exit, abort}`) is done; 5.2 (binary crates, `main`,
+`_start`) is next. What is not supported yet is listed in
 DESIGN.md and pinned by `subset_*` fixtures. Lints are diagnostics with a `bluing_base::lint::Lint`, whose levels
 `bluing_hir::lint` applies last ("Lints and attributes" in DESIGN.md);
 attribute checks are `bluing-syntax/src/attrs/`. The trait solver is `crates/bluing-typeck/src/traits/`; operators
@@ -198,7 +203,8 @@ generate impl source in
 
 ### Lowering (step 4)
 
-- `bluing-codegen/src/lower/`: `mod.rs` (the module, `Functions`,
+- `bluing-codegen/src/lower/`: `mod.rs` (the module, `Functions` with
+  the imports first,
   exports), `analyze.rs` (which locals are wasm locals:
   rustc's `analyze.rs` without the SSA rule, see DESIGN.md),
   `function.rs` (locals, the walk over the stackifier's items,
@@ -258,7 +264,8 @@ generate impl source in
   take references, so they wait for step 5: write comparisons out.
 - `tests/run.rs` is the harness: `// run: f(args)` lines in
   `tests/run/*.blu`, run on Bluing's module and rustc's (`rustc` on the
-  path) under `wasmi` (`portable-dispatch`: its tail-call dispatch grows
+  path, `--target wasm32-wasip1`) under `wasmi` with `bluing-wasi`'s
+  WASI functions (a run may also end by `std::process::exit`) (`portable-dispatch`: its tail-call dispatch grows
   the native stack in unoptimized builds). Only scalars cross the
   boundary, but a 128-bit or tuple result is given part by part by
   wrappers added to both modules; floats compare by bits, all NaNs

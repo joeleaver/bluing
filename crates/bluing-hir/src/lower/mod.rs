@@ -4,6 +4,7 @@
 mod assoc;
 mod attrs;
 mod derive;
+mod foreign;
 mod items;
 mod types;
 mod use_tree;
@@ -39,6 +40,7 @@ const LANG_ITEMS: &[&str] = &[
     "Some",
     "None",
     "panic",
+    "abort",
     "add",
     "sub",
     "mul",
@@ -251,10 +253,15 @@ impl Collector<'_> {
                     }
                     None
                 }
-                // Already rejected by the subset check.
-                ast::Item::ExternBlock(_) | ast::Item::MacroRules(_) | ast::Item::AsmExpr(_) => {
+                // Outside library mode, rejected by the subset check.
+                ast::Item::ExternBlock(block) => {
+                    if ctx.library {
+                        self.extern_block(ctx, block);
+                    }
                     None
                 }
+                // Already rejected by the subset check.
+                ast::Item::MacroRules(_) | ast::Item::AsmExpr(_) => None,
             };
             if let Some(lowered) = lowered {
                 self.hir.modules[ctx.module].items.push(lowered);

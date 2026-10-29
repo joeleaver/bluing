@@ -119,6 +119,7 @@ impl FnCtxt<'_, '_> {
             }
             (TyKind::FnPtr(x), TyKind::FnPtr(y))
                 if x.is_unsafe == y.is_unsafe
+                    && x.abi == y.abi
                     && self.cx.interner.tys(x.inputs_and_output).len()
                         == self.cx.interner.tys(y.inputs_and_output).len() =>
             {
@@ -340,6 +341,7 @@ impl FnCtxt<'_, '_> {
             }
             (TyKind::FnPtr(x), TyKind::FnPtr(y))
                 if x.is_unsafe == y.is_unsafe
+                    && x.abi == y.abi
                     && !has_bound_regions(self, x)
                     && !has_bound_regions(self, y)
                     && self.cx.interner.tys(x.inputs_and_output).len()

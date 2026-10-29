@@ -45,6 +45,16 @@ pub(super) fn check(name: &str, meta: &ast::Meta, range: TextRange, sink: &mut S
             }
         }
         ("deprecated", ast::Meta::TokenTreeMeta(list)) => check_deprecated(list, range, sink),
+        // `std`'s only form: `link(wasm_import_module = "...")`.
+        ("link", ast::Meta::TokenTreeMeta(list)) => {
+            let valid = matches!(list_items(list).as_slice(), [item] if matches!(item.as_slice(),
+                [key, eq, value] if key.as_token().is_some_and(|key| key.text() == "wasm_import_module")
+                    && eq.kind() == SyntaxKind::EQ
+                    && value.kind() == SyntaxKind::STRING));
+            if !valid {
+                malformed(sink);
+            }
+        }
         ("doc", ast::Meta::TokenTreeMeta(list)) => check_doc(list, range, sink),
         _ => {}
     }

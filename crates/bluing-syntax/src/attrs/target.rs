@@ -41,6 +41,8 @@ pub(super) enum Target {
     ConstParam,
     ExprField,
     PatField,
+    /// An `extern` block (library mode only).
+    ForeignMod,
     /// Anything else, which rustc's parser does not allow attributes on.
     Other,
 }
@@ -109,6 +111,7 @@ fn owner_target(owner: &SyntaxNode) -> Target {
         SyntaxKind::STATIC => Target::Static,
         SyntaxKind::MODULE | SyntaxKind::SOURCE_FILE => Target::Mod,
         SyntaxKind::USE => Target::Use,
+        SyntaxKind::EXTERN_BLOCK => Target::ForeignMod,
         SyntaxKind::LET_STMT => Target::Let,
         SyntaxKind::EXPR_STMT => Target::Expr,
         SyntaxKind::MATCH_ARM => Target::Arm,
@@ -197,6 +200,7 @@ pub(super) fn accepts(name: &str, target: Target) -> bool {
                 | PatField
         ),
         "repr" => matches!(target, Struct | Enum | Union),
+        "link" => target == ForeignMod,
         _ => true,
     }
 }
@@ -224,6 +228,7 @@ pub(super) fn describe(target: Target) -> &'static str {
         TypeAlias => "type aliases",
         Mod => "modules",
         Use => "use statements",
+        ForeignMod => "foreign modules",
         Let => "statements",
         Expr | UnstableExpr => "expressions",
         Arm => "match arms",

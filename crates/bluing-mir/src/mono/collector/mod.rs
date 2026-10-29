@@ -52,6 +52,9 @@ pub struct MonoItems {
     /// The bodies of the constructors among them, generic over their
     /// types' parameters.
     pub ctors: BTreeMap<CallableId, Rc<Body>>,
+    /// The functions the host provides that code uses, in the order first
+    /// found: the module's imports. (rustc leaves them to the linker.)
+    pub imports: Vec<Instance>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -72,6 +75,7 @@ pub fn collect(ev: &mut Evaluator<'_, '_>, crates: &[(CrateId, &Reachability)]) 
         recursion_depths: BTreeMap::new(),
         shims: BTreeMap::new(),
         ctors: BTreeMap::new(),
+        imports: Vec::new(),
         diagnostics: Vec::new(),
         fatal: false,
     };
@@ -89,6 +93,7 @@ pub fn collect(ev: &mut Evaluator<'_, '_>, crates: &[(CrateId, &Reachability)]) 
         items: collector.visited,
         shims: collector.shims,
         ctors: collector.ctors,
+        imports: collector.imports,
         diagnostics: collector.diagnostics,
     }
 }
@@ -102,21 +107,36 @@ struct Collector {
     recursion_depths: BTreeMap<InstanceDef, usize>,
     shims: BTreeMap<Ty, Rc<Body>>,
     ctors: BTreeMap<CallableId, Rc<Body>>,
+    imports: Vec<Instance>,
     diagnostics: Vec<Diagnostic>,
     /// The recursion limit was reached: rustc stops there.
     fatal: bool,
 }
 
-/// Items found, each with where it was first found.
+/// Items found, each with where it was first found, and the functions
+/// the host provides among the functions used.
 #[derive(Default)]
 struct Found {
     items: Vec<(MonoItem, Span)>,
+    foreign: Vec<Instance>,
 }
 
 impl Found {
     fn push(&mut self, item: MonoItem, span: Span) {
         if !self.items.iter().any(|(other, _)| *other == item) {
             self.items.push((item, span));
+        }
+    }
+
+    /// A function used: an item, or an import if the host provides it
+    /// (rustc's `should_codegen_locally`).
+    fn push_fn(&mut self, ev: &Evaluator<'_, '_>, instance: Instance, span: Span) {
+        if instance::is_foreign(ev, instance) {
+            if !self.foreign.contains(&instance) {
+                self.foreign.push(instance);
+            }
+        } else {
+            self.push(MonoItem::Fn(instance), span);
         }
     }
 }
@@ -158,6 +178,11 @@ impl Collector {
         }
         if mode == Mode::Used {
             used.items.retain(|(item, _)| self.visited.insert(*item));
+            for instance in used.foreign.drain(..) {
+                if !self.imports.contains(&instance) {
+                    self.imports.push(instance);
+                }
+            }
         }
         mentioned
             .items
@@ -333,7 +358,7 @@ impl Collector {
                     assert!(is_direct_call, "an intrinsic made a function pointer");
                 }
                 InstanceDef::Item(_) | InstanceDef::CloneShim(..) => {
-                    output.push(MonoItem::Fn(instance), span)
+                    output.push_fn(ev, instance, span)
                 }
             },
             Err(NotSupported(message)) => self.not_supported(span, message),
@@ -416,7 +441,7 @@ impl Collector {
             }
             Some(&GlobalAlloc::Function { callable, substs }) => {
                 match instance::resolve(ev, callable, substs) {
-                    Ok(instance) => output.push(MonoItem::Fn(instance), span),
+                    Ok(instance) => output.push_fn(ev, instance, span),
                     Err(NotSupported(message)) => self.not_supported(span, message),
                 }
             }

@@ -1,15 +1,16 @@
 //! How functions take their arguments and give their results, as rustc's
-//! `fn_abi_of_instance` decides for the Rust ABI on wasm32
+//! `fn_abi_of_instance` decides on wasm32 for the Rust ABI
 //! (`rustc_ty_utils/src/abi.rs`, `rustc_target/src/callconv/mod.rs`'s
-//! `adjust_for_rust_abi`), and the wasm signature that makes (Bluing's
-//! own: rustc leaves it to LLVM).
+//! `adjust_for_rust_abi`) and for the C ABI of the functions `std`
+//! imports (`callconv/wasm.rs`), and the wasm signature that makes
+//! (Bluing's own: rustc leaves it to LLVM).
 
 use std::rc::Rc;
 
 use bluing_mir::interpret::Evaluator;
 use bluing_mir::mono::instance::{self, Instance, InstanceDef};
 use bluing_ty::layout::{BackendRepr, Integer, Layout, LayoutError, Primitive, Scalar};
-use bluing_ty::ty::{FloatTy, FnSig, Mutability, Region, Ty, TyKind};
+use bluing_ty::ty::{Abi, CallableId, FloatTy, FnSig, Mutability, Region, Ty, TyKind};
 
 /// How one argument or the result is passed (rustc's `PassMode`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,7 +68,11 @@ pub fn fn_abi_of_instance(
     let inputs: Vec<Ty> = (inputs.into_iter())
         .map(|ty| instance::monomorphize(ev, ty, instance.substs))
         .collect();
-    fn_abi_of_sig(ev, &inputs, output)
+    let abi = match instance.def {
+        InstanceDef::Item(CallableId::Fn(id)) => ev.cx.items.fn_sigs[id].abi,
+        _ => Abi::Rust,
+    };
+    fn_abi_of_sig(ev, &inputs, output, abi)
 }
 
 /// The ABI of calls through a function pointer of signature `sig`, whose
@@ -76,15 +81,16 @@ pub fn fn_abi_of_instance(
 pub fn fn_abi_of_fn_ptr(ev: &mut Evaluator<'_, '_>, sig: FnSig) -> Result<FnAbi, LayoutError> {
     let (inputs, output) = ev.cx.interner.sig_parts(sig);
     let inputs = inputs.to_vec();
-    fn_abi_of_sig(ev, &inputs, output)
+    fn_abi_of_sig(ev, &inputs, output, sig.abi)
 }
 
 /// The ABI of a signature's monomorphic types: laid out, then adjusted
-/// for the Rust ABI.
+/// for its calling convention.
 fn fn_abi_of_sig(
     ev: &mut Evaluator<'_, '_>,
     inputs: &[Ty],
     output: Ty,
+    abi: Abi,
 ) -> Result<FnAbi, LayoutError> {
     // The result first, as rustc lays them out.
     let ret = arg_of(ev, output)?;
@@ -92,7 +98,10 @@ fn fn_abi_of_sig(
         .map(|&ty| arg_of(ev, ty))
         .collect::<Result<_, _>>()?;
     let mut fn_abi = FnAbi { args, ret };
-    adjust_for_rust_abi(&mut fn_abi);
+    match abi {
+        Abi::Rust => adjust_for_rust_abi(&mut fn_abi),
+        Abi::C => compute_c_abi_info(&mut fn_abi),
+    }
     Ok(fn_abi)
 }
 
@@ -149,6 +158,28 @@ fn adjust_for_rust_abi(fn_abi: &mut FnAbi) {
                     size: arg.layout.size,
                 };
             }
+        }
+    }
+}
+
+/// rustc's wasm `compute_abi_info` (`callconv/wasm.rs`), for the types
+/// the functions `std` imports have (collecting signatures allows only
+/// scalars, `()` and `!`, as WASI's functions have): zero-sized ones are
+/// ignored, integers are extended to 32 bits (as Bluing keeps narrow ones
+/// anyway), and a 128-bit integer result goes through a return pointer.
+/// Aggregates, which the C ABI passes by pointer unless they wrap one
+/// scalar, wait for an import that needs them.
+fn compute_c_abi_info(fn_abi: &mut FnAbi) {
+    let args = fn_abi.args.iter_mut().map(|arg| (false, arg));
+    for (is_return, arg) in args.chain(std::iter::once((true, &mut fn_abi.ret))) {
+        if arg.mode == PassMode::Ignore {
+            continue;
+        }
+        let BackendRepr::Scalar(scalar) = arg.layout.backend_repr else {
+            unreachable!("imports take and give scalars")
+        };
+        if is_return && matches!(scalar.primitive(), Primitive::Int(Integer::I128, _)) {
+            arg.mode = PassMode::Indirect;
         }
     }
 }

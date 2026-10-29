@@ -125,3 +125,52 @@ fn diagnostics_are_in_source_order() {
         [Code::MacroRules, Code::Unsafe, Code::Ffi]
     );
 }
+
+/// `std` imports functions with `unsafe extern "C"` blocks, which only
+/// library mode allows; scripts keep the FFI error.
+#[test]
+fn import_blocks_require_library_mode() {
+    let library = Options {
+        library: true,
+        ..Options::default()
+    };
+    let block = r#"
+        #[link(wasm_import_module = "wasi_snapshot_preview1")]
+        unsafe extern "C" { fn proc_exit(rval: u32) -> !; safe fn get() -> u8; }
+    "#;
+    assert_eq!(codes(block, &library), []);
+    let allow_unsafe = Options {
+        allow_unsafe: true,
+        ..Options::default()
+    };
+    assert_eq!(codes(block, &allow_unsafe), [Code::Attribute, Code::Ffi]);
+    // Only `unsafe extern "C"` blocks of functions without generics or
+    // bodies, and only `#[link(wasm_import_module = "...")]`.
+    assert_eq!(codes(r#"extern "C" { fn f(); }"#, &library), [Code::Ffi]);
+    assert_eq!(
+        codes(r#"unsafe extern "Rust" { fn f(); }"#, &library),
+        [Code::Ffi]
+    );
+    assert_eq!(
+        codes(r#"unsafe extern "C" { static X: u8; }"#, &library),
+        [Code::Ffi]
+    );
+    assert_eq!(
+        codes(r#"unsafe extern "C" { fn f<T>(); }"#, &library),
+        [Code::Ffi]
+    );
+    assert_eq!(
+        codes(
+            r#"#[link(name = "c")] unsafe extern "C" { fn f(); }"#,
+            &library
+        ),
+        [Code::Attribute]
+    );
+    assert_eq!(
+        codes(r#"#[link(wasm_import_module = "m")] fn f() {}"#, &library),
+        [Code::Attribute]
+    );
+    // Functions and function pointer types of other ABIs stay out.
+    assert_eq!(codes(r#"extern "C" fn f() {}"#, &library), [Code::Ffi]);
+    assert_eq!(codes(r#"type F = extern "C" fn();"#, &library), [Code::Ffi]);
+}

@@ -1,5 +1,5 @@
 //! Lowering bodies, besides running them (`run.rs`): modules' exports,
-//! builtins and table, and every function collected from the MIR test
+//! imports, builtins and table, and every function collected from the MIR test
 //! programs lowered to valid wasm. Only drop glue is not lowered yet,
 //! which no type needs before `std` has `Drop` (DESIGN.md).
 
@@ -9,6 +9,7 @@ use std::fs;
 use std::path::Path;
 
 use bluing_codegen::lower::{Functions, codegen_module, exported_functions};
+use bluing_codegen::wasm::instr::Instr;
 use bluing_codegen::wasm::module::Module;
 use bluing_mir::mono::Reachability;
 use bluing_mir::mono::collector::collect;
@@ -96,10 +97,50 @@ fn functions_made_pointers_have_one_slot_each() {
     wasmparser::validate(&module.encode()).expect("the module is valid");
     // In the order lowering reached them.
     let mut names: Vec<&str> = (module.table.iter())
-        .map(|&index| module.functions[index as usize].name.as_str())
+        .map(|&index| function_name(&module, index))
         .collect();
     names.sort();
     assert_eq!(names, ["one", "two"]);
+}
+
+/// The name of function `index` of `module`, imported or defined.
+fn function_name(module: &Module, index: u32) -> &str {
+    let index = index as usize;
+    match module.imports.get(index) {
+        Some(import) => &import.name,
+        None => &module.functions[index - module.imports.len()].name,
+    }
+}
+
+/// The functions the host provides are imported once each, if code calls
+/// them, before the module's own functions: the calls and pointers
+/// reach them by those indices.
+#[test]
+fn functions_the_host_provides_are_imports() {
+    let module = codegen("pub fn none() -> u8 { 1 }");
+    assert!(module.imports.is_empty());
+    let module = codegen(
+        "pub fn ends(code: i32) -> ! { std::process::exit(code) }
+         pub fn ends_too(code: i32) { if code == 0 { std::process::exit(1) } }",
+    );
+    wasmparser::validate(&module.encode()).expect("the module is valid");
+    let imports: Vec<(&str, &str)> = (module.imports.iter())
+        .map(|import| (import.module.as_str(), import.name.as_str()))
+        .collect();
+    assert_eq!(imports, [("wasi_snapshot_preview1", "proc_exit")]);
+    let sig = &module.types[module.imports[0].ty as usize];
+    assert_eq!(sig.params, [bluing_codegen::abi::ValType::I32]);
+    assert!(sig.results.is_empty());
+    // `std`'s `exit` calls the import, which is function 0.
+    let exit = (module.functions.iter())
+        .find(|f| f.name == "std::sys::exit")
+        .expect("`std::sys::exit` is a function");
+    assert!(exit.body.contains(&Instr::Call(0)));
+    let exports: Vec<&str> = (module.exports.iter())
+        .map(|export| function_name(&module, export.index))
+        .filter(|name| name.starts_with("end"))
+        .collect();
+    assert_eq!(exports, ["ends", "ends_too"]);
 }
 
 /// Every function collected from each program of `bluing-mir`'s tests:

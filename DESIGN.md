@@ -47,7 +47,7 @@ Consequences:
 | Generic associated types | Not yet |
 | Explicit `for<'a>` HRTBs beyond closure bounds, specialization | Out for now |
 | Threads, `Send`/`Sync`, atomics | Out |
-| FFI (`extern`), inline assembly, `repr` beyond `C`/`transparent` | Out, permanently |
+| FFI (`extern`), inline assembly, `repr` beyond `C`/`transparent` | Out, permanently (`std` imports WASI with `extern` blocks, as Rust's does) |
 | Proc macros, `build.rs`, crates.io dependencies | Out |
 
 Built-in derives (`Debug`, `Clone`, `Copy`, `PartialEq`, `Eq`, `PartialOrd`,
@@ -126,6 +126,18 @@ A native release build through rustc stays available as an option, since
 scripts are valid Rust, but the normal path on every host is compile to wasm
 and run it.
 
+**A script is a WASI preview 1 command** (decided 2026-10-29, milestone 4,
+part 5): its module exports `_start` and `memory`, as rustc's
+`wasm32-wasip1` binaries do, and imports from `wasi_snapshot_preview1`
+only the functions its `std` calls use (`proc_exit` for
+`std::process::exit`; `fd_write` when printing comes with `fmt`). WASI
+gives the process-level part of the host interface a standard shape that
+rustc's own `wasm32-wasip1` output shares, so the rustc oracle runs the
+same program on the same host and compares exit statuses and output. The
+browser host provides the few functions as JS; the native host and `blu
+run` provide them on the runtime (`bluing-wasi`). Capabilities of the
+script's own (game, editor) host API stay milestone 9's host bindings.
+
 ## Pipeline
 
 ```
@@ -157,6 +169,7 @@ source ─ parse ─ name resolution ─ type check (with region variables) ─ 
 | `bluing-typeck` | Type inference and checking of bodies |
 | `bluing-mir` | THIR, MIR and building MIR from typed bodies, constant evaluation, the analyses before code generation |
 | `bluing-codegen` | WebAssembly code generation: ABIs, linear memory, the module encoder |
+| `bluing-wasi` | The WASI preview 1 functions scripts import, on wasmi (`blu run`, tests) |
 | `bluing-std` | Bluing's standard library sources, embedded in the compiler |
 | `bluing` | The compiler driver: runs every phase on a script crate |
 | `bluing-cli` | The `blu` command |
@@ -201,7 +214,11 @@ source ─ parse ─ name resolution ─ type check (with region variables) ─ 
   `bluing-std`'s build script, until Bluing has `macro_rules!`.
 - Compiler intrinsics are `std` functions marked with `#[lang]` and written
   without a body; code generation provides them. So far: `panic`, which
-  `std` keeps private (`Ord::clamp` uses it).
+  `std` keeps private (`Ord::clamp` uses it), and `abort`
+  (`process::abort`), both `unreachable`.
+- What the host provides, `std` imports with `unsafe extern "C"` blocks
+  (library mode only; scripts cannot write `extern`): WASI preview 1's
+  functions (`sys.blu`), each a wasm import of the modules that use it.
 - Scripts trust `std`, as rustc trusts its precompiled library: checking a
   script checks the script's items, impls (with coherence against `std`'s)
   and bodies. `std` itself is checked, items and bodies, by a test.
@@ -1681,6 +1698,74 @@ In parts, each complete for what it covers:
 5. **Running scripts**: the host interface for running a script's `main`,
    and fixtures that run under both compilers and compare their output
    (part 4 already runs single functions and compares their results).
+   Decided 2026-10-29: a script is a WASI preview 1 command ("Hosts"),
+   and rustc's `wasm32-wasip1` output is the oracle for everything that
+   runs; `blu run` runs on wasmi (a regular dependency now; wasmtime comes
+   with milestone 9's desktop host). Three commits:
+   1. *(done)* **Host imports and the WASI host.** `std` declares
+      imports as Rust's `wasi` crate does, `#[link(wasm_import_module =
+      "...")] unsafe extern "C" { ... }` (without the attribute, rustc's
+      module `env`), allowed in library mode only: the syntax check
+      (`subset.rs`'s `is_std_import_block`) takes only `unsafe extern
+      "C"` blocks of functions without generics or bodies, and scripts
+      keep the FFI error. A function of such a block is a HIR `Function`
+      with `foreign` (`lower/foreign.rs`), unsafe unless marked `safe`;
+      its signature has `Abi::C` (`FnSig::abi`, which relating,
+      unification and printing respect: `unsafe extern "C" fn(u32) ->
+      !`), and collecting signatures allows only scalars, `()` and `!` in
+      it (WASI's functions have nothing else; the C ABI of aggregates
+      waits for an import that needs one). The collector does not collect
+      foreign functions (rustc's `should_codegen_locally`, and its root
+      collector skips them) but records those used as
+      `MonoItems::imports`, since Bluing has no linker; codegen numbers
+      them first (`Functions`), as wasm does, and imports each by its
+      name with the wasm signature of the C ABI (`abi.rs`'s
+      `compute_c_abi_info`, rustc's `callconv/wasm.rs` for scalars: a
+      128-bit result by a return pointer). `std` gains `process::exit`
+      (`sys::exit`: WASI's `proc_exit`, as wasi-libc's `exit`) and
+      `process::abort` (the new `abort` intrinsic, `unreachable`, as
+      rustc's on wasm). The new crate `bluing-wasi` implements on wasmi
+      the `wasi_snapshot_preview1` functions Bluing's and rustc's modules
+      import (`proc_exit` as wasmi's exit status, `fd_write` to captured
+      or inherited stdout and stderr, `environ_get` and
+      `environ_sizes_get` empty), tested on modules written with Bluing's
+      encoder; any other import fails instantiation by name.
+      `tests/run.rs` compiles rustc's side for `wasm32-wasip1` (a
+      `cdylib`, whose imports are those four) and links both modules to
+      the host, so a run's outcome is a result, a trap, or an exit status
+      (`tests/run/process.blu`; breaking `sys::exit` fails it).
+   2. **Binary crates.** `Options::crate_type` (`Bin`, `Lib`), as rustc's
+      `--crate-type`; `blu check` and `blu build` take `--crate-type` and
+      default to `bin`, as `rustc main.rs`; the fixture oracle stays `lib`,
+      and fixtures say `// options: bin`. The entry is rustc's `entry_fn`
+      (`rustc_passes/src/entry.rs`) with the resolver's `main_def` (a
+      `main` in the crate root's value namespace, imported ones too),
+      E0601 with its notes; its type is checked as `check_main_fn_ty`
+      (E0752, E0131, E0646, E0580, `Termination` with E0277). `std` gains
+      `process::{Termination, ExitCode}` (`SUCCESS`, `FAILURE`,
+      `From<u8>`; impls for `()` and `ExitCode`; `!`, `Infallible` and
+      `Result<T, E: Debug>` wait for milestone 6 and report
+      `not-yet-supported`) and `#[lang = "start"] rt::lang_start`, with
+      rustc's signature: it calls `main`, reports, and exits with the code
+      when it is not 0, which wasi-libc's `_start` does after rustc's
+      entry wrapper returns (Bluing has no libc); without the closure and
+      `dyn` rustc's uses (milestone 7), which nothing observes. An
+      executable exports nothing by path (rustc's reachable non-generics
+      are empty there); the collector adds `main` and `lang_start::<T>`
+      (`push_extra_entry_roots`); codegen writes the entry wrapper
+      (`maybe_create_entry_wrapper`) as WASI's `_start`, calling
+      `lang_start::<T>(main, 0, null, 0)`. Runs: `crates/bluing/tests/
+      scripts.rs` builds each `tests/scripts/*.blu` as a binary with both
+      compilers and runs `_start` on `bluing-wasi`; exit status, trap and
+      stdout must agree, and match the file's `// exit: N` or `// trap`
+      line. Until panic messages (they need `fmt`), rustc's stderr is not
+      compared and Bluing's must be empty.
+   3. **`blu run`**: `blu run [--allow-unsafe] [--crate-type bin] <main.blu>`
+      builds the binary and runs `_start` on `bluing-wasi` with the real
+      stdout and stderr: the script's exit status is `blu`'s; a trap is
+      reported by its kind (`unreachable` as a panic or abort) with
+      status 134, as `wasmtime` and a native `panic=abort` program
+      (SIGABRT) give. CLI tests.
 
 ## Testing
 

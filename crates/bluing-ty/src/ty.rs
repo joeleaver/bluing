@@ -143,6 +143,16 @@ pub struct AliasTy {
 pub struct FnSig {
     pub inputs_and_output: TyList,
     pub is_unsafe: bool,
+    pub abi: Abi,
+}
+
+/// A function's calling convention (rustc's `ExternAbi`): Rust's, or C's
+/// for the functions `std` imports from the host (`extern "C"` blocks).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Abi {
+    #[default]
+    Rust,
+    C,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

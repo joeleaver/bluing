@@ -4,7 +4,7 @@ use bluing_base::Code;
 use bluing_base::lint::Lint;
 use ra_ap_syntax::{
     AstNode, NodeOrToken, SyntaxKind, SyntaxNode, SyntaxToken,
-    ast::{self, HasName},
+    ast::{self, HasGenericParams, HasName},
 };
 
 use crate::{Sink, attrs};
@@ -109,6 +109,41 @@ fn param_pattern(pat: &ast::Pat) -> ParamPattern {
     }
 }
 
+/// Whether `abi` is that of an `extern` block, which library mode allows
+/// for the functions `std` imports from the host: `unsafe extern "C"`
+/// blocks of functions (collecting signatures checks their types).
+/// Reports what else such a block has.
+fn is_std_import_block(abi: &ast::Abi, sink: &mut Sink<'_>) -> bool {
+    let Some(block) = abi.syntax().parent().and_then(ast::ExternBlock::cast) else {
+        return false;
+    };
+    let is_c = abi
+        .abi_string()
+        .and_then(|string| string.value().ok().map(|value| value == "C"))
+        .unwrap_or(false);
+    if !is_c || block.unsafe_token().is_none() {
+        let message = "`std` imports functions with `unsafe extern \"C\"` blocks only";
+        sink.error(abi.syntax().text_range(), Code::Ffi, message);
+        return true;
+    }
+    for item in block
+        .extern_item_list()
+        .into_iter()
+        .flat_map(|list| list.extern_items())
+    {
+        let ast::ExternItem::Fn(function) = item else {
+            let message = "`std` imports only functions";
+            sink.error(item.syntax().text_range(), Code::Ffi, message);
+            continue;
+        };
+        if function.generic_param_list().is_some() || function.body().is_some() {
+            let message = "an imported function has no generics and no body";
+            sink.error(function.syntax().text_range(), Code::Ffi, message);
+        }
+    }
+    true
+}
+
 /// Parameters of trait methods without bodies are names: `mut name` is
 /// rustc's `patterns_in_fns_without_body` lint, other patterns an error
 /// (E0642). Other functions without bodies are syntax errors.
@@ -135,11 +170,13 @@ fn check_bodiless_params(params: Option<ast::ParamList>, sink: &mut Sink<'_>) {
 
 fn check_node(node: SyntaxNode, options: &Options, sink: &mut Sink<'_>) {
     if let Some(abi) = ast::Abi::cast(node.clone()) {
-        sink.error(
-            abi.syntax().text_range(),
-            Code::Ffi,
-            "foreign function interfaces (`extern`) are not supported in Bluing",
-        );
+        if !(options.library && is_std_import_block(&abi, sink)) {
+            sink.error(
+                abi.syntax().text_range(),
+                Code::Ffi,
+                "foreign function interfaces (`extern`) are not supported in Bluing",
+            );
+        }
     } else if let Some(rules) = ast::MacroRules::cast(node.clone()) {
         let range = rules.name().map_or(rules.syntax().text_range(), |name| {
             name.syntax().text_range()

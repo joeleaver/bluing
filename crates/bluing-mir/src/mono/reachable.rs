@@ -92,9 +92,8 @@ pub fn cross_crate_inlinable(cx: &TyCx<'_>, def: VisDef) -> bool {
         VisDef::Ctor(_) => true,
         VisDef::Def(DefId::Fn(id)) => {
             let function = &cx.hir.functions[id];
-            let is_intrinsic =
-                function.body.is_none() && matches!(function.container, Container::Module(_));
-            is_intrinsic || matches!(function.inline, InlineAttr::Hint | InlineAttr::Always)
+            function.is_intrinsic()
+                || matches!(function.inline, InlineAttr::Hint | InlineAttr::Always)
         }
         _ => false,
     }

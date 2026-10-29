@@ -154,6 +154,8 @@ fn check_meta(
         "lang" if options.library => &[Shape::KeyValue],
         // rustc's stability attribute, for items scripts may not name.
         "unstable" if options.library => &[Shape::List],
+        // The wasm module `std`'s imports come from.
+        "link" if options.library => &[Shape::List],
         "path" => {
             return sink.error(
                 range,

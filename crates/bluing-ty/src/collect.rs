@@ -11,7 +11,7 @@ use la_arena::ArenaMap;
 use crate::TyCx;
 use crate::generics::generics_of;
 use crate::lower::{LowerCtx, PathSource, Placeholder, RegionMode, single_region};
-use crate::ty::{AdtId, FnSig, GenericArg, Mutability, ParamIndex, Ty, TyKind};
+use crate::ty::{Abi, AdtId, FnSig, GenericArg, Mutability, ParamIndex, Ty, TyKind};
 
 /// The types in every item's signature.
 #[derive(Debug, Default)]
@@ -169,11 +169,38 @@ impl TyCx<'_> {
         cx.regions = RegionMode::FnOutput(elided);
         let output = self.lower_ret_ty(&mut cx, f.ret.as_ref());
         tys.push(output);
+        if f.foreign.is_some() && !tys.iter().all(|&ty| self.is_import_scalar(ty)) {
+            // WASI's functions take and give scalars; the C ABI of
+            // aggregates waits for an import that needs it.
+            let message = "an imported function takes and gives only integers, floats, \
+                           `bool`, `char`, raw pointers, `()` or `!`";
+            self.error(f.loc.file, f.loc.range, Code::Ffi, message);
+        }
         let sig = FnSig {
             inputs_and_output: self.interner.ty_list(tys),
             is_unsafe: f.is_unsafe,
+            abi: if f.foreign.is_some() {
+                Abi::C
+            } else {
+                Abi::Rust
+            },
         };
         self.items.fn_sigs.insert(id, sig);
+    }
+
+    /// Whether `ty` is a type a function `std` imports may take or give.
+    fn is_import_scalar(&self, ty: Ty) -> bool {
+        match self.interner.kind(ty) {
+            TyKind::Bool
+            | TyKind::Char
+            | TyKind::Int(_)
+            | TyKind::Uint(_)
+            | TyKind::Float(_)
+            | TyKind::RawPtr(..)
+            | TyKind::Never => true,
+            TyKind::Tuple(tys) => self.interner.tys(*tys).is_empty(),
+            _ => false,
+        }
     }
 
     fn collect_value_ty(

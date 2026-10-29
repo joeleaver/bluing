@@ -189,6 +189,27 @@ pub struct Function {
     /// The first well-formed `#[inline]` attribute, which rustc keeps.
     pub inline: InlineAttr,
     pub body: Option<InFile<AstPtr<ast::BlockExpr>>>,
+    /// For a function of an `extern "C"` block (`std`'s only), what the
+    /// host provides it as.
+    pub foreign: Option<ForeignFn>,
+}
+
+impl Function {
+    /// Whether this is an intrinsic: a `std` function marked `#[lang]`
+    /// and written without a body, which the compiler provides.
+    pub fn is_intrinsic(&self) -> bool {
+        self.body.is_none()
+            && self.foreign.is_none()
+            && matches!(self.container, Container::Module(_))
+    }
+}
+
+/// A function the host provides: a wasm import, from the module its
+/// block's `#[link(wasm_import_module = "...")]` names (rustc's default
+/// is `env`), by the function's name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForeignFn {
+    pub module: String,
 }
 
 /// What `#[inline]` asks of a function.

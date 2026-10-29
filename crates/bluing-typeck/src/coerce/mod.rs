@@ -13,7 +13,7 @@ mod unsize;
 
 use bluing_base::{Code, TextRange};
 use bluing_hir::body::ExprId;
-use bluing_ty::ty::{CallableId, FnSig, InferTy, Mutability, Ty, TyKind};
+use bluing_ty::ty::{Abi, CallableId, FnSig, InferTy, Mutability, Ty, TyKind};
 
 pub use many::CoerceMany;
 
@@ -338,13 +338,17 @@ impl FnCtxt<'_, '_> {
     ) -> FnSig {
         let (mut tys, output) = self.callable_sig(callable, substs, range);
         tys.push(output);
-        let is_unsafe = match callable {
-            CallableId::Fn(id) => self.cx.items.fn_sigs[id].is_unsafe,
-            CallableId::StructCtor(_) | CallableId::VariantCtor(_) => false,
+        let (is_unsafe, abi) = match callable {
+            CallableId::Fn(id) => {
+                let sig = self.cx.items.fn_sigs[id];
+                (sig.is_unsafe, sig.abi)
+            }
+            CallableId::StructCtor(_) | CallableId::VariantCtor(_) => (false, Abi::Rust),
         };
         FnSig {
             inputs_and_output: self.cx.interner.ty_list(tys),
             is_unsafe,
+            abi,
         }
     }
 

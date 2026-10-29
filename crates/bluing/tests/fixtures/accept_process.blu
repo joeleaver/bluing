@@ -1,0 +1,19 @@
+// bluing: ok
+// rustc: ok
+// `std::process::exit` and `abort` end the program: they diverge, so they
+// coerce to any type and make what follows unreachable, and they are
+// ordinary safe functions, also as pointers.
+pub fn exit_with(code: i32) -> u8 {
+    if code > 0 {
+        std::process::exit(code)
+    } else {
+        1
+    }
+}
+pub fn abort_unless(ok: bool) -> u8 {
+    let value: u8 = if ok { 2 } else { std::process::abort() };
+    value
+}
+pub fn pointers() -> (fn(i32) -> !, fn() -> !) {
+    (std::process::exit, std::process::abort)
+}

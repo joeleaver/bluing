@@ -114,7 +114,7 @@ impl Collector<'_> {
             let lowered = match &item {
                 ast::AssocItem::Fn(it) => {
                     self.check_const_assoc_fn(ctx, it, container);
-                    self.function(ctx, it, container, vis_rule)
+                    self.function(ctx, it, container, vis_rule, None)
                         .map(AssocItem::Fn)
                 }
                 ast::AssocItem::Const(it) => self

@@ -45,12 +45,15 @@ impl FunctionCx<'_, '_, '_> {
             unreachable!("collection resolved the calls of the code it collected")
         };
         if let InstanceDef::Intrinsic(id) = callee.def {
-            // `std`'s one intrinsic is `panic`, which cannot return: what
-            // follows is `unreachable`.
-            assert_eq!(
-                self.ev.cx.hir.lang_items.get(&Name::new("panic")),
-                Some(&DefId::Fn(id)),
-                "`panic` is the only intrinsic"
+            // `std`'s intrinsics are `panic` and `abort`, which cannot
+            // return: what follows is `unreachable`, as rustc's `abort` is
+            // on wasm, and a panic under `panic=abort` ends there too.
+            let lang_items = &self.ev.cx.hir.lang_items;
+            assert!(
+                ["panic", "abort"]
+                    .iter()
+                    .any(|name| lang_items.get(&Name::new(name)) == Some(&DefId::Fn(id))),
+                "`panic` and `abort` are the only intrinsics"
             );
             return;
         }
