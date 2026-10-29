@@ -264,7 +264,10 @@ impl Builder<'_, '_> {
 
     /// Records that the operands moved locals into a call, so the normal
     /// way out of the innermost scope does not drop them again.
-    pub(super) fn record_operands_moved(&mut self, operands: &[Operand]) {
+    pub(super) fn record_operands_moved<'o>(
+        &mut self,
+        operands: impl IntoIterator<Item = &'o Operand>,
+    ) {
         let scope = self
             .scopes
             .scopes

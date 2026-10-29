@@ -155,7 +155,7 @@ pub trait Visitor {
             } => {
                 self.visit_operand(func, location);
                 for arg in args {
-                    self.visit_operand(arg, location);
+                    self.visit_operand(&arg.node, location);
                 }
                 let context = PlaceContext::MutatingUse(MutatingUseContext::Call);
                 self.visit_place(destination, context, location);
@@ -378,7 +378,7 @@ pub fn places_in_terminator_mut(terminator: &mut TerminatorKind, f: &mut impl Fn
         } => {
             places_in_operand_mut(func, f);
             for arg in args {
-                places_in_operand_mut(arg, f);
+                places_in_operand_mut(&mut arg.node, f);
             }
             f(destination);
         }

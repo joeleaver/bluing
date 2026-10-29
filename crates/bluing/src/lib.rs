@@ -5,6 +5,7 @@
 //! the THIR of each body, and, for a crate without
 //! errors, building the MIR of every body, promoting its constant
 //! expressions behind references, evaluating its constants and statics,
+//! borrow checking every body,
 //! lowering it to runtime MIR, where the known-panics lint runs, collecting
 //! what code generation compiles and, still without errors, generating
 //! the crate's wasm module.
@@ -105,6 +106,10 @@ pub fn check(
         let mut evaluator = Evaluator::new(&mut types, &mut queries);
         evaluator.promote_all();
         evaluator.evaluate_crates(&crates);
+        // rustc evaluates constants and statics while checking items,
+        // borrow checking the bodies it runs, then borrow checks every
+        // body.
+        evaluator.borrowck_all();
         let mut owners: Vec<BodyOwner> = evaluator.promoted_mir().map(|(owner, _)| owner).collect();
         owners.sort();
         // As rustc lowers each body and its promoted constants after

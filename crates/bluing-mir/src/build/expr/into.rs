@@ -1,5 +1,6 @@
 //! Expressions built into a destination place.
 
+use crate::mir::Spanned;
 use bluing_base::TextRange;
 use bluing_hir::body::LogicOp;
 use bluing_ty::ty::Mutability;
@@ -186,10 +187,13 @@ impl Builder<'_, '_> {
                 let func = unpack!(block = self.as_local_operand(block, fun));
                 let args: Vec<_> = args
                     .into_iter()
-                    .map(|arg| unpack!(block = self.as_local_call_operand(block, arg)))
+                    .map(|arg| Spanned {
+                        node: unpack!(block = self.as_local_call_operand(block, arg)),
+                        range: self.thir.exprs[arg].range,
+                    })
                     .collect();
                 let success = self.cfg.start_new_block();
-                self.record_operands_moved(&args);
+                self.record_operands_moved(args.iter().map(|arg| &arg.node));
                 self.cfg.terminate(
                     block,
                     self.source_info(range),

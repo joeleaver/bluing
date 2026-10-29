@@ -3,6 +3,7 @@
 //! MIR, and of constructors, which build their value. Drops left in a
 //! constant are of values that need none.
 
+use crate::mir::Spanned;
 use bluing_hir::body::BodyOwner;
 use bluing_ty::ty::{CallableId, TyKind};
 
@@ -132,7 +133,7 @@ impl Interp<'_, '_, '_> {
     fn call(
         &mut self,
         func: &Op,
-        args: &[Operand],
+        args: &[Spanned<Operand>],
         dest: Place,
         target: Option<BasicBlock>,
     ) -> EvalResult<()> {
@@ -148,7 +149,7 @@ impl Interp<'_, '_, '_> {
         let substs = self.monomorphize_substs(substs);
         let values: Vec<Op> = args
             .iter()
-            .map(|arg| self.eval_operand(arg))
+            .map(|arg| self.eval_operand(&arg.node))
             .collect::<EvalResult<_>>()?;
         match callable {
             CallableId::Fn(id) => {

@@ -143,7 +143,7 @@ impl Promoter<'_, '_> {
             self.add_to_required = true;
             self.visit_operand(&mut func);
             for arg in &mut args {
-                self.visit_operand(arg);
+                self.visit_operand(&mut arg.node);
             }
             let last = self.promoted.basic_blocks.len() - 1;
             let new_target = self.new_block();

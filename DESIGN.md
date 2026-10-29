@@ -1808,7 +1808,7 @@ Split on 2026-10-29, in four parts:
    access conflicts with borrows (`check_access_for_conflict`) are not
    checked, so programs rustc rejects for them are still accepted (as
    before milestone 5). Four commits:
-   1. **The dataflow framework** (`bluing-mir/src/dataflow/`): rustc's
+   1. *(done)* **The dataflow framework** (`bluing-mir/src/dataflow/`): rustc's
       `Analysis` (bottom value, start block, early and primary
       statement and terminator effects, call return and `switchInt` edge
       effects), forward iteration to a fixpoint in reverse postorder, the
@@ -1821,7 +1821,7 @@ Split on 2026-10-29, in four parts:
       (`check_consts/resolver.rs`, rustc's `FlowSensitiveAnalysis`) move
       onto it from their own fixpoints, unchanged in behavior. Backward
       analyses come with liveness (part 2).
-   2. **Moves and initialization** (`bluing-mir/src/borrowck/`): the
+   2. *(done)* **Moves and initialization** (`bluing-mir/src/borrowck/`): the
       borrow checker's visit (`MirBorrowckCtxt`, in reverse postorder,
       over the uninitialized and ever-initialized states), with
       `consume_operand`, `consume_rvalue`, `mutate_place`,
@@ -1832,8 +1832,16 @@ Split on 2026-10-29, in four parts:
       value (E0382, `moved`), of a possibly uninitialized one (E0381,
       `uninitialized`). Call arguments carry their spans in MIR (rustc's
       `Spanned<Operand>`), where rustc reports a moved argument. The
-      `mir_borrowck` query: the driver checks every body; a body it
-      rejected is tainted, so evaluating it fails without more errors.
+      `mir_borrowck` query (`Evaluator::mir_borrowck`): the driver checks
+      every body after evaluating constants and statics (rustc evaluates
+      them while checking items, then borrow checks every body); a body it
+      rejected is tainted, so evaluating it fails without more errors, and
+      the known-panics lint skips it. rustc's `Assignment` action
+      (assigning to a field of a type with a destructor) waits for `Drop`.
+      Known difference: E0381 says "is possibly-uninitialized" where
+      rustc's HIR `ConditionVisitor` finds the place left uninitialized
+      only by a later `match` arm and rustc says "isn't initialized" (the
+      code and position are rustc's).
    3. **Move errors**: `check_movable_place` (out of a reference or raw
       pointer, E0507; out of an array or slice by index, E0508; out of a
       type with a destructor, E0509, which waits for `Drop` in milestone

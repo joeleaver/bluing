@@ -5,6 +5,7 @@
 //! fields cloned before it), and a constructor called as a function
 //! (`build_adt_ctor`: its value built from its arguments).
 
+use crate::mir::Spanned;
 use bluing_hir::FnId;
 use bluing_ty::ty::{AdtId, CallableId, GenericArg, Mutability, Region, Ty, TyKind};
 
@@ -236,7 +237,11 @@ impl CloneShimBuilder {
             vec![statement],
             TerminatorKind::Call {
                 func,
-                args: vec![Operand::Move(ref_loc)],
+                // rustc's shim gives the shim's span.
+                args: vec![Spanned {
+                    node: Operand::Move(ref_loc),
+                    range: self.source_info.range,
+                }],
                 destination: dest,
                 target: Some(next),
                 unwind: UnwindAction::Cleanup(cleanup),

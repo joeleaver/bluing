@@ -70,7 +70,8 @@ impl FunctionCx<'_, '_, '_> {
                 target,
                 ..
             } => {
-                self.lower_call(func, args, destination);
+                let args: Vec<Operand> = args.iter().map(|arg| arg.node.clone()).collect();
+                self.lower_call(func, &args, destination);
                 if target.is_none() {
                     self.code.push(Instr::Unreachable);
                 }

@@ -118,10 +118,16 @@ pub enum Code {
     /// A `main` function of the wrong kind: with parameters, generics, a
     /// `where` clause, `unsafe` or `async` (E0580, E0131, E0646, E0752).
     MainSignature,
+    /// A use of a value after it was moved out of, on some path to the use
+    /// (E0382).
+    Moved,
+    /// A use of a variable, or a part of one, that may not have been
+    /// initialized (E0381).
+    Uninitialized,
 }
 
 impl Code {
-    pub const ALL: [Code; 44] = [
+    pub const ALL: [Code; 46] = [
         Code::Syntax,
         Code::Unsafe,
         Code::Ffi,
@@ -166,6 +172,8 @@ impl Code {
         Code::TooBig,
         Code::NoMain,
         Code::MainSignature,
+        Code::Moved,
+        Code::Uninitialized,
     ];
 
     /// The code whose [`Code::as_str`] is `name`.
@@ -220,6 +228,8 @@ impl Code {
             Code::TooBig => "too-big",
             Code::NoMain => "no-main",
             Code::MainSignature => "main-signature",
+            Code::Moved => "moved",
+            Code::Uninitialized => "uninitialized",
         }
     }
 }
@@ -335,6 +345,8 @@ mod tests {
             Code::TooBig => 41,
             Code::NoMain => 42,
             Code::MainSignature => 43,
+            Code::Moved => 44,
+            Code::Uninitialized => 45,
         }
     }
 

@@ -261,7 +261,7 @@ impl MoveDataBuilder<'_, '_, '_> {
             } => {
                 self.gather_operand(func);
                 for arg in args {
-                    self.gather_operand(arg);
+                    self.gather_operand(&arg.node);
                 }
                 if target.is_some() {
                     self.create_move_path(destination);

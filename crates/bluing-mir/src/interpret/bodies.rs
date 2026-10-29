@@ -81,6 +81,8 @@ impl Evaluator<'_, '_> {
         }
         match self.mir_promoted(owner) {
             Ok(_) if self.q.qualifs.tainted.contains(&owner) => Err(EvalError::ErroneousConstant),
+            // rustc evaluates a body only once borrow checking accepted it.
+            Ok(_) if self.mir_borrowck(owner) => Err(EvalError::ErroneousConstant),
             Ok(mir) => Ok(mir),
             Err(MirUnavailable::Missing) => Err(EvalError::NotYetSupported(missing(self))),
             Err(MirUnavailable::Erroneous) => Err(EvalError::ErroneousConstant),
@@ -118,6 +120,34 @@ impl Evaluator<'_, '_> {
         let bodies = self.cx.bodies;
         for &owner in bodies.keys() {
             let _ = self.mir_promoted(owner);
+        }
+    }
+
+    /// Borrow checks `owner`'s body after promotion, once (rustc's
+    /// `mir_borrowck`); whether that found errors, which taint the body.
+    /// Other crates' bodies are trusted.
+    pub fn mir_borrowck(&mut self, owner: BodyOwner) -> bool {
+        if let Some(&tainted) = self.q.eval.borrowck.get(&owner) {
+            return tainted;
+        }
+        let Ok(mir) = self.mir_promoted(owner) else {
+            return false;
+        };
+        let file = owner_loc(self.cx, owner).0;
+        let errors = crate::borrowck::mir_borrowck(self.cx, file, &mir.body);
+        let tainted = errors.iter().any(Diagnostic::is_error);
+        self.q.diagnostics.extend(errors);
+        self.q.eval.borrowck.insert(owner, tainted);
+        tainted
+    }
+
+    /// Borrow checks every body promoted (rustc's analysis checks every
+    /// body owner).
+    pub fn borrowck_all(&mut self) {
+        let mut owners: Vec<BodyOwner> = self.promoted_mir().map(|(owner, _)| owner).collect();
+        owners.sort();
+        for owner in owners {
+            self.mir_borrowck(owner);
         }
     }
 

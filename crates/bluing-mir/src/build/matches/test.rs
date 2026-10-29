@@ -1,5 +1,6 @@
 //! The tests match lowering performs on a place, and the code for them.
 
+use crate::mir::Spanned;
 use bluing_base::TextRange;
 use bluing_hir::hir::AssocItem;
 use bluing_hir::{FnId, Name};
@@ -322,7 +323,17 @@ impl Builder<'_, '_> {
                     ty: func_ty,
                     value: ConstantValue::ZeroSized,
                 })),
-                args: vec![value, expected],
+                // rustc's are dummy spans.
+                args: vec![
+                    Spanned {
+                        node: value,
+                        range: TextRange::default(),
+                    },
+                    Spanned {
+                        node: expected,
+                        range: TextRange::default(),
+                    },
+                ],
                 destination: result.clone(),
                 target: Some(eq_block),
                 unwind: UnwindAction::Continue,

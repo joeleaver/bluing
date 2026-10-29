@@ -6,6 +6,7 @@
 
 mod rvalue;
 
+use crate::mir::Spanned;
 use bluing_hir::resolve::FieldOwner;
 use bluing_ty::ty::{AdtId, Const, FnSig, Ty, TyKind};
 use bluing_ty::{ConstEval, TyCx};
@@ -249,7 +250,7 @@ impl Validator<'_, '_> {
         }
     }
 
-    fn call(&mut self, func: &Operand, args: &[Operand], destination: &Place) {
+    fn call(&mut self, func: &Operand, args: &[Spanned<Operand>], destination: &Place) {
         let Some(func_ty) = self.operand_ty(func) else {
             return;
         };
@@ -273,7 +274,7 @@ impl Validator<'_, '_> {
             return;
         }
         for (arg, input) in args.iter().zip(inputs) {
-            if let Some(ty) = self.operand_ty(arg) {
+            if let Some(ty) = self.operand_ty(&arg.node) {
                 self.expect_same(input, ty, "argument");
             }
         }

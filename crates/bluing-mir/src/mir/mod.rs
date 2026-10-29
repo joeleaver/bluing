@@ -23,6 +23,7 @@ use bluing_hir::{GenericOwner, Name, StaticId};
 use bluing_ty::ty::{CallableId, Mutability, Ty};
 
 pub use bluing_typeck::BindingMode;
+pub use cfg::BodyGraph;
 pub use place::{Place, PlaceElem, PlaceTy};
 pub use print::print_body;
 pub use rvalue::*;
@@ -338,7 +339,7 @@ pub enum TerminatorKind {
     },
     Call {
         func: Operand,
-        args: Vec<Operand>,
+        args: Vec<Spanned<Operand>>,
         destination: Place,
         /// Where to go when the call returns; `None` when it cannot (its
         /// return type has no values).
@@ -366,6 +367,15 @@ pub enum TerminatorKind {
         real_target: BasicBlock,
         unwind: UnwindAction,
     },
+}
+
+/// A value with the range of the code it is for: a call's argument with
+/// its expression's, where borrow checking reports it (rustc's
+/// `Spanned<Operand>`).
+#[derive(Clone, Debug)]
+pub struct Spanned<T> {
+    pub node: T,
+    pub range: TextRange,
 }
 
 /// The values a [`TerminatorKind::SwitchInt`] branches on, as bits, and

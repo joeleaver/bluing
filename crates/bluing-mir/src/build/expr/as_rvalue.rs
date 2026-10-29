@@ -330,7 +330,7 @@ impl Builder<'_, '_> {
                 self.diverge_from(block);
                 block = success;
             }
-            self.record_operands_moved(&[operand]);
+            self.record_operands_moved([&operand]);
         }
         block.and(Rvalue::Aggregate(
             Box::new(AggregateKind::Array(element)),

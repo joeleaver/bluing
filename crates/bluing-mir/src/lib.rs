@@ -5,6 +5,7 @@
 //! evaluation may need it during type checking. See "Milestone 4" in
 //! DESIGN.md.
 
+pub mod borrowck;
 mod build;
 pub mod check_consts;
 pub mod dataflow;

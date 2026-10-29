@@ -1,0 +1,90 @@
+// bluing: ok
+// rustc: ok
+// Moves and initialization rustc's borrow checker accepts.
+struct S;
+
+fn take(_: S) {}
+
+fn reinitialized() {
+    let mut s = S;
+    take(s);
+    s = S;
+    take(s);
+}
+
+fn disjoint_fields() {
+    let t = (S, S);
+    take(t.0);
+    take(t.1);
+}
+
+fn reinitialized_field() {
+    let mut t = (S, S);
+    take(t.0);
+    t.0 = S;
+    let _u = t;
+}
+
+fn one_per_branch(c: bool) {
+    let s = S;
+    if c {
+        take(s);
+    } else {
+        take(s);
+    }
+}
+
+fn reinitialized_each_iteration(n: u32) {
+    let mut s = S;
+    let mut i = 0;
+    while i < n {
+        take(s);
+        s = S;
+        i += 1;
+    }
+}
+
+fn copied() -> i32 {
+    let x = 1;
+    let _y = x;
+    x
+}
+
+fn initialized_later(c: bool) -> i32 {
+    let x;
+    if c {
+        x = 1;
+    } else {
+        x = 2;
+    }
+    x
+}
+
+fn bound_by_a_match(o: Option<S>) {
+    match o {
+        Some(s) => take(s),
+        None => {}
+    }
+}
+
+fn moved_into_a_struct() -> (S, S) {
+    let a = S;
+    let b = S;
+    (a, b)
+}
+
+struct Pair {
+    a: S,
+    b: S,
+}
+
+fn fields_of_a_struct(p: Pair) -> S {
+    take(p.a);
+    p.b
+}
+
+fn elements_by_pattern(arr: [S; 3]) {
+    let [a, _, c] = arr;
+    take(a);
+    take(c);
+}

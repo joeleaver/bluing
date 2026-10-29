@@ -1,0 +1,114 @@
+// bluing: moved, moved, moved, moved, moved, moved, moved, moved, moved, moved, moved, moved, moved, moved, moved, moved
+// rustc: error
+// Uses of moved values (E0382), each where rustc reports it: once for
+// the same moves, the first use kept; around loops; in constants, whose
+// evaluation then fails without another error.
+struct S;
+
+fn take(_: S) {}
+
+fn twice() {
+    let s = S;
+    take(s);
+    take(s);
+}
+
+fn partly() {
+    let t = (S, S);
+    take(t.0);
+    let _u = t;
+}
+
+fn in_a_loop() {
+    let s = S;
+    loop {
+        take(s);
+    }
+}
+
+fn on_one_branch(c: bool) {
+    let s = S;
+    if c {
+        take(s);
+    }
+    take(s);
+}
+
+fn borrowed_after() {
+    let s = S;
+    take(s);
+    let _r = &s;
+}
+
+fn assigned_to_part() {
+    let mut t = (S, S);
+    take(t.1);
+    let _u = t;
+    t.0 = S;
+}
+
+fn matched_after(o: Option<S>) {
+    let _p = o;
+    match o {
+        Some(_) => {}
+        None => {}
+    }
+}
+
+fn reported_once_for_the_same_moves() {
+    let s = S;
+    take(s);
+    let _a = &s;
+    let _b = &s;
+}
+
+fn in_an_earlier_iteration(n: u32) {
+    let s = S;
+    let mut i = 0;
+    while i < n {
+        take(s);
+        i += 1;
+    }
+}
+
+fn an_argument_in_a_loop(s: S) {
+    loop {
+        take(s);
+    }
+}
+
+const fn in_a_const_fn() -> S {
+    let s = S;
+    let _t = s;
+    s
+}
+
+const C: S = in_a_const_fn();
+
+static T: S = {
+    let s = S;
+    let _a = s;
+    s
+};
+
+fn bound_in_a_guarded_arm(o: Option<S>, c: bool) {
+    match o {
+        Some(s) if c => take(s),
+        _ => {}
+    }
+    let _p = o;
+}
+
+fn bound_in_an_arm(o: Option<S>) {
+    match o {
+        Some(s) => take(s),
+        None => {}
+    }
+    let _p = o;
+}
+
+fn an_array_element(a: [S; 2]) {
+    let [x, _] = a;
+    take(x);
+    let _b = a;
+}

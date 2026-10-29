@@ -56,7 +56,11 @@ borrows; 4. drops in constant contexts). Commit 1.1, the dataflow
 framework (`bluing-mir/src/dataflow/`, rustc's `rustc_mir_dataflow`:
 `Analysis`, `iterate_to_fixpoint`, `ResultsCursor`, `visit_results`,
 `MoveData` for any filter, the three initialization analyses), is done;
-drop elaboration and the const qualif resolver run on it. What is not supported yet is listed in
+drop elaboration and the const qualif resolver run on it. Commit 1.2,
+moves and initialization (`bluing-mir/src/borrowck/`, rustc's
+`MirBorrowckCtxt` without borrows: E0382 `moved`, E0381
+`uninitialized`; `Evaluator::mir_borrowck` taints bodies; call
+arguments are `Spanned<Operand>`), is done. Next: 1.3, move errors. What is not supported yet is listed in
 DESIGN.md and pinned by `subset_*` fixtures. Lints are diagnostics with a `bluing_base::lint::Lint`, whose levels
 `bluing_hir::lint` applies last ("Lints and attributes" in DESIGN.md);
 attribute checks are `bluing-syntax/src/attrs/`. The trait solver is `crates/bluing-typeck/src/traits/`; operators

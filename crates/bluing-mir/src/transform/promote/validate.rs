@@ -2,6 +2,7 @@
 //! temporary, and every temporary its value is computed from, must be
 //! promotable, and so must the borrow.
 
+use crate::mir::Spanned;
 use rustc_hash::FxHashSet;
 
 use bluing_ty::ty::{CallableId, Const, TyKind};
@@ -370,12 +371,12 @@ impl Validator<'_, '_, '_> {
     fn validate_call(
         &mut self,
         func: &Operand,
-        args: &[Operand],
+        args: &[Spanned<Operand>],
         block: BasicBlock,
     ) -> Result<(), Unpromotable> {
         self.validate_operand(func)?;
         for arg in args {
-            self.validate_operand(arg)?;
+            self.validate_operand(&arg.node)?;
         }
         if !matches!(
             self.const_kind,

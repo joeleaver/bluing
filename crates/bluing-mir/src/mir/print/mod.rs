@@ -209,7 +209,8 @@ impl Printer<'_, '_> {
                     unwind,
                     ..
                 } => {
-                    let args: Vec<String> = args.iter().map(|arg| self.operand(arg)).collect();
+                    let args: Vec<String> =
+                        args.iter().map(|arg| self.operand(&arg.node)).collect();
                     let head = format!(
                         "{} = {}({})",
                         self.place(destination),

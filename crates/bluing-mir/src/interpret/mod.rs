@@ -79,6 +79,8 @@ enum State<T> {
 pub struct EvalState {
     /// Each body after promotion (rustc's `mir_promoted`).
     mir: FxHashMap<BodyOwner, bodies::Promotion>,
+    /// Whether borrow checking each body found errors.
+    borrowck: FxHashMap<BodyOwner, bool>,
     /// Each body's runtime MIR, with its promoted constants'.
     runtime: FxHashMap<BodyOwner, Rc<crate::transform::PromotedMir>>,
     pub globals: Globals,
@@ -266,7 +268,7 @@ impl<'e, 'cx> Evaluator<'e, 'cx> {
 
     /// Whether const checking found errors in `owner`'s body.
     pub(crate) fn is_tainted(&self, owner: BodyOwner) -> bool {
-        self.q.qualifs.tainted.contains(&owner)
+        self.q.qualifs.tainted.contains(&owner) || self.q.eval.borrowck.get(&owner) == Some(&true)
     }
 
     /// Whether some constant promoted out of `owner`'s body was evaluated

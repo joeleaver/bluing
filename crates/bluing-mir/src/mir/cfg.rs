@@ -180,3 +180,54 @@ impl Body {
         live
     }
 }
+impl Body {
+    /// The blocks each block is a successor of, in block order (rustc's
+    /// `BasicBlocks::predecessors`).
+    pub fn predecessors(&self) -> Vec<Vec<BasicBlock>> {
+        let mut predecessors = vec![Vec::new(); self.basic_blocks.len()];
+        for (index, block) in self.basic_blocks.iter().enumerate() {
+            for successor in block.terminator().kind.successors() {
+                predecessors[successor.index()].push(BasicBlock(index as u32));
+            }
+        }
+        predecessors
+    }
+}
+
+/// A body's control-flow graph, with its predecessors computed once.
+pub struct BodyGraph<'b> {
+    body: &'b Body,
+    predecessors: Vec<Vec<BasicBlock>>,
+}
+
+impl<'b> BodyGraph<'b> {
+    pub fn new(body: &'b Body) -> Self {
+        BodyGraph {
+            body,
+            predecessors: body.predecessors(),
+        }
+    }
+}
+
+impl crate::graph::ControlFlowGraph for BodyGraph<'_> {
+    fn num_nodes(&self) -> usize {
+        self.body.basic_blocks.len()
+    }
+
+    fn start_node(&self) -> BasicBlock {
+        START_BLOCK
+    }
+
+    fn successors(&self, node: BasicBlock) -> impl Iterator<Item = BasicBlock> {
+        self.body
+            .block(node)
+            .terminator()
+            .kind
+            .successors()
+            .into_iter()
+    }
+
+    fn predecessors(&self, node: BasicBlock) -> impl Iterator<Item = BasicBlock> {
+        self.predecessors[node.index()].iter().copied()
+    }
+}
