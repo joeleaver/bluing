@@ -1597,10 +1597,23 @@ In parts, each complete for what it covers:
             compared or cast whole), and a direct tag's signedness in its
             cast to `isize` (a tag is held extended as its own type says,
             and widening to 32 bits changes nothing).
-      4. **Global memory**: constants in memory and statics as data
-         segments (`MemoryLayout`), their pointers relocated (to
-         allocations' addresses, to functions' table slots), static
-         places, mutable statics.
+      4. *(done)* **Global memory**: constants in memory, statics and
+         promoted references are placed in linear memory as code first
+         points into them (`memory.rs`'s `MemoryLayout`, threaded through
+         lowering next to `Functions`), with what they point to; when
+         every function is lowered, `write_memory` gives the functions
+         their pointers in data point to their table slots, then writes
+         the data segments, pointers relocated (to an allocation's
+         address plus the stored offset, or a function's slot), and sizes
+         the memory. A pointer constant is its allocation's address plus
+         its offset (one without provenance, its address); a constant in
+         memory is a place in global memory, copied where it goes, and
+         copied to a slot when passed by pointer (rustc's copy of a
+         constant argument, which 5.2's code now reaches). Statics are
+         their evaluated memory, mutable ones written in place.
+         Uninitialized bytes are written as zeros (none is read). Runs:
+         `tests/run/globals.blu`, pointers into the middle of
+         allocations among them.
       5. **Arrays, slices and `&str`**: wide pointers, unsizing an
          array to a slice, lengths (`PtrMetadata`), indexing, constant
          indexing and subslices, string literals, `std`'s slice and

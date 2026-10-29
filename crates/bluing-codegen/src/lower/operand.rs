@@ -12,6 +12,7 @@ use bluing_ty::ty::FloatTy;
 
 use super::Unsupported;
 use super::analyze::{is_operand_layout, layout_of, variant_index};
+use super::fn_ptr::function_slot;
 use super::function::{FunctionCx, LocalRef, scalars_of};
 use crate::abi::{ValType, primitive_vals};
 use crate::wasm::instr::Instr;
@@ -108,13 +109,13 @@ impl FunctionCx<'_, '_, '_> {
         let value = (self.ev.eval_mir_constant(constant, self.substs))
             .expect("collection evaluated the constants of the code it collected");
         let ConstOperand::Scalars(values) = value else {
-            return Err(Unsupported::new("constants in memory"));
+            unreachable!("a constant in memory is copied, not pushed")
         };
         let scalars = scalars_of(&layout);
         assert_eq!(scalars.len(), values.len(), "a constant's scalars");
         for (scalar, value) in scalars.into_iter().zip(values) {
             match value {
-                Some(value) => self.push_scalar(scalar, value)?,
+                Some(value) => self.push_scalar(scalar, value),
                 // Not initialized: any value (no valid program reads it).
                 None => self.push_poison_scalar(scalar),
             }
@@ -143,15 +144,27 @@ impl FunctionCx<'_, '_, '_> {
     }
 
     /// Pushes `value`, a scalar of layout `scalar`.
-    pub(super) fn push_scalar(&mut self, scalar: Scalar, value: Value) -> Result<(), Unsupported> {
+    pub(super) fn push_scalar(&mut self, scalar: Scalar, value: Value) {
         let bits = match value {
             Value::Int { bits, .. } => bits,
-            // A pointer to a function is its table slot.
+            // A pointer to a function is its table slot; one into global
+            // memory, its address there (as the data's relocations).
             Value::Ptr(Pointer {
                 provenance: Some(provenance),
-                offset: 0,
-            }) if let Some(slot) = self.function_slot(provenance.alloc) => u128::from(slot),
-            Value::Ptr(_) => return Err(Unsupported::new("pointers into memory")),
+                offset,
+            }) => {
+                let base = match function_slot(self.ev, self.functions, provenance.alloc) {
+                    Some(slot) => slot,
+                    None => (self.memory).address(&self.ev.q.eval.globals, provenance.alloc),
+                };
+                let offset = u32::try_from(offset).expect("an offset fits wasm32");
+                u128::from(base.wrapping_add(offset))
+            }
+            // An address without provenance.
+            Value::Ptr(Pointer {
+                provenance: None,
+                offset,
+            }) => u128::from(offset),
         };
         match scalar.primitive() {
             Primitive::Int(Integer::I8 | Integer::I16 | Integer::I32, _) | Primitive::Pointer => {
@@ -166,7 +179,6 @@ impl FunctionCx<'_, '_, '_> {
             Primitive::Float(FloatTy::F32) => self.code.push(Instr::F32Const(bits as u32)),
             Primitive::Float(FloatTy::F64) => self.code.push(Instr::F64Const(bits as u64)),
         }
-        Ok(())
     }
 }
 

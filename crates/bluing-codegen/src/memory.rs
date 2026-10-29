@@ -107,6 +107,25 @@ impl MemoryLayout {
         segments
     }
 
+    /// The functions' allocations that what is placed points to, which
+    /// its pointers become table indices of.
+    pub fn functions_pointed_to(&self, globals: &Globals) -> Vec<AllocId> {
+        let mut functions = Vec::new();
+        for alloc in &self.placed {
+            let Some(GlobalAlloc::Memory(memory)) = globals.allocs.get(alloc) else {
+                unreachable!("placed memory is evaluated")
+            };
+            for provenance in memory.provenance.values() {
+                if let Some(GlobalAlloc::Function { .. }) = globals.allocs.get(&provenance.alloc)
+                    && !functions.contains(&provenance.alloc)
+                {
+                    functions.push(provenance.alloc);
+                }
+            }
+        }
+        functions
+    }
+
     /// The memory's size in pages: the stack and everything placed.
     pub fn pages(&self) -> u32 {
         self.end.div_ceil(PAGE_SIZE)

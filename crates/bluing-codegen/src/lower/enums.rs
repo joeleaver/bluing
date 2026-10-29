@@ -126,8 +126,7 @@ impl FunctionCx<'_, '_, '_> {
     /// Pushes the bits of `tag`, a value of its scalar.
     pub(super) fn push_tag(&mut self, tag: &Tag) {
         let size = tag.scalar.size();
-        (self.push_scalar(tag.scalar, Value::from_uint(tag.bits, size)))
-            .expect("a tag is an integer");
+        self.push_scalar(tag.scalar, Value::from_uint(tag.bits, size));
     }
 
     /// Writes the tag of variant `index` into `place` (rustc's

@@ -14,6 +14,7 @@ use super::frame::Frame;
 use super::place::PlaceRef;
 use super::{Functions, Unsupported};
 use crate::abi::{FnAbi, PassMode, ValType, fn_abi_of_instance, primitive_vals};
+use crate::memory::MemoryLayout;
 use crate::stackify::{Cfg, Item, stackify};
 use crate::wasm::instr::{BlockType, Instr};
 use crate::wasm::module::{Function, Module};
@@ -38,6 +39,8 @@ pub(super) enum LocalRef {
 pub(super) struct FunctionCx<'a, 'e, 'cx> {
     pub ev: &'a mut Evaluator<'e, 'cx>,
     pub functions: &'a mut Functions,
+    /// The global memory the code points into.
+    pub memory: &'a mut MemoryLayout,
     /// The module the function is for: its types.
     pub module: &'a mut Module,
     pub body: &'a Body,
@@ -60,6 +63,7 @@ pub(super) struct FunctionCx<'a, 'e, 'cx> {
 pub(super) fn lower(
     ev: &mut Evaluator<'_, '_>,
     functions: &mut Functions,
+    memory: &mut MemoryLayout,
     module: &mut Module,
     instance: Instance,
     body: &Body,
@@ -72,6 +76,7 @@ pub(super) fn lower(
     let mut fx = FunctionCx {
         ev,
         functions,
+        memory,
         module,
         body,
         substs,

@@ -141,12 +141,15 @@ pub fn codegen_module(
     exports: &[(String, Instance)],
 ) -> Result<Module, Unsupported> {
     let mut functions = Functions::of(mono);
+    let mut memory = MemoryLayout::default();
     let mut module = new_module();
     for index in 0..functions.instances.len() {
         let instance = functions.instances[index];
-        let function = lower_function(ev, mono, &mut functions, &mut module, instance)?;
+        let function =
+            lower_function(ev, mono, &mut functions, &mut memory, &mut module, instance)?;
         module.functions.push(function);
     }
+    write_memory(ev, &mut functions, &memory, &mut module);
     functions.finish(&mut module);
     for (name, instance) in exports {
         module.exports.push(Export {
@@ -163,9 +166,27 @@ pub fn codegen_module(
     Ok(module)
 }
 
+/// Writes the global memory the code points into as `module`'s data,
+/// its pointers relocated (a function's to its table slot), and sizes the
+/// memory.
+pub fn write_memory(
+    ev: &mut Evaluator<'_, '_>,
+    functions: &mut Functions,
+    memory: &MemoryLayout,
+    module: &mut Module,
+) {
+    let mut slots = rustc_hash::FxHashMap::default();
+    for alloc in memory.functions_pointed_to(&ev.q.eval.globals) {
+        let slot = fn_ptr::function_slot(ev, functions, alloc).expect("a function's allocation");
+        slots.insert(alloc, slot);
+    }
+    module.data = memory.data(&ev.q.eval.globals, &mut |alloc| slots[&alloc]);
+    module.memory_pages = memory.pages();
+}
+
 /// A module with its memory and the shadow stack's pointer
 /// (`frame::STACK_POINTER`), before any function. Global memory is placed
-/// as code points into it, from step 5.4.
+/// as code points into it, and written at the end ([`write_memory`]).
 pub fn new_module() -> Module {
     let mut module = Module::default();
     let layout = MemoryLayout::default();
@@ -180,16 +201,18 @@ pub fn new_module() -> Module {
 }
 
 /// The wasm function of `instance`, one of `functions`, with its type
-/// added to `module`.
+/// added to `module` and the global memory it points into placed in
+/// `memory`.
 pub fn lower_function(
     ev: &mut Evaluator<'_, '_>,
     mono: &MonoItems,
     functions: &mut Functions,
+    memory: &mut MemoryLayout,
     module: &mut Module,
     instance: Instance,
 ) -> Result<Function, Unsupported> {
     instance_body(ev, mono, instance)
-        .and_then(|body| function::lower(ev, functions, module, instance, &body))
+        .and_then(|body| function::lower(ev, functions, memory, module, instance, &body))
         .map_err(|Unsupported(what)| {
             let name = bluing_mir::mono::print::instance(ev.cx, instance);
             Unsupported(format!("{what}, in `{name}`"))

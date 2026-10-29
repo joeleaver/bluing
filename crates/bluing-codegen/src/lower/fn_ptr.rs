@@ -4,30 +4,50 @@
 //! through one is `call_indirect` with the pointer type's signature.
 //! Comparing them compares slots (`rvalue.rs`).
 
-use bluing_mir::interpret::{AllocId, GlobalAlloc};
+use bluing_mir::interpret::{AllocId, Evaluator, GlobalAlloc};
 use bluing_mir::mir::{Operand, Place};
 use bluing_mir::mono::instance::{self, InstanceDef};
 use bluing_ty::ty::{CallableId, FnSig, Substs, TyKind};
 
-use super::Unsupported;
 use super::function::FunctionCx;
+use super::{Functions, Unsupported};
 use crate::abi::fn_abi_of_fn_ptr;
 use crate::wasm::instr::Instr;
 
-impl FunctionCx<'_, '_, '_> {
-    /// The table slot of `callable` with `substs` (monomorphic), as the
-    /// collector resolved it when it was made a pointer.
-    fn slot_of(&mut self, callable: CallableId, substs: Substs) -> u32 {
-        let Ok(instance) = instance::resolve(self.ev, callable, substs) else {
-            unreachable!("collection resolved the functions made pointers")
-        };
-        assert!(
-            !matches!(instance.def, InstanceDef::Intrinsic(_)),
-            "an intrinsic is not made a pointer"
-        );
-        self.functions.table_slot(instance)
-    }
+/// The table slot of `callable` with `substs` (monomorphic), as the
+/// collector resolved it when it was made a pointer.
+fn slot_of(
+    ev: &mut Evaluator<'_, '_>,
+    functions: &mut Functions,
+    callable: CallableId,
+    substs: Substs,
+) -> u32 {
+    let Ok(instance) = instance::resolve(ev, callable, substs) else {
+        unreachable!("collection resolved the functions made pointers")
+    };
+    assert!(
+        !matches!(instance.def, InstanceDef::Intrinsic(_)),
+        "an intrinsic is not made a pointer"
+    );
+    functions.table_slot(instance)
+}
 
+/// The table slot of the function a pointer to `alloc` points to, if
+/// `alloc` is a function's.
+pub(super) fn function_slot(
+    ev: &mut Evaluator<'_, '_>,
+    functions: &mut Functions,
+    alloc: AllocId,
+) -> Option<u32> {
+    match ev.q.eval.globals.allocs.get(&alloc) {
+        Some(&GlobalAlloc::Function { callable, substs }) => {
+            Some(slot_of(ev, functions, callable, substs))
+        }
+        _ => None,
+    }
+}
+
+impl FunctionCx<'_, '_, '_> {
     /// Pushes the function item `operand` made a pointer
     /// (`PointerCoercion::ReifyFnPointer`).
     pub(super) fn push_reified(&mut self, operand: &Operand) -> Result<(), Unsupported> {
@@ -35,20 +55,9 @@ impl FunctionCx<'_, '_, '_> {
         let TyKind::FnDef(callable, substs) = *self.ev.cx.interner.kind(ty) else {
             unreachable!("reifying what is not a function item")
         };
-        let slot = self.slot_of(callable, substs);
+        let slot = slot_of(self.ev, self.functions, callable, substs);
         self.code.push(Instr::I32Const(slot as i32));
         Ok(())
-    }
-
-    /// The table slot of the function a constant's pointer to `alloc`
-    /// points to, if `alloc` is a function's.
-    pub(super) fn function_slot(&mut self, alloc: AllocId) -> Option<u32> {
-        match self.ev.q.eval.globals.allocs.get(&alloc) {
-            Some(&GlobalAlloc::Function { callable, substs }) => {
-                Some(self.slot_of(callable, substs))
-            }
-            _ => None,
-        }
     }
 
     /// Calls the function pointer `func`, of signature `sig`, with `args`,

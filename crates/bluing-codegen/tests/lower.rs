@@ -10,7 +10,9 @@ use std::path::Path;
 use bluing_codegen::abi::WasmSig;
 use bluing_codegen::lower::{
     Functions, Unsupported, codegen_module, exported_functions, lower_function, new_module,
+    write_memory,
 };
+use bluing_codegen::memory::MemoryLayout;
 use bluing_codegen::wasm::instr::Instr;
 use bluing_codegen::wasm::module::{Function, Module};
 use bluing_mir::mono::Reachability;
@@ -34,11 +36,6 @@ fn what_is_not_lowered_yet_is_reported() {
         (
             "pub fn array() -> u8 { let a = [7u8; 16]; let r = &a; r[3] }",
             "indexing, in `array`",
-        ),
-        (
-            "const T: [u8; 4] = [1, 2, 3, 4];\n\
-             pub fn t() -> u32 { let a = T; let p = &a as *const [u8; 4] as *const u32; unsafe { *p } }",
-            "constants in memory, in `t`",
         ),
         (
             "pub fn first(s: &[u8]) -> u8 { s[0] }",
@@ -157,36 +154,44 @@ fn collected_functions_lower_or_are_reported() {
             let mono = collect(ev, &[(script, &reachability)]);
             assert!(mono.diagnostics.is_empty(), "{:?}", mono.diagnostics);
             let mut functions = Functions::of(&mono);
+            let mut memory = MemoryLayout::default();
             let mut module = new_module();
             for index in 0..functions.instances.len() {
                 let instance = functions.instances[index];
-                let function =
-                    match lower_function(ev, &mono, &mut functions, &mut module, instance) {
-                        Ok(function) => {
-                            lowered += 1;
-                            function
+                let function = match lower_function(
+                    ev,
+                    &mono,
+                    &mut functions,
+                    &mut memory,
+                    &mut module,
+                    instance,
+                ) {
+                    Ok(function) => {
+                        lowered += 1;
+                        function
+                    }
+                    Err(_) => {
+                        reported += 1;
+                        // In its place, a function of its type.
+                        let sig = bluing_codegen::abi::fn_abi_of_instance(ev, instance)
+                            .map_or_else(
+                                |_| WasmSig {
+                                    params: Vec::new(),
+                                    results: Vec::new(),
+                                },
+                                |abi| abi.wasm_sig(),
+                            );
+                        Function {
+                            ty: module.type_index(sig),
+                            locals: Vec::new(),
+                            body: vec![Instr::Unreachable],
+                            name: String::new(),
                         }
-                        Err(_) => {
-                            reported += 1;
-                            // In its place, a function of its type.
-                            let sig = bluing_codegen::abi::fn_abi_of_instance(ev, instance)
-                                .map_or_else(
-                                    |_| WasmSig {
-                                        params: Vec::new(),
-                                        results: Vec::new(),
-                                    },
-                                    |abi| abi.wasm_sig(),
-                                );
-                            Function {
-                                ty: module.type_index(sig),
-                                locals: Vec::new(),
-                                body: vec![Instr::Unreachable],
-                                name: String::new(),
-                            }
-                        }
-                    };
+                    }
+                };
                 module.functions.push(function);
             }
+            write_memory(ev, &mut functions, &memory, &mut module);
             functions.finish(&mut module);
             if let Err(error) = wasmparser::validate(&module.encode()) {
                 panic!("{}: {error}", program.display());

@@ -7,14 +7,15 @@
 //! a slot an operand destination is then loaded from.
 
 use bluing_hir::{DefId, Name};
-use bluing_mir::mir::{Operand, Place};
+use bluing_mir::interpret::{ConstOperand, GlobalAlloc};
+use bluing_mir::mir::{Constant, Operand, Place};
 use bluing_mir::mono::instance::{self, InstanceDef};
 use bluing_ty::ty::{Ty, TyKind};
 
 use super::Unsupported;
 use super::function::{FunctionCx, LocalRef};
 use super::place::PlaceRef;
-use crate::abi::{FnAbi, PassMode, fn_abi_of_instance};
+use crate::abi::{FnAbi, PassMode, ValType, fn_abi_of_instance};
 use crate::wasm::instr::Instr;
 
 /// Where a call's result goes once it returns (rustc's `ReturnDest`).
@@ -156,7 +157,34 @@ impl FunctionCx<'_, '_, '_> {
             Operand::Copy(place) | Operand::Move(place) => {
                 Ok((self.memory_place(place)?).expect("a value in memory has a place"))
             }
-            Operand::Constant(_) => Err(Unsupported::new("constants in memory")),
+            Operand::Constant(constant) => Ok(self.constant_place(constant)),
+        }
+    }
+
+    /// The place in global memory of `constant`, a value in memory.
+    fn constant_place(&mut self, constant: &Constant) -> PlaceRef {
+        let value = (self.ev.eval_mir_constant(constant, self.substs))
+            .expect("collection evaluated the constants of the code it collected");
+        let ConstOperand::Memory(alloc) = value else {
+            unreachable!("a constant of a layout in memory is in memory")
+        };
+        let globals = &self.ev.q.eval.globals;
+        let Some(GlobalAlloc::Memory(memory)) = globals.allocs.get(&alloc) else {
+            unreachable!("a constant's memory is evaluated")
+        };
+        let align = memory.align;
+        let address = self.memory.address(globals, alloc);
+        let base = self.new_local(ValType::I32);
+        self.code.push(Instr::I32Const(address as i32));
+        self.code.push(Instr::LocalSet(base));
+        let ty = instance::monomorphize(self.ev, constant.ty, self.substs);
+        let layout = super::analyze::layout_of(self.ev, ty, self.substs);
+        PlaceRef {
+            base,
+            offset: 0,
+            ty,
+            align,
+            layout,
         }
     }
 
