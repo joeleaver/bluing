@@ -18,9 +18,9 @@ use crate::wasm::num::Num;
 
 /// A 128-bit value in two wasm locals.
 #[derive(Clone, Copy)]
-struct Halves {
-    lo: u32,
-    hi: u32,
+pub(super) struct Halves {
+    pub lo: u32,
+    pub hi: u32,
 }
 
 impl FunctionCx<'_, '_, '_> {
@@ -31,7 +31,7 @@ impl FunctionCx<'_, '_, '_> {
     }
 
     /// Pops a 128-bit value into new locals.
-    fn pop_halves(&mut self) -> Halves {
+    pub(super) fn pop_halves(&mut self) -> Halves {
         let halves = Halves {
             lo: self.new_local(ValType::I64),
             hi: self.new_local(ValType::I64),
@@ -256,7 +256,7 @@ impl FunctionCx<'_, '_, '_> {
 
     /// Pushes `a - b`, wrapping: the low halves' difference, then the high
     /// halves' less its borrow.
-    fn push_sub(&mut self, a: Halves, b: Halves) {
+    pub(super) fn push_sub(&mut self, a: Halves, b: Halves) {
         let get = Instr::LocalGet;
         self.code.extend([
             get(a.lo),
@@ -275,7 +275,7 @@ impl FunctionCx<'_, '_, '_> {
 
     /// Pushes `a op b` for an ordering `op`: the low halves' unsigned order
     /// where the high halves are equal, else the high halves' strict order.
-    fn push_order(&mut self, op: BinOp, signed: bool, a: Halves, b: Halves) {
+    pub(super) fn push_order(&mut self, op: BinOp, signed: bool, a: Halves, b: Halves) {
         let (low, high) = match (op, signed) {
             (BinOp::Lt, true) => (Num::I64LtU, Num::I64LtS),
             (BinOp::Lt, false) => (Num::I64LtU, Num::I64LtU),
@@ -365,16 +365,10 @@ impl FunctionCx<'_, '_, '_> {
         Ok(())
     }
 
-    /// A cast between integers where either is 128 bits: truncating keeps
+    /// Casts the integer on the stack where either type is 128 bits: truncating keeps
     /// the low half (and wraps and extends it as a narrower integer's);
     /// widening extends as the source's signedness says.
-    pub(super) fn push_wide_cast(
-        &mut self,
-        source: Int,
-        target: Int,
-        operand: &Operand,
-    ) -> Result<(), Unsupported> {
-        self.push_operand(operand)?;
+    pub(super) fn push_wide_cast(&mut self, source: Int, target: Int) {
         match (source.size == 16, target.size == 16) {
             (true, true) => {}
             (true, false) => {
@@ -408,6 +402,5 @@ impl FunctionCx<'_, '_, '_> {
             }
             (false, false) => unreachable!("a cast with a 128-bit integer"),
         }
-        Ok(())
     }
 }

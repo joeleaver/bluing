@@ -124,7 +124,7 @@ impl FunctionCx<'_, '_, '_> {
 
     /// Pushes any value of `scalar` (rustc's poison): what no valid
     /// program reads.
-    fn push_poison_scalar(&mut self, scalar: Scalar) {
+    pub(super) fn push_poison_scalar(&mut self, scalar: Scalar) {
         for ty in primitive_vals(scalar.primitive()) {
             self.code.push(match ty {
                 ValType::I32 => Instr::I32Const(0),
@@ -143,7 +143,7 @@ impl FunctionCx<'_, '_, '_> {
     }
 
     /// Pushes `value`, a scalar of layout `scalar`.
-    fn push_scalar(&mut self, scalar: Scalar, value: Value) -> Result<(), Unsupported> {
+    pub(super) fn push_scalar(&mut self, scalar: Scalar, value: Value) -> Result<(), Unsupported> {
         let bits = match value {
             Value::Int { bits, .. } => bits,
             // A pointer to a function is its table slot.

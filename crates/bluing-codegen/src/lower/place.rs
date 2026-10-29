@@ -10,7 +10,7 @@ use std::rc::Rc;
 use bluing_mir::mir::{Place, PlaceElem};
 use bluing_mir::mono::instance;
 use bluing_ty::layout::abi::align_to;
-use bluing_ty::layout::{BackendRepr, Integer, Layout, Primitive, Scalar, Variants};
+use bluing_ty::layout::{BackendRepr, Integer, Layout, Primitive, Scalar};
 use bluing_ty::ty::{FloatTy, Ty, TyKind};
 
 use super::Unsupported;
@@ -113,12 +113,14 @@ impl FunctionCx<'_, '_, '_> {
                     layout,
                 })
             }
+            // The same place, with the variant's layout.
             PlaceElem::Downcast(variant) => {
                 let index = variant_index(self.ev, variant);
-                match place.layout.variants {
-                    Variants::Single { index: only } if only == index => Ok(place),
-                    _ => Err(Unsupported::new("downcasts to one of several variants")),
-                }
+                let layout = self.variant_layout(place.ty, &place.layout, index);
+                Ok(PlaceRef {
+                    layout: Rc::new(layout),
+                    ..place
+                })
             }
             PlaceElem::Index(_) | PlaceElem::ConstantIndex { .. } | PlaceElem::Subslice { .. } => {
                 Err(Unsupported::new("indexing"))

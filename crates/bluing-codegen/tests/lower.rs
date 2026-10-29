@@ -36,10 +36,6 @@ fn what_is_not_lowered_yet_is_reported() {
             "indexing, in `array`",
         ),
         (
-            "pub fn some(x: u32) -> Option<u32> { Some(x) }",
-            "enums of several variants, in `some`",
-        ),
-        (
             "const T: [u8; 4] = [1, 2, 3, 4];\n\
              pub fn t() -> u32 { let a = T; let p = &a as *const [u8; 4] as *const u32; unsafe { *p } }",
             "constants in memory, in `t`",

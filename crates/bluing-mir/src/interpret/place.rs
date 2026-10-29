@@ -6,7 +6,7 @@
 use std::rc::Rc;
 
 use bluing_hir::VariantId;
-use bluing_ty::layout::{BackendRepr, FieldsShape, Layout, Variants};
+use bluing_ty::layout::Layout;
 use bluing_ty::ty::{Const, Ty, TyKind};
 
 use super::error::{EvalError, EvalResult};
@@ -111,42 +111,9 @@ impl Interp<'_, '_, '_> {
     /// values, and its fields are all at offset 0, as rustc lays it out.
     pub fn downcast(&mut self, base: &Place, variant: VariantId) -> Place {
         let index = self.variant_index(variant);
-        let layout = match &base.layout.variants {
-            Variants::Multiple { variants, .. } => {
-                let variant = &variants[index as usize];
-                Rc::new(Layout {
-                    size: variant.size,
-                    align: base.layout.align,
-                    backend_repr: variant.backend_repr,
-                    fields: FieldsShape::Arbitrary {
-                        offsets: variant.field_offsets.clone(),
-                        in_memory_order: variant.fields_in_memory_order.clone(),
-                    },
-                    largest_niche: variant.largest_niche,
-                    uninhabited: variant.uninhabited,
-                    variants: Variants::Single { index },
-                    unadjusted_abi_align: base.layout.unadjusted_abi_align,
-                })
-            }
-            Variants::Single { index: only } if *only == index => base.layout.clone(),
-            Variants::Single { .. } | Variants::Empty => {
-                let owner = bluing_hir::resolve::FieldOwner::Variant(variant);
-                let count = bluing_typeck::field_count(self.ev.cx.hir, owner);
-                Rc::new(Layout {
-                    size: 0,
-                    align: 1,
-                    backend_repr: BackendRepr::Memory { sized: true },
-                    fields: FieldsShape::Arbitrary {
-                        offsets: vec![0; count],
-                        in_memory_order: (0..count as u32).collect(),
-                    },
-                    largest_niche: None,
-                    uninhabited: true,
-                    variants: Variants::Single { index },
-                    unadjusted_abi_align: 1,
-                })
-            }
-        };
+        let owner = bluing_hir::resolve::FieldOwner::Variant(variant);
+        let count = bluing_typeck::field_count(self.ev.cx.hir, owner);
+        let layout = Rc::new(base.layout.for_variant(index, count));
         Place {
             layout,
             ..base.clone()

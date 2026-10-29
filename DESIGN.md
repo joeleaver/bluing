@@ -1564,13 +1564,39 @@ In parts, each complete for what it covers:
             `Debug` does; Bluing's MIR printer now does too. Runs:
             `tests/run/aggregates.blu`, arrays read through pointers
             until indexing (5.5).
-         2. **Enums**: tags written (`codegen_set_discr`, direct or in a
-            niche) and read (`Discriminant`, `codegen_get_discr`, each
-            of rustc's niche decodings), aggregates of a variant of
-            several in places and operands, downcasts to one of several
-            variants in places and in operand locals (the analysis
-            taking them as rustc's does); variant constructors then
-            lower.
+         2. *(done)* **Enums** (`lower/enums.rs`): tags written as
+            rustc's `codegen_tag_value` and `codegen_set_discr` (the
+            discriminant in the tag field, or a niche value; none for the
+            untagged variant; an uninhabited variant aborts), into a place
+            or into a value's scalars (a scalar no variant sets is
+            poison, a narrow integer field re-extended where the enum's
+            scalar has the other signedness, rustc's `transmute_scalar`);
+            read as `codegen_get_discr` (`Discriminant`, always an
+            `isize`): a direct tag cast as its signedness says (a `bool`
+            unsigned), a niche decoded at the tag's width (up to 128 bits;
+            a pointer an unsigned address) by each of rustc's forms: one
+            niched variant by equality, niche values at one end of a
+            valid range that does not wrap by one unsigned or signed
+            comparison, else by the distance from `niche_start`.
+            Downcasts give a place the variant's layout
+            (`Layout::for_variant`, now in `bluing-ty` and shared with the
+            interpreter); as in rustc's analysis, a local downcast to one
+            of several variants is in memory, so values are only read
+            whole. Runs: `tests/run/enums.blu`, with enums whose layouts
+            (checked with rustc's `#[rustc_dump_layout(debug)]`) take
+            each decoding; the general distance needs a range that wraps
+            both ways (an inner `A = -100, B = 20` under 120 variants).
+            Niche values at the start of a range that wraps unsigned (the
+            signed `<=`) cannot arise from rustc's `Niche::reserve`,
+            which only moves a wrapping range's start for one value (the
+            equality form); that case shares its code with the signed
+            `>=`. Two parts follow rustc but cannot be seen in a run, so
+            mutating them goes unseen: re-extending a narrow field whose
+            enum scalar has the other signedness (such a scalar is only
+            stored, passed or read through a field in memory, never
+            compared or cast whole), and a direct tag's signedness in its
+            cast to `isize` (a tag is held extended as its own type says,
+            and widening to 32 bits changes nothing).
       4. **Global memory**: constants in memory and statics as data
          segments (`MemoryLayout`), their pointers relocated (to
          allocations' addresses, to functions' table slots), static

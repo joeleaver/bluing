@@ -5,15 +5,15 @@
 //! (`analyze.rs`), its statements and terminators as instructions.
 //!
 //! What the rest of step 5 of DESIGN.md's part 4 lowers is still
-//! [`Unsupported`]: enums of several variants and their discriminants,
-//! constants in memory and
-//! statics, wide pointers and indexing. The driver does not call code
-//! generation until all of it is lowered.
+//! [`Unsupported`]: constants in memory and statics, wide pointers and
+//! indexing. The driver does not call code generation until all of it is
+//! lowered.
 
 mod aggregate;
 mod analyze;
 mod builtins;
 mod call;
+mod enums;
 mod float;
 mod fn_ptr;
 mod frame;

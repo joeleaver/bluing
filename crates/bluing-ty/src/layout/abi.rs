@@ -421,6 +421,45 @@ pub struct Layout {
 }
 
 impl Layout {
+    /// The layout of variant `index` of a value of this layout, with
+    /// `field_count` fields (rustc's `for_variant`): the variant's own,
+    /// or for a variant a single-variant layout does not have, one
+    /// without size or values.
+    pub fn for_variant(&self, index: u32, field_count: usize) -> Layout {
+        match &self.variants {
+            Variants::Multiple { variants, .. } => {
+                let variant = &variants[index as usize];
+                Layout {
+                    size: variant.size,
+                    align: self.align,
+                    backend_repr: variant.backend_repr,
+                    fields: FieldsShape::Arbitrary {
+                        offsets: variant.field_offsets.clone(),
+                        in_memory_order: variant.fields_in_memory_order.clone(),
+                    },
+                    largest_niche: variant.largest_niche,
+                    uninhabited: variant.uninhabited,
+                    variants: Variants::Single { index },
+                    unadjusted_abi_align: self.unadjusted_abi_align,
+                }
+            }
+            Variants::Single { index: only } if *only == index => self.clone(),
+            Variants::Single { .. } | Variants::Empty => Layout {
+                size: 0,
+                align: 1,
+                backend_repr: BackendRepr::Memory { sized: true },
+                fields: FieldsShape::Arbitrary {
+                    offsets: vec![0; field_count],
+                    in_memory_order: (0..field_count as u32).collect(),
+                },
+                largest_niche: None,
+                uninhabited: true,
+                variants: Variants::Single { index },
+                unadjusted_abi_align: 1,
+            },
+        }
+    }
+
     pub fn is_unsized(&self) -> bool {
         matches!(self.backend_repr, BackendRepr::Memory { sized: false })
     }

@@ -117,7 +117,7 @@ impl ArgAbi {
     }
 }
 
-fn is_bool(scalar: Scalar) -> bool {
+pub(crate) fn is_bool(scalar: Scalar) -> bool {
     let range = scalar.valid_range();
     matches!(
         scalar,

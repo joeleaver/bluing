@@ -380,10 +380,16 @@ impl FunctionCx<'_, '_, '_> {
         let source = self.int_of(source_ty)?;
         let target_ty = bluing_mir::mono::instance::monomorphize(self.ev, target, self.substs);
         let target = self.int_of(target_ty)?;
-        if source.size == 16 || target.size == 16 {
-            return self.push_wide_cast(source, target, operand);
-        }
         self.push_operand(operand)?;
+        self.push_int_cast(source, target);
+        Ok(())
+    }
+
+    /// Casts the integer of type `source` on the stack to `target`.
+    pub(super) fn push_int_cast(&mut self, source: Int, target: Int) {
+        if source.size == 16 || target.size == 16 {
+            return self.push_wide_cast(source, target);
+        }
         match (source.wide(), target.wide()) {
             // Widening extends as the source's signedness says.
             (false, true) => self.code.push(Instr::Num(if source.signed {
@@ -399,6 +405,5 @@ impl FunctionCx<'_, '_, '_> {
         if target.size < 4 {
             self.extend_narrow(target);
         }
-        Ok(())
     }
 }

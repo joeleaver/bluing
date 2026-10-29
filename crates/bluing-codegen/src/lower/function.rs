@@ -254,7 +254,9 @@ impl FunctionCx<'_, '_, '_> {
             LocalRef::Operand { layout, scalars } => {
                 match rvalue {
                     Rvalue::Aggregate(kind, operands) => {
-                        self.push_aggregate(kind, operands, &layout)?;
+                        let ty = self.body.local(local).ty;
+                        let ty = instance::monomorphize(self.ev, ty, self.substs);
+                        self.push_aggregate(kind, operands, ty, &layout)?;
                     }
                     _ => self.push_rvalue(rvalue)?,
                 }
@@ -286,7 +288,7 @@ impl FunctionCx<'_, '_, '_> {
             Rvalue::Repeat(..) | Rvalue::Aggregate(..) => {
                 unreachable!("an aggregate is built into its place or local")
             }
-            Rvalue::Discriminant(_) => Err(Unsupported::new("reading discriminants")),
+            Rvalue::Discriminant(place) => self.push_discriminant(place),
             Rvalue::CopyForDeref(place) => {
                 self.push_operand(&bluing_mir::mir::Operand::Copy(place.clone()))
             }

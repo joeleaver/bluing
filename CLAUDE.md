@@ -37,8 +37,9 @@ integer operators, floats, 128-bit integers and float `%`, function
 pointers) are done. Step 5, lowering memory and aggregates, is six
 commits (DESIGN.md); 4.5.1 (the frame and places in memory), 4.5.2
 (arguments and results by pointer or cast, copies of values in memory)
-and 4.5.3.1 (structs, tuples, arrays, `[x; N]`, constructor MIR) are
-done. **Next is 4.5.3.2, enums** (see "Part 4 (wasm codegen)" below). What is not supported yet is listed in
+and 4.5.3 (aggregates: structs, tuples, arrays, `[x; N]`, constructor
+MIR, then enums' tags and downcasts) are done. **Next is 4.5.4, global
+memory** (see "Part 4 (wasm codegen)" below). What is not supported yet is listed in
 DESIGN.md and pinned by `subset_*` fixtures. Lints are diagnostics with a `bluing_base::lint::Lint`, whose levels
 `bluing_hir::lint` applies last ("Lints and attributes" in DESIGN.md);
 attribute checks are `bluing-syntax/src/attrs/`. The trait solver is `crates/bluing-typeck/src/traits/`; operators
@@ -129,7 +130,8 @@ generate impl source in
   control flow, with a run harness (done, seven commits); 5. memory
   and aggregates (six commits: 5.1 frame and places, done; 5.2
   arguments and results by pointer or cast, and copies, done; 5.3
-  aggregates (5.3.1 structs, tuples and arrays, done; 5.3.2 enums); 5.4 global memory; 5.5 arrays, slices and `&str`; 5.6
+  aggregates, done in two commits (5.3.1 structs, tuples and arrays;
+  5.3.2 enums); 5.4 global memory; 5.5 arrays, slices and `&str`; 5.6
   the driver);
   5. lowering memory and aggregates, with the frame.
   `wasmparser` (validation, already a dev-dependency of `bluing-codegen`)
@@ -212,8 +214,12 @@ generate impl source in
   `memory_place` (None for operand locals), `load`, `store`, `copy`,
   `load_cast`/`store_cast`, `push_address`), `aggregate.rs`
   (`store_rvalue` into a place: aggregates field by field, `[x; N]`;
-  `push_aggregate` as values; `set_discr`), `pointer.rs` (pointer
-  casts and metadata). `LocalRef::Place` is a local in the frame, or
+  `push_aggregate` as values), `enums.rs` (tags: `tag_value`,
+  `set_discr`, `push_discriminant` with rustc's niche decodings),
+  `pointer.rs` (pointer casts and metadata). A downcast place has the
+  variant's layout (`Layout::for_variant`). To see which layout rustc
+  gives a type, use `#[rustc_dump_layout(debug)]` (renamed from
+  `rustc_layout`) with the pinned nightly. `LocalRef::Place` is a local in the frame, or
   at the pointer an argument or the result is passed by.
   `FunctionCx` holds the `Module` for type indices; `new_module` starts
   one (memory, `__stack_pointer`). Narrow

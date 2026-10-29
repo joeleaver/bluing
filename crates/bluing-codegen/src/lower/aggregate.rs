@@ -8,13 +8,15 @@
 
 use bluing_mir::interpret::{ConstOperand, Scalar as Value};
 use bluing_mir::mir::{AggregateKind, Operand, Rvalue};
-use bluing_ty::layout::{BackendRepr, FieldsShape, Integer, Layout, Primitive, Variants};
+use bluing_ty::layout::{BackendRepr, FieldsShape, Integer, Layout, Primitive, Scalar};
 use bluing_ty::ty::Ty;
 
 use super::Unsupported;
 use super::analyze::{is_operand_layout, layout_of, variant_index};
+use super::enums::Uninhabited;
 use super::function::{FunctionCx, scalars_of};
 use super::place::{PlaceRef, restrict};
+use super::rvalue::Int;
 use crate::abi::{ValType, primitive_vals};
 use crate::wasm::instr::{BlockType, Instr};
 use crate::wasm::num::Num;
@@ -75,51 +77,16 @@ impl FunctionCx<'_, '_, '_> {
         kind: &AggregateKind,
         operands: &[Operand],
     ) -> Result<(), Unsupported> {
-        let variant = self.aggregate_variant(kind, &dst.layout)?;
+        let variant = aggregate_variant(self, kind);
+        let variant_layout = self.variant_layout(dst.ty, &dst.layout, variant);
         for (index, operand) in operands.iter().enumerate() {
             let ty = self.operand_ty(operand);
-            let offset = dst.layout.fields.offset(index);
+            let offset = variant_layout.fields.offset(index);
             let field = self.field_at(dst, offset, ty);
             self.store_operand(&field, operand)?;
         }
-        self.set_discr(&dst.layout, variant);
+        self.set_discr(dst, variant);
         Ok(())
-    }
-
-    /// The index of the variant an aggregate of `kind` and `layout` is.
-    fn aggregate_variant(
-        &mut self,
-        kind: &AggregateKind,
-        layout: &Layout,
-    ) -> Result<u32, Unsupported> {
-        let index = match kind {
-            AggregateKind::Adt {
-                variant: Some(variant),
-                ..
-            } => variant_index(self.ev, *variant),
-            _ => 0,
-        };
-        match layout.variants {
-            Variants::Single { index: only } => {
-                assert_eq!(only, index, "an aggregate of a single variant is of it");
-                Ok(index)
-            }
-            Variants::Multiple { .. } => Err(Unsupported::new("enums of several variants")),
-            Variants::Empty => unreachable!("an aggregate's type has a variant"),
-        }
-    }
-
-    /// Writes the tag of `variant` of a value of `layout` (rustc's
-    /// `codegen_set_discr`): a value of an uninhabited variant cannot be,
-    /// so its code aborts; a single variant has no tag.
-    fn set_discr(&mut self, layout: &Layout, variant: u32) {
-        let Variants::Single { index } = layout.variants else {
-            unreachable!("enums of several variants are not lowered yet")
-        };
-        assert_eq!(index, variant, "a single variant is the aggregate's");
-        if layout.uninhabited {
-            self.code.push(Instr::Unreachable);
-        }
     }
 
     /// Stores `[elem; N]` into `dst`, which is not zero-sized: by filling
@@ -236,26 +203,31 @@ impl FunctionCx<'_, '_, '_> {
         self.code.push(Instr::MemoryFill);
     }
 
-    /// Pushes the values of an aggregate of `kind` from `operands`, of a
-    /// scalar or pair layout `layout` (rustc's `OperandRefBuilder`): each
-    /// field's values where its offset puts them.
+    /// Pushes the values of an aggregate of `kind` from `operands`, of type
+    /// `ty` and a scalar or pair layout `layout` (rustc's
+    /// `OperandRefBuilder`): each field's values where its offset in the
+    /// variant puts them, then the tag; a value no field or tag sets (an
+    /// enum's payload of another variant) is any value.
     pub(super) fn push_aggregate(
         &mut self,
         kind: &AggregateKind,
         operands: &[Operand],
+        ty: Ty,
         layout: &Layout,
     ) -> Result<(), Unsupported> {
-        let variant = self.aggregate_variant(kind, layout)?;
+        let variant = aggregate_variant(self, kind);
+        let variant_layout = self.variant_layout(ty, layout, variant);
         let scalars = scalars_of(layout);
-        // The wasm locals holding each of the layout's scalars, once set.
-        let mut parts: Vec<Option<Vec<u32>>> = vec![None; scalars.len()];
+        // The wasm locals holding each of the layout's scalars once set,
+        // and the primitive of the value they hold.
+        let mut parts: Vec<Option<(Vec<u32>, Primitive)>> = vec![None; scalars.len()];
         for (index, operand) in operands.iter().enumerate() {
-            let ty = self.operand_ty(operand);
-            let field = layout_of(self.ev, ty, self.substs);
+            let field_ty = self.operand_ty(operand);
+            let field = layout_of(self.ev, field_ty, self.substs);
             if field.is_zst() {
                 continue;
             }
-            let is_zero_offset = layout.fields.offset(index) == 0;
+            let is_zero_offset = variant_layout.fields.offset(index) == 0;
             // The scalars of the layout the field's values are.
             let targets: Vec<usize> = match (field.backend_repr, scalars.len()) {
                 (BackendRepr::Scalar(_), 1) if is_zero_offset => vec![0],
@@ -263,43 +235,93 @@ impl FunctionCx<'_, '_, '_> {
                 (BackendRepr::ScalarPair(..), 2) => vec![0, 1],
                 _ => unreachable!("a field of {layout:?} is {field:?}"),
             };
-            let field_scalars = scalars_of(&field);
             self.push_operand(operand)?;
             let mut locals = Vec::new();
-            for (&target, scalar) in targets.iter().zip(&field_scalars) {
-                assert_eq!(
-                    primitive_vals(scalar.primitive()),
-                    primitive_vals(scalars[target].primitive()),
-                    "a field's scalar is the aggregate's"
-                );
+            for (&target, scalar) in targets.iter().zip(&scalars_of(&field)) {
                 let part: Vec<u32> = (primitive_vals(scalar.primitive()).into_iter())
                     .map(|ty| self.new_local(ty))
                     .collect();
-                assert!(parts[target].is_none(), "each scalar is set once");
-                locals.push((target, part));
+                locals.push((target, part, scalar.primitive()));
             }
-            for (_, part) in locals.iter().rev() {
+            for (_, part, _) in locals.iter().rev() {
                 for &local in part.iter().rev() {
                     self.code.push(Instr::LocalSet(local));
                 }
             }
-            for (target, part) in locals {
-                parts[target] = Some(part);
+            for (target, part, primitive) in locals {
+                assert!(parts[target].is_none(), "each scalar is set once");
+                parts[target] = Some((part, primitive));
             }
         }
-        if layout.uninhabited {
-            // Code that cannot run: it aborts, with any values after.
-            self.set_discr(layout, variant);
-            self.push_poison(layout);
-            return Ok(());
+        let tag = match self.tag_value(ty, layout, variant) {
+            Err(Uninhabited) => {
+                // Code that cannot run: it aborts, with any values after.
+                self.code.push(Instr::Unreachable);
+                self.push_poison(layout);
+                return Ok(());
+            }
+            Ok(tag) => tag,
+        };
+        if let Some(tag) = tag {
+            self.push_tag(&tag);
+            let part: Vec<u32> = (primitive_vals(tag.scalar.primitive()).into_iter())
+                .map(|ty| self.new_local(ty))
+                .collect();
+            for &local in part.iter().rev() {
+                self.code.push(Instr::LocalSet(local));
+            }
+            let target = usize::from(layout.fields.offset(tag.field) != 0);
+            assert!(parts[target].is_none(), "the tag is where no field is");
+            parts[target] = Some((part, tag.scalar.primitive()));
         }
-        self.set_discr(layout, variant);
-        for part in parts {
-            let part = part.expect("an aggregate's fields set each of its scalars");
-            for local in part {
-                self.code.push(Instr::LocalGet(local));
+        for (part, scalar) in parts.into_iter().zip(scalars) {
+            match part {
+                Some((locals, from)) => {
+                    for local in locals {
+                        self.code.push(Instr::LocalGet(local));
+                    }
+                    self.transmute_scalar(from, scalar.primitive());
+                }
+                None => {
+                    assert!(
+                        matches!(scalar, Scalar::Union { .. }),
+                        "only a scalar some variant leaves unset is unset"
+                    );
+                    self.push_poison_scalar(scalar);
+                }
             }
         }
         Ok(())
+    }
+
+    /// Makes the value on the stack, of primitive `from`, one of `to`, the
+    /// same size (rustc's `transmute_scalar`): a narrow integer is held
+    /// extended, as `to`'s signedness says.
+    fn transmute_scalar(&mut self, from: Primitive, to: Primitive) {
+        assert_eq!(
+            primitive_vals(from),
+            primitive_vals(to),
+            "a field's scalar is held as the aggregate's"
+        );
+        if let (Primitive::Int(size, from_signed), Primitive::Int(_, to_signed)) = (from, to)
+            && size.size() < 4
+            && from_signed != to_signed
+        {
+            self.extend_narrow(Int {
+                size: size.size(),
+                signed: to_signed,
+            });
+        }
+    }
+}
+
+/// The index of the variant an aggregate of `kind` is.
+fn aggregate_variant(fx: &FunctionCx<'_, '_, '_>, kind: &AggregateKind) -> u32 {
+    match kind {
+        AggregateKind::Adt {
+            variant: Some(variant),
+            ..
+        } => variant_index(fx.ev, *variant),
+        _ => 0,
     }
 }
