@@ -14,7 +14,7 @@ use bluing_hir::resolve::FieldOwner;
 use bluing_ty::ty::{Const, Substs, Ty, TyKind, UintTy};
 
 use super::Elaborator;
-use super::move_paths::MovePathIndex;
+use crate::dataflow::move_paths::MovePathIndex;
 use crate::mir::{
     BasicBlock, BasicBlockData, Constant, ConstantValue, Local, Location, Operand, Place,
     PlaceElem, Rvalue, SourceInfo, Statement, StatementKind, SwitchTargets, Terminator,

@@ -49,8 +49,14 @@ modules on wasmi. Commits 5.1 (host imports, `bluing-wasi`,
 `bluing-codegen/src/lower/entry.rs`, `crates/bluing/tests/scripts.rs`
 running executables against rustc's `wasm32-wasip1` ones) and 5.3
 (`blu run`, `bluing-cli/src/run.rs`) are done: **milestone 4 is
-complete. Next is milestone 5, borrow checking** (DESIGN.md, "Roadmap";
-propose its split first). What is not supported yet is listed in
+complete. Milestone 5, borrow checking, is under way** (DESIGN.md,
+"Milestone 5: borrow checking", split into four parts on 2026-10-29:
+1. moves, initialization and mutability, four commits; 2. regions; 3.
+borrows; 4. drops in constant contexts). Commit 1.1, the dataflow
+framework (`bluing-mir/src/dataflow/`, rustc's `rustc_mir_dataflow`:
+`Analysis`, `iterate_to_fixpoint`, `ResultsCursor`, `visit_results`,
+`MoveData` for any filter, the three initialization analyses), is done;
+drop elaboration and the const qualif resolver run on it. What is not supported yet is listed in
 DESIGN.md and pinned by `subset_*` fixtures. Lints are diagnostics with a `bluing_base::lint::Lint`, whose levels
 `bluing_hir::lint` applies last ("Lints and attributes" in DESIGN.md);
 attribute checks are `bluing-syntax/src/attrs/`. The trait solver is `crates/bluing-typeck/src/traits/`; operators

@@ -6,15 +6,15 @@
 //! while not borrowed). Assigning a value without it does not take it
 //! away, as in rustc.
 
-use std::collections::VecDeque;
 use std::marker::PhantomData;
 
 use super::qualifs::{self, HasMutInterior, NeedsDrop, Qualif};
 use super::{ConstCx, ConstQualifs};
+use crate::dataflow::{Analysis, DenseBitSet, JoinSemiLattice, ResultsCursor};
 use crate::mir::visit::{PlaceContext, Visitor};
 use crate::mir::{
-    BasicBlock, BorrowKind, Local, Location, Operand, Place, Rvalue, Statement, StatementKind,
-    Terminator, TerminatorKind,
+    BasicBlock, Body, BorrowKind, Local, Location, Operand, Place, RETURN_PLACE, Rvalue, Statement,
+    StatementKind, Terminator, TerminatorKind,
 };
 
 /// The qualifs of what the body returns: of `_0` at the first `return`,
@@ -39,106 +39,94 @@ pub fn qualifs_in_return_place(ccx: &mut ConstCx<'_, '_>) -> ConstQualifs {
     }
 }
 
-/// Whether `_0` has qualif `Q` before `block`'s terminator.
+/// Whether `_0` has qualif `Q` at `block`'s `return`.
 fn in_return_place<Q: Qualif>(ccx: &mut ConstCx<'_, '_>, block: BasicBlock) -> bool {
     let ret_ty = ccx.body.return_ty();
     if !Q::in_any_value_of_ty(ccx, ret_ty) {
         return false;
     }
-    let mut state = analyze::<Q>(ccx).swap_remove(block.index());
     let body = ccx.body;
-    let data = body.block(block);
-    for (index, statement) in data.statements.iter().enumerate() {
-        let location = Location {
-            block,
-            statement_index: index,
-        };
-        Transfer::<Q>::new(ccx, &mut state).visit_statement(statement, location);
+    let results = FlowSensitiveAnalysis::<Q> {
+        ccx,
+        _qualif: PhantomData,
     }
-    state.qualif[0]
+    .iterate_to_fixpoint(body);
+    let mut cursor = ResultsCursor::new(body, results);
+    cursor.seek_after_primary_effect(body.terminator_loc(block));
+    cursor.get().qualif.contains(RETURN_PLACE)
 }
 
 /// Which locals have the qualif, and which were borrowed (and so may
 /// have it written into them).
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct State {
-    qualif: Vec<bool>,
-    borrow: Vec<bool>,
+    qualif: DenseBitSet<Local>,
+    borrow: DenseBitSet<Local>,
 }
 
-impl State {
-    /// Adds what `other` has; whether anything changed. As in rustc, the
-    /// borrowed locals are only joined when the qualified ones did not
-    /// change.
+impl JoinSemiLattice for State {
+    /// As in rustc, the borrowed locals are only joined when the
+    /// qualified ones did not change.
     fn join(&mut self, other: &State) -> bool {
-        join(&mut self.qualif, &other.qualif) || join(&mut self.borrow, &other.borrow)
+        self.qualif.join(&other.qualif) || self.borrow.join(&other.borrow)
     }
 }
 
-fn join(set: &mut [bool], other: &[bool]) -> bool {
-    let mut changed = false;
-    for (old, &new) in set.iter_mut().zip(other) {
-        if new && !*old {
-            *old = true;
-            changed = true;
-        }
-    }
-    changed
+/// rustc's `FlowSensitiveAnalysis`: the qualif `Q` of each local.
+struct FlowSensitiveAnalysis<'t, 'c, 'cx, Q> {
+    ccx: &'t mut ConstCx<'c, 'cx>,
+    _qualif: PhantomData<Q>,
 }
 
-/// The state on entry to each block, as rustc's dataflow engine finds it:
-/// every block starts with nothing but the start block, they are visited
-/// in reverse postorder, and then again while what flows into them
-/// changes.
-fn analyze<Q: Qualif>(ccx: &mut ConstCx<'_, '_>) -> Vec<State> {
-    let body = ccx.body;
-    let count = body.local_decls.len();
-    let bottom = State {
-        qualif: vec![false; count],
-        borrow: vec![false; count],
-    };
-    let mut entry = vec![bottom; body.basic_blocks.len()];
-    for arg in 1..=body.arg_count {
-        let ty = body.local_decls[arg].ty;
-        entry[0].qualif[arg] = Q::in_any_value_of_ty(ccx, ty);
+impl<'c, 'cx, Q: Qualif> FlowSensitiveAnalysis<'_, 'c, 'cx, Q> {
+    fn transfer<'t>(&'t mut self, state: &'t mut State) -> Transfer<'t, 'c, 'cx, Q> {
+        Transfer::new(self.ccx, state)
     }
-    let mut worklist: VecDeque<BasicBlock> = body.reverse_postorder().into();
-    let mut queued = vec![false; body.basic_blocks.len()];
-    for block in &worklist {
-        queued[block.index()] = true;
+}
+
+impl<Q: Qualif> Analysis for FlowSensitiveAnalysis<'_, '_, '_, Q> {
+    type Domain = State;
+    type SwitchIntData = ();
+
+    fn bottom_value(&self, body: &Body) -> State {
+        State {
+            qualif: DenseBitSet::new_empty(body.local_decls.len()),
+            borrow: DenseBitSet::new_empty(body.local_decls.len()),
+        }
     }
-    while let Some(block) = worklist.pop_front() {
-        queued[block.index()] = false;
-        let mut state = entry[block.index()].clone();
-        let data = body.block(block);
-        Transfer::<Q>::new(ccx, &mut state).visit_basic_block(block, data);
-        let mut propagate = |target: BasicBlock, state: &State| {
-            if entry[target.index()].join(state) && !queued[target.index()] {
-                queued[target.index()] = true;
-                worklist.push_back(target);
-            }
-        };
-        let kind = &data.terminator().kind;
-        // A call's result is assigned only on the edge where it returns.
-        if let TerminatorKind::Call {
-            destination,
-            target: Some(target),
-            ..
-        } = kind
-        {
-            let mut returned = state.clone();
-            Transfer::<Q>::new(ccx, &mut returned).call_return_effect(destination);
-            propagate(*target, &returned);
-            for succ in kind.successors().into_iter().skip(1) {
-                propagate(succ, &state);
-            }
-        } else {
-            for succ in kind.successors() {
-                propagate(succ, &state);
+
+    // The arguments have the qualif if their types may.
+    fn initialize_start_block(&mut self, body: &Body, state: &mut State) {
+        for arg in 1..=body.arg_count {
+            let ty = body.local_decls[arg].ty;
+            if Q::in_any_value_of_ty(self.ccx, ty) {
+                state.qualif.insert(Local(arg as u32));
             }
         }
     }
-    entry
+
+    fn apply_primary_statement_effect(
+        &mut self,
+        state: &mut State,
+        statement: &Statement,
+        location: Location,
+    ) {
+        self.transfer(state).visit_statement(statement, location);
+    }
+
+    fn apply_primary_terminator_effect<'m>(
+        &mut self,
+        state: &mut State,
+        terminator: &'m Terminator,
+        location: Location,
+    ) -> crate::dataflow::TerminatorEdges<'m> {
+        self.transfer(state).visit_terminator(terminator, location);
+        crate::dataflow::edges(terminator)
+    }
+
+    fn apply_call_return_effect(&mut self, state: &mut State, _: BasicBlock, place: &Place) {
+        self.transfer(state).call_return_effect(place);
+    }
 }
 
 /// What a statement or terminator does to the state.
@@ -161,7 +149,7 @@ impl<'t, 'c, 'cx, Q: Qualif> Transfer<'t, 'c, 'cx, Q> {
         // A value without the qualif keeps the place's, as in rustc (Bluing
         // has no unions, whose fields would always give it).
         if value {
-            self.state.qualif[place.local.index()] = true;
+            self.state.qualif.insert(place.local);
         }
     }
 
@@ -182,8 +170,8 @@ impl<'t, 'c, 'cx, Q: Qualif> Transfer<'t, 'c, 'cx, Q> {
         let ccx = &mut *self.ccx;
         let ty = place.ty(&ccx.body.local_decls, &mut ccx.cx.interner).ty;
         if Q::in_any_value_of_ty(ccx, ty) {
-            self.state.qualif[place.local.index()] = true;
-            self.state.borrow[place.local.index()] = true;
+            self.state.qualif.insert(place.local);
+            self.state.borrow.insert(place.local);
         }
     }
 }
@@ -194,16 +182,16 @@ impl<Q: Qualif> Visitor for Transfer<'_, '_, '_, Q> {
         if Q::IS_CLEARED_ON_MOVE
             && let Operand::Move(place) = operand
             && let Some(local) = place.as_local()
-            && !self.state.borrow[local.index()]
+            && !self.state.borrow.contains(local)
         {
-            self.state.qualif[local.index()] = false;
+            self.state.qualif.remove(local);
         }
     }
 
     fn visit_assign(&mut self, place: &Place, rvalue: &Rvalue, location: Location) {
         let qualif = {
             let state = &*self.state;
-            let mut in_local = |_: &mut ConstCx<'_, '_>, local: Local| state.qualif[local.index()];
+            let mut in_local = |_: &mut ConstCx<'_, '_>, local: Local| state.qualif.contains(local);
             qualifs::in_rvalue::<Q>(self.ccx, &mut in_local, rvalue)
         };
         if !place.is_indirect() {
@@ -238,8 +226,8 @@ impl<Q: Qualif> Visitor for Transfer<'_, '_, '_, Q> {
     fn visit_statement(&mut self, statement: &Statement, location: Location) {
         match statement.kind {
             StatementKind::StorageDead(local) => {
-                self.state.qualif[local.index()] = false;
-                self.state.borrow[local.index()] = false;
+                self.state.qualif.remove(local);
+                self.state.borrow.remove(local);
             }
             _ => self.super_statement(statement, location),
         }

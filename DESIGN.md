@@ -1789,6 +1789,82 @@ In parts, each complete for what it covers:
       `panic=abort` program (SIGABRT) give. A script with errors does not
       run (status 1). CLI tests. With this, milestone 4 is done.
 
+## Milestone 5: borrow checking
+
+Borrow checking is rustc's `rustc_borrowck` on the MIR after promotion
+(rustc's `mir_promoted`), with the dataflow of `rustc_mir_dataflow`,
+ported function by function at the nightly Bluing follows. Both live in
+`bluing-mir` (`dataflow/` and `borrowck/`), not a crate of their own:
+evaluating a constant needs its body borrow checked first, as rustc's
+`mir_drops_elaborated_and_const_checked` taints a body borrow checking
+rejected, and the evaluator is `bluing-mir`'s. Errors keep rustc's
+primary span and message (Bluing has no labels or notes); which errors
+are reported, after rustc's deduplication, must be rustc's.
+
+Split on 2026-10-29, in four parts:
+
+1. **Moves, initialization and mutability**: everything in
+   `rustc_borrowck` that does not need regions or borrows. Until part 3,
+   access conflicts with borrows (`check_access_for_conflict`) are not
+   checked, so programs rustc rejects for them are still accepted (as
+   before milestone 5). Four commits:
+   1. **The dataflow framework** (`bluing-mir/src/dataflow/`): rustc's
+      `Analysis` (bottom value, start block, early and primary
+      statement and terminator effects, call return and `switchInt` edge
+      effects), forward iteration to a fixpoint in reverse postorder, the
+      results cursor and `visit_results`, a dense bit set, and move data
+      for any filter (`MoveData::gather_moves`: move paths, moves, inits
+      and their location and path maps, `rev_lookup` with rustc's
+      `LookupResult::Parent(Option<_>)`). `MaybeInitializedPlaces`,
+      `MaybeUninitializedPlaces` and `EverInitializedPlaces` with rustc's
+      options. Drop elaboration and const checking's qualif dataflow
+      (`check_consts/resolver.rs`, rustc's `FlowSensitiveAnalysis`) move
+      onto it from their own fixpoints, unchanged in behavior. Backward
+      analyses come with liveness (part 2).
+   2. **Moves and initialization** (`bluing-mir/src/borrowck/`): the
+      borrow checker's visit (`MirBorrowckCtxt`, in reverse postorder,
+      over the uninitialized and ever-initialized states), with
+      `consume_operand`, `consume_rvalue`, `mutate_place`,
+      `check_if_full_path_is_moved`,
+      `check_if_path_or_subpath_is_moved` and
+      `check_if_assigned_path_is_moved`; `report_use_of_moved_or_uninitialized`
+      with `get_moved_indexes` and rustc's buffering: a use of a moved
+      value (E0382, `moved`), of a possibly uninitialized one (E0381,
+      `uninitialized`). Call arguments carry their spans in MIR (rustc's
+      `Spanned<Operand>`), where rustc reports a moved argument. The
+      `mir_borrowck` query: the driver checks every body; a body it
+      rejected is tainted, so evaluating it fails without more errors.
+   3. **Move errors**: `check_movable_place` (out of a reference or raw
+      pointer, E0507; out of an array or slice by index, E0508; out of a
+      type with a destructor, E0509, which waits for `Drop` in milestone
+      6), rustc's grouping of them by the binding's match place (MIR
+      records `opt_match_place` for each binding, as rustc's
+      `VarBindingForm`), all as `move-out`; promoted bodies' moves.
+   4. **Mutability**: `check_access_permissions` and `is_mutable`:
+      assigning twice to an immutable variable (E0384), assigning through
+      or to what is not mutable (E0594), borrowing it mutably (E0596),
+      all as `mutability`, with rustc's buffering of mutable-borrow
+      errors by span; `used_mut`, `gather_used_muts` and the `unused_mut`
+      lint.
+2. **Regions**: user type annotations in MIR (`AscribeUserType`,
+   `user_type_annotations`, which THIR and MIR building gain), universal
+   regions and renumbering, the MIR type checker generating outlives
+   constraints (with higher-ranked function pointers, and the `Subtyper`
+   casts runtime MIR lacks until then), liveness (the backward
+   dataflow), region inference (SCCs, type tests) and region errors
+   ("lifetime may not live long enough", E0515, E0521, E0621, ...). Its
+   commits are decided when it starts.
+3. **Borrows**: the borrow set, the `Borrows` dataflow killing borrows
+   where their region ends, `places_conflict`, access conflicts (E0499,
+   E0502, E0503, E0505, E0506, E0510, E0597, E0716, E0713), two-phase
+   borrows, invalidation at exit; region scopes verified against rustc's
+   fixtures for them (milestone 4, part 1).
+4. **Drops in constant contexts**: rustc's `check_live_drops` on
+   drop-elaborated MIR with the `NeedsNonConstDrop` qualif, so a
+   constant context dropping a value whose destructor may not be `const`
+   is E0493, where Bluing reports `not-yet-supported` today
+   (`bluing-typeck/src/const_check.rs`).
+
 ## Testing
 
 - **The rustc oracle.** Each file in `crates/bluing/tests/fixtures` is a
@@ -1837,7 +1913,7 @@ In parts, each complete for what it covers:
    MIR, constant evaluation and codegen".
 5. **Borrow checking**: moves and initialization (on the move paths and
    initialization dataflow drop elaboration brings in milestone 4), then
-   regions and NLL.
+   regions and NLL. In four parts; see "Milestone 5: borrow checking".
 6. **Standard library** in Bluing: `Vec`, `String`, `Option`, `Result`,
    `Box`, `Rc`, `RefCell`, iterators.
 7. **Closures, `dyn Trait`, `impl Trait`.**

@@ -4,8 +4,8 @@
 
 use bluing_ty::ty::{Mutability, Ty, TyKind, UintTy};
 
-use super::super::move_paths::MovePathIndex;
 use super::{DropCtxt, DropFlagMode, Unwind};
+use crate::dataflow::move_paths::MovePathIndex;
 use crate::mir::{
     BasicBlock, BinOp, CastKind, CoercionSource, Local, Operand, Place, PlaceElem, PointerCoercion,
     RawPtrKind, Rvalue, SwitchTargets, TerminatorKind, UnOp, WithRetag,

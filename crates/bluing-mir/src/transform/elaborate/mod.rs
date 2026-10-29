@@ -8,16 +8,19 @@
 //! drops the fields still there of a value partly moved out of).
 
 mod drop;
-mod inits;
-mod move_paths;
 
 use bluing_base::TextRange;
 use bluing_ty::{ConstEval, TyCx};
 use bluing_typeck::BodyEnv;
 
 use self::drop::{DropFlagMode, DropStyle, Unwind, elaborate_drop};
-use self::inits::{Analysis, DropFlagState, Kind, State};
-use self::move_paths::{LookupResult, MoveData, MovePathIndex};
+use crate::dataflow::drop_flag_effects::{
+    DropFlagState, EnumSwitches, drop_flag_effects_for_function_entry,
+    drop_flag_effects_for_location, move_path_children_matching, on_all_children_bits,
+};
+use crate::dataflow::impls::{MaybeInitializedPlaces, MaybeUninitializedPlaces};
+use crate::dataflow::move_paths::{LookupResult, MoveData, MovePathIndex};
+use crate::dataflow::{Analysis, DenseBitSet, ResultsCursor};
 use crate::mir::{
     BasicBlock, Body, Constant, ConstantValue, Local, Location, Operand, Place, PlaceElem, Rvalue,
     TerminatorKind, UnwindAction, WithRetag,
@@ -30,14 +33,26 @@ pub fn elaborate_drops(
     env: &mut BodyEnv,
     body: &mut Body,
 ) {
-    let data = MoveData::gather_moves(cx, consts, env, body);
+    let data = MoveData::gather_moves(cx, body, &mut |cx, ty| env.needs_drop(cx, consts, ty));
+    let switches = EnumSwitches::compute(cx, consts, body);
     let patch = {
         let body = &*body;
-        let inits = Analysis::new(Kind::Inits, body, &data, Vec::new());
-        let inits_entry = inits::iterate_to_fixpoint(cx, consts, &inits);
-        let dead_unwinds = compute_dead_unwinds(body, &inits, &inits_entry);
-        let uninits = Analysis::new(Kind::Uninits, body, &data, dead_unwinds);
-        let uninits_entry = inits::iterate_to_fixpoint(cx, consts, &uninits);
+        let mut inits = ResultsCursor::new(
+            body,
+            MaybeInitializedPlaces::new(body, &data, &switches)
+                .exclude_inactive_in_otherwise()
+                .skipping_unreachable_unwind()
+                .iterate_to_fixpoint(body),
+        );
+        let dead_unwinds = compute_dead_unwinds(body, &mut inits);
+        let uninits = ResultsCursor::new(
+            body,
+            MaybeUninitializedPlaces::new(body, &data)
+                .include_inactive_in_otherwise()
+                .mark_inactive_variants_as_uninit(&switches)
+                .skipping_unreachable_unwind(dead_unwinds)
+                .iterate_to_fixpoint(body),
+        );
         let mut elaborator = Elaborator {
             cx,
             consts,
@@ -45,11 +60,7 @@ pub fn elaborate_drops(
             body,
             data: &data,
             inits,
-            inits_entry,
             uninits,
-            uninits_entry,
-            maybe_init: None,
-            maybe_uninit: None,
             drop_flags: vec![None; data.move_paths.len()],
             patch: MirPatch::new(body),
         };
@@ -61,8 +72,11 @@ pub fn elaborate_drops(
 
 /// The `drop`s that unwind to a cleanup block but drop nothing, so cannot
 /// unwind.
-fn compute_dead_unwinds(body: &Body, inits: &Analysis<'_>, entry: &[State]) -> Vec<bool> {
-    let mut dead = vec![false; body.basic_blocks.len()];
+fn compute_dead_unwinds(
+    body: &Body,
+    inits: &mut ResultsCursor<'_, MaybeInitializedPlaces<'_>>,
+) -> DenseBitSet<BasicBlock> {
+    let mut dead = DenseBitSet::new_empty(body.basic_blocks.len());
     for (index, block) in body.basic_blocks.iter().enumerate() {
         let TerminatorKind::Drop {
             place,
@@ -72,12 +86,11 @@ fn compute_dead_unwinds(body: &Body, inits: &Analysis<'_>, entry: &[State]) -> V
         else {
             continue;
         };
-        let location = Location {
-            block: BasicBlock(index as u32),
-            statement_index: block.statements.len(),
-        };
-        let state = inits::state_before(inits, entry, location);
-        dead[index] = inits.is_unwind_dead(place, &state);
+        let block = BasicBlock(index as u32);
+        inits.seek_before_primary_effect(body.terminator_loc(block));
+        if inits.analysis().is_unwind_dead(place, inits.get()) {
+            dead.insert(block);
+        }
     }
     dead
 }
@@ -88,13 +101,9 @@ pub(super) struct Elaborator<'e, 'cx> {
     pub env: &'e mut BodyEnv,
     pub body: &'e Body,
     pub data: &'e MoveData,
-    inits: Analysis<'e>,
-    inits_entry: Vec<State>,
-    uninits: Analysis<'e>,
-    uninits_entry: Vec<State>,
-    /// The states where the drop being elaborated is.
-    maybe_init: State,
-    maybe_uninit: State,
+    /// Where the drop being elaborated is, once `seek_before` went there.
+    inits: ResultsCursor<'e, MaybeInitializedPlaces<'e>>,
+    uninits: ResultsCursor<'e, MaybeUninitializedPlaces<'e>>,
     /// The drop flag of each move path that has one.
     drop_flags: Vec<Option<Local>>,
     pub patch: MirPatch,
@@ -102,13 +111,15 @@ pub(super) struct Elaborator<'e, 'cx> {
 
 impl Elaborator<'_, '_> {
     fn seek_before(&mut self, location: Location) {
-        self.maybe_init = inits::state_before(&self.inits, &self.inits_entry, location);
-        self.maybe_uninit = inits::state_before(&self.uninits, &self.uninits_entry, location);
+        self.inits.seek_before_primary_effect(location);
+        self.uninits.seek_before_primary_effect(location);
     }
 
     fn maybe_init_uninit(&self, path: MovePathIndex) -> (bool, bool) {
-        let contains = |state: &State| state.as_ref().is_some_and(|state| state[path.index()]);
-        (contains(&self.maybe_init), contains(&self.maybe_uninit))
+        (
+            self.inits.get().contains(path),
+            self.uninits.get().contains(path),
+        )
     }
 
     /// How a drop of `path` (with what is under it, if `Deep`) must be
@@ -118,7 +129,7 @@ impl Elaborator<'_, '_> {
             DropFlagMode::Shallow => (self.maybe_init_uninit(path), false),
             DropFlagMode::Deep => {
                 let (mut some_init, mut some_uninit, mut count) = (false, false, 0);
-                self.data.on_all_children(path, &mut |child| {
+                on_all_children_bits(self.data, path, &mut |child| {
                     let (init, uninit) = self.maybe_init_uninit(child);
                     some_init |= init;
                     some_uninit |= uninit;
@@ -140,8 +151,7 @@ impl Elaborator<'_, '_> {
             DropFlagMode::Shallow => self.set_drop_flag(location, path, DropFlagState::Absent),
             DropFlagMode::Deep => {
                 let mut paths = Vec::new();
-                self.data
-                    .on_all_children(path, &mut |child| paths.push(child));
+                on_all_children_bits(self.data, path, &mut |child| paths.push(child));
                 for child in paths {
                     self.set_drop_flag(location, child, DropFlagState::Absent);
                 }
@@ -150,14 +160,16 @@ impl Elaborator<'_, '_> {
     }
 
     pub fn field_subpath(&self, path: MovePathIndex, field: usize) -> Option<MovePathIndex> {
-        self.data.child_matching(
+        move_path_children_matching(
+            self.data,
             path,
             |elem| matches!(*elem, PlaceElem::Field(index, _) if index == field),
         )
     }
 
     pub fn array_subpath(&self, path: MovePathIndex, index: u64) -> Option<MovePathIndex> {
-        self.data.child_matching(
+        move_path_children_matching(
+            self.data,
             path,
             |elem| matches!(*elem, PlaceElem::ConstantIndex { offset, .. } if offset == index),
         )
@@ -168,8 +180,9 @@ impl Elaborator<'_, '_> {
         path: MovePathIndex,
         variant: bluing_hir::VariantId,
     ) -> Option<MovePathIndex> {
-        self.data
-            .child_matching(path, |elem| *elem == PlaceElem::Downcast(variant))
+        move_path_children_matching(self.data, path, |elem| {
+            *elem == PlaceElem::Downcast(variant)
+        })
     }
 
     pub fn get_drop_flag(&self, path: MovePathIndex) -> Option<Operand> {
@@ -218,12 +231,12 @@ impl Elaborator<'_, '_> {
             let TerminatorKind::Drop { place, .. } = &terminator.kind else {
                 continue;
             };
-            let LookupResult::Exact(path) = self.data.find(place) else {
+            let LookupResult::Exact(path) = self.data.rev_lookup.find(place) else {
                 continue;
             };
             self.seek_before(body.terminator_loc(BasicBlock(index as u32)));
             let mut flagged = Vec::new();
-            self.data.on_all_children(path, &mut |child| {
+            on_all_children_bits(self.data, path, &mut |child| {
                 if let (true, true) = self.maybe_init_uninit(child) {
                     flagged.push(child);
                 }
@@ -257,7 +270,7 @@ impl Elaborator<'_, '_> {
             }
             // A drop of what has no move path (behind a reference, after
             // being replaced) stays.
-            let LookupResult::Exact(path) = self.data.find(place) else {
+            let LookupResult::Exact(path) = self.data.rev_lookup.find(place) else {
                 continue;
             };
             let unwind = match unwind {
@@ -319,9 +332,7 @@ impl Elaborator<'_, '_> {
             statement_index: 0,
         };
         let mut paths = Vec::new();
-        inits::drop_flag_effects_for_function_entry(self.body, self.data, &mut |path| {
-            paths.push(path)
-        });
+        drop_flag_effects_for_function_entry(self.body, self.data, &mut |path, _| paths.push(path));
         for path in paths {
             self.set_drop_flag(start, path, DropFlagState::Present);
         }
@@ -344,7 +355,7 @@ impl Elaborator<'_, '_> {
                     statement_index,
                 };
                 let mut effects = Vec::new();
-                inits::drop_flag_effects_for_location(body, self.data, location, &mut |p, s| {
+                drop_flag_effects_for_location(body, self.data, location, &mut |p, s| {
                     effects.push((p, s))
                 });
                 for (path, state) in effects {
@@ -367,10 +378,9 @@ impl Elaborator<'_, '_> {
     }
 
     fn set_flags_of(&mut self, location: Location, place: &Place, state: DropFlagState) {
-        if let LookupResult::Exact(path) = self.data.find(place) {
+        if let LookupResult::Exact(path) = self.data.rev_lookup.find(place) {
             let mut paths = Vec::new();
-            self.data
-                .on_all_children(path, &mut |child| paths.push(child));
+            on_all_children_bits(self.data, path, &mut |child| paths.push(child));
             for child in paths {
                 self.set_drop_flag(location, child, state);
             }

@@ -211,6 +211,15 @@ impl Body {
     pub fn return_ty(&self) -> Ty {
         self.local_decls[RETURN_PLACE.index()].ty
     }
+
+    /// Where the statement or terminator at `location` is.
+    pub fn source_info(&self, location: Location) -> &SourceInfo {
+        let block = self.block(location.block);
+        match block.statements.get(location.statement_index) {
+            Some(statement) => &statement.source_info,
+            None => &block.terminator().source_info,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
