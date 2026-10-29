@@ -35,7 +35,7 @@ pub struct PromotedMir {
 /// (an index or divisor), which `ev` does.
 pub fn mir_promoted(ev: &mut Evaluator<'_, '_>, mut body: Body) -> PromotedMir {
     required_consts::compute_required_consts(&mut body);
-    let mut env = BodyEnv::new(ev.cx, body.owner);
+    let mut env = BodyEnv::new(ev.cx, body.owner.body());
     let (mut temps, candidates) = promote::collect_temps_and_candidates(&body);
     let candidates = promote::validate_candidates(ev, &mut env, &body, &mut temps, candidates);
     let substs = env.identity_substs(ev.cx);

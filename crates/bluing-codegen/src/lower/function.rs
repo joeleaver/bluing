@@ -9,7 +9,7 @@ use bluing_mir::mono::instance::{self, Instance};
 use bluing_ty::layout::{BackendRepr, Layout, Scalar};
 use bluing_ty::ty::Substs;
 
-use super::analyze::{LocalKind, is_operand_layout, layout_of, local_kinds};
+use super::analyze::{LocalKind, layout_of, local_kinds};
 use super::frame::Frame;
 use super::place::PlaceRef;
 use super::{Functions, Unsupported};
@@ -239,24 +239,10 @@ impl FunctionCx<'_, '_, '_> {
     /// `place = rvalue`.
     fn lower_assign(&mut self, place: &Place, rvalue: &Rvalue) -> Result<(), Unsupported> {
         if let Some(dst) = self.memory_place(place)? {
-            if dst.layout.is_zst() {
-                return Ok(());
+            if !dst.layout.is_zst() {
+                self.store_rvalue(&dst, rvalue)?;
             }
-            if is_operand_layout(&dst.layout) {
-                self.push_rvalue(rvalue)?;
-                self.store(&dst);
-                return Ok(());
-            }
-            // A value that stays in memory: copied, or built.
-            return match rvalue {
-                Rvalue::Use(operand, _) => {
-                    let src = self.memory_operand(operand)?;
-                    self.copy(&dst, &src);
-                    Ok(())
-                }
-                Rvalue::Repeat(..) | Rvalue::Aggregate(..) => Err(Unsupported::new("aggregates")),
-                _ => unreachable!("a value in memory is copied or built"),
-            };
+            return Ok(());
         }
         // An operand local (the analysis gave any local written through a
         // projection a place).
@@ -265,8 +251,13 @@ impl FunctionCx<'_, '_, '_> {
             .expect("an operand local is assigned whole");
         match self.locals[local.index()].clone() {
             LocalRef::Zst => {}
-            LocalRef::Operand { scalars, .. } => {
-                self.push_rvalue(rvalue)?;
+            LocalRef::Operand { layout, scalars } => {
+                match rvalue {
+                    Rvalue::Aggregate(kind, operands) => {
+                        self.push_aggregate(kind, operands, &layout)?;
+                    }
+                    _ => self.push_rvalue(rvalue)?,
+                }
                 self.set_scalars(&scalars);
             }
             LocalRef::Unused => unreachable!("an assigned local is defined"),
@@ -283,14 +274,18 @@ impl FunctionCx<'_, '_, '_> {
     }
 
     /// Pushes the value of `rvalue`.
-    fn push_rvalue(&mut self, rvalue: &Rvalue) -> Result<(), Unsupported> {
+    pub(super) fn push_rvalue(&mut self, rvalue: &Rvalue) -> Result<(), Unsupported> {
         match rvalue {
             Rvalue::Use(operand, _) => self.push_operand(operand),
             Rvalue::BinaryOp(op, operands) => self.push_binary(*op, &operands.0, &operands.1),
             Rvalue::UnaryOp(op, operand) => self.push_unary(*op, operand),
             Rvalue::Cast(kind, operand, ty) => self.push_cast(*kind, operand, *ty),
             Rvalue::Ref(_, place) | Rvalue::RawPtr(_, place) => self.push_reference(place),
-            Rvalue::Repeat(..) | Rvalue::Aggregate(..) => Err(Unsupported::new("aggregates")),
+            // Built where they go (`aggregate.rs`); `[x; N]` of a value
+            // is in memory.
+            Rvalue::Repeat(..) | Rvalue::Aggregate(..) => {
+                unreachable!("an aggregate is built into its place or local")
+            }
             Rvalue::Discriminant(_) => Err(Unsupported::new("reading discriminants")),
             Rvalue::CopyForDeref(place) => {
                 self.push_operand(&bluing_mir::mir::Operand::Copy(place.clone()))

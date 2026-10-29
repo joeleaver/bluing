@@ -49,6 +49,9 @@ pub struct MonoItems {
     pub items: BTreeSet<MonoItem>,
     /// The bodies of the clone shims among them.
     pub shims: BTreeMap<Ty, Rc<Body>>,
+    /// The bodies of the constructors among them, generic over their
+    /// types' parameters.
+    pub ctors: BTreeMap<CallableId, Rc<Body>>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -68,6 +71,7 @@ pub fn collect(ev: &mut Evaluator<'_, '_>, crates: &[(CrateId, &Reachability)]) 
         mentioned: BTreeSet::new(),
         recursion_depths: BTreeMap::new(),
         shims: BTreeMap::new(),
+        ctors: BTreeMap::new(),
         diagnostics: Vec::new(),
         fatal: false,
     };
@@ -84,6 +88,7 @@ pub fn collect(ev: &mut Evaluator<'_, '_>, crates: &[(CrateId, &Reachability)]) 
     MonoItems {
         items: collector.visited,
         shims: collector.shims,
+        ctors: collector.ctors,
         diagnostics: collector.diagnostics,
     }
 }
@@ -96,6 +101,7 @@ struct Collector {
     /// How deep each definition is instantiated within itself.
     recursion_depths: BTreeMap<InstanceDef, usize>,
     shims: BTreeMap<Ty, Rc<Body>>,
+    ctors: BTreeMap<CallableId, Rc<Body>>,
     diagnostics: Vec<Diagnostic>,
     /// The recursion limit was reached: rustc stops there.
     fatal: bool,
@@ -223,7 +229,7 @@ impl Collector {
         let Some(body) = self.instance_body(ev, instance) else {
             return;
         };
-        let file = crate::check_consts::owner_loc(ev.cx, body.owner).0;
+        let file = crate::check_consts::mir_owner_loc(ev.cx, body.owner).0;
         let mut collector = used::UsedCollector {
             ev,
             collector: self,
@@ -242,7 +248,7 @@ impl Collector {
         drop(collector);
         // Every required constant, so that a failing one fails here.
         // (rustc gives the values' items no place.)
-        let owner_span = Some(crate::check_consts::owner_loc(ev.cx, body.owner));
+        let owner_span = Some(crate::check_consts::mir_owner_loc(ev.cx, body.owner));
         for constant in &body.required_consts {
             let pointers = self.eval_constant(ev, constant, instance.substs);
             for pointer in pointers {
@@ -258,8 +264,8 @@ impl Collector {
         }
     }
 
-    /// The MIR of `instance`: a function's runtime MIR, a clone shim's;
-    /// constructors and intrinsics use nothing.
+    /// The MIR of `instance`: a function's runtime MIR, a clone shim's or
+    /// a constructor's; intrinsics have none.
     fn instance_body(
         &mut self,
         ev: &mut Evaluator<'_, '_>,
@@ -278,7 +284,13 @@ impl Collector {
                     .or_insert_with(|| Rc::new(super::shim::build_clone_shim(ev, clone, ty)))
                     .clone(),
             ),
-            InstanceDef::Item(_) | InstanceDef::Intrinsic(_) => None,
+            InstanceDef::Item(ctor) => Some(
+                self.ctors
+                    .entry(ctor)
+                    .or_insert_with(|| Rc::new(super::shim::build_adt_ctor(ev, ctor)))
+                    .clone(),
+            ),
+            InstanceDef::Intrinsic(_) => None,
         }
     }
 

@@ -68,10 +68,10 @@ fn check_instance(
             .body
             .clone(),
         InstanceDef::CloneShim(..) => mono.shims[&shim_ty(instance)].clone(),
-        // A constructor's body only builds its value from the arguments.
-        InstanceDef::Item(_) | InstanceDef::Intrinsic(_) => return None,
+        InstanceDef::Item(ctor) => mono.ctors[&ctor].clone(),
+        InstanceDef::Intrinsic(_) => return None,
     };
-    let file = crate::check_consts::owner_loc(ev.cx, body.owner).0;
+    let file = crate::check_consts::mir_owner_loc(ev.cx, body.owner).0;
     // Each local, at its declaration.
     for decl in &body.local_decls {
         let ty = instance::monomorphize(ev, decl.ty, substs);

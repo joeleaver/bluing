@@ -38,7 +38,7 @@ pub fn validate_candidates(
     temps: &mut [TempState],
     candidates: Vec<Location>,
 ) -> Vec<Location> {
-    let const_kind = crate::check_consts::const_context(ev.cx.hir, body.owner);
+    let const_kind = crate::check_consts::const_context(ev.cx.hir, body.owner.body());
     let mut validator = Validator {
         ev,
         env,

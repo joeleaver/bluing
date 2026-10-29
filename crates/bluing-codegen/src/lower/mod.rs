@@ -5,10 +5,12 @@
 //! (`analyze.rs`), its statements and terminators as instructions.
 //!
 //! What the rest of step 5 of DESIGN.md's part 4 lowers is still
-//! [`Unsupported`]: aggregates and discriminants, constants in memory and
+//! [`Unsupported`]: enums of several variants and their discriminants,
+//! constants in memory and
 //! statics, wide pointers and indexing. The driver does not call code
 //! generation until all of it is lowered.
 
+mod aggregate;
 mod analyze;
 mod builtins;
 mod call;
@@ -236,9 +238,7 @@ fn instance_body(
             Ok(mir.body.clone())
         }
         InstanceDef::CloneShim(_, ty) => Ok(mono.shims[&ty].clone()),
-        InstanceDef::Item(_) => Err(Unsupported::new(
-            "constructors called as functions (aggregates, step 5)",
-        )),
+        InstanceDef::Item(ctor) => Ok(mono.ctors[&ctor].clone()),
         InstanceDef::Intrinsic(_) => unreachable!("intrinsics have no function"),
     }
 }

@@ -34,7 +34,7 @@ pub(super) struct PlaceRef {
 
 /// The alignment known at `offset` bytes past an address aligned to
 /// `align` (rustc's `Align::restrict_for_offset`).
-fn restrict(align: u64, offset: u64) -> u64 {
+pub(super) fn restrict(align: u64, offset: u64) -> u64 {
     if offset == 0 {
         align
     } else {

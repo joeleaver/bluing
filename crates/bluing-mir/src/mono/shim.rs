@@ -1,18 +1,83 @@
-//! The MIR of `Clone::clone` for a type whose `Clone` the compiler
-//! provides, as rustc's `build_clone_shim` (`rustc_mir_transform/src/
-//! shim.rs`): a function item or pointer is copied, a tuple's fields are
-//! cloned one by one, each clone's unwinding dropping the fields cloned
-//! before it.
+//! MIR the compiler makes, as rustc's `rustc_mir_transform/src/shim.rs`
+//! does: `Clone::clone` for a type whose `Clone` the compiler provides
+//! (`build_clone_shim`: a function item or pointer is copied, a tuple's
+//! fields are cloned one by one, each clone's unwinding dropping the
+//! fields cloned before it), and a constructor called as a function
+//! (`build_adt_ctor`: its value built from its arguments).
 
 use bluing_hir::FnId;
-use bluing_ty::ty::{CallableId, GenericArg, Mutability, Region, Ty, TyKind};
+use bluing_ty::ty::{AdtId, CallableId, GenericArg, Mutability, Region, Ty, TyKind};
 
 use crate::interpret::Evaluator;
 use crate::mir::{
-    BasicBlock, BasicBlockData, Body, BorrowKind, CallSource, Constant, ConstantValue, Local,
-    LocalDecl, LocalInfo, Operand, Place, PlaceElem, RETURN_PLACE, Rvalue, SourceInfo,
-    SourceScopeData, Statement, StatementKind, Terminator, TerminatorKind, UnwindAction, WithRetag,
+    AggregateKind, BasicBlock, BasicBlockData, Body, BorrowKind, CallSource, Constant,
+    ConstantValue, Local, LocalDecl, LocalInfo, MirOwner, Operand, Place, PlaceElem, RETURN_PLACE,
+    Rvalue, SourceInfo, SourceScopeData, Statement, StatementKind, Terminator, TerminatorKind,
+    UnwindAction, WithRetag,
 };
+
+/// The MIR of the constructor `ctor`, generic over its type's parameters
+/// (rustc's `build_adt_ctor`): `_0 = Ctor(move _1, ..)`. rustc's passes up
+/// to runtime MIR leave it as built.
+pub fn build_adt_ctor(ev: &mut Evaluator<'_, '_>, ctor: CallableId) -> Body {
+    let owner = MirOwner::Ctor(ctor);
+    let substs = owner.env(ev.cx).identity_substs(ev.cx);
+    let (inputs, output) = ev.env.callable_sig(ev.cx, ev.q, ctor, substs);
+    let range = crate::check_consts::mir_owner_loc(ev.cx, owner).1;
+    let source_info = SourceInfo::outermost(range);
+    // The return place, then the arguments, which are not mutable (rustc's
+    // `local_decls_for_sig`).
+    let local = |ty, mutability| LocalDecl {
+        mutability,
+        ty,
+        source_info,
+        info: LocalInfo::Temp,
+    };
+    let local_decls: Vec<LocalDecl> = std::iter::once(local(output, Mutability::Mut))
+        .chain(inputs.iter().map(|&ty| local(ty, Mutability::Not)))
+        .collect();
+    let (adt, variant) = match ctor {
+        CallableId::StructCtor(id) => (AdtId::Struct(id), None),
+        CallableId::VariantCtor(id) => (AdtId::Enum(ev.cx.hir.variants[id].parent), Some(id)),
+        CallableId::Fn(_) => unreachable!("a function is no constructor"),
+    };
+    let fields = (1..=inputs.len())
+        .map(|index| Operand::Move(Place::local(Local(index as u32))))
+        .collect();
+    let kind = AggregateKind::Adt {
+        adt,
+        variant,
+        substs,
+    };
+    let statement = Statement {
+        source_info,
+        kind: StatementKind::Assign(
+            Place::local(RETURN_PLACE),
+            Rvalue::Aggregate(Box::new(kind), fields),
+        ),
+    };
+    Body {
+        owner,
+        promoted: None,
+        basic_blocks: vec![BasicBlockData {
+            statements: vec![statement],
+            terminator: Some(Terminator {
+                source_info,
+                kind: TerminatorKind::Return,
+            }),
+            is_cleanup: false,
+        }],
+        source_scopes: vec![SourceScopeData {
+            range,
+            parent: None,
+            lint_root: None,
+        }],
+        local_decls,
+        arg_count: inputs.len(),
+        var_debug_info: Vec::new(),
+        required_consts: Vec::new(),
+    }
+}
 
 /// The shim of `clone` (`Clone::clone`) for `self_ty`.
 pub fn build_clone_shim(ev: &mut Evaluator<'_, '_>, clone: FnId, self_ty: Ty) -> Body {
@@ -63,7 +128,7 @@ impl CloneShimBuilder {
             info: LocalInfo::Temp,
         };
         let body = Body {
-            owner: bluing_hir::BodyOwner::Fn(clone),
+            owner: crate::mir::MirOwner::Body(bluing_hir::BodyOwner::Fn(clone)),
             promoted: None,
             basic_blocks: Vec::new(),
             source_scopes: vec![SourceScopeData {

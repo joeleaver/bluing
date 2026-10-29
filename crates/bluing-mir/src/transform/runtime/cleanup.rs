@@ -106,7 +106,10 @@ pub fn critical_call_edges(body: &mut Body) {
 /// exception handling feature, under `panic=abort`, does not unwind. The
 /// cleanup blocks nothing reaches then go.
 pub fn abort_unwinding_calls(body: &mut Body) {
-    if !matches!(body.owner, bluing_hir::body::BodyOwner::Fn(_)) {
+    if !matches!(
+        body.owner,
+        crate::mir::MirOwner::Body(bluing_hir::body::BodyOwner::Fn(_))
+    ) {
         return;
     }
     for block in &mut body.basic_blocks {

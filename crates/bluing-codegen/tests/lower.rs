@@ -33,7 +33,11 @@ fn what_is_not_lowered_yet_is_reported() {
     let cases = [
         (
             "pub fn array() -> u8 { let a = [7u8; 16]; let r = &a; r[3] }",
-            "aggregates, in `array`",
+            "indexing, in `array`",
+        ),
+        (
+            "pub fn some(x: u32) -> Option<u32> { Some(x) }",
+            "enums of several variants, in `some`",
         ),
         (
             "const T: [u8; 4] = [1, 2, 3, 4];\n\

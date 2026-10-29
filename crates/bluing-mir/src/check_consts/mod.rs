@@ -138,6 +138,25 @@ pub fn owner_loc(cx: &TyCx<'_>, owner: BodyOwner) -> (FileId, TextRange) {
     (loc.file, loc.range)
 }
 
+/// Where the code of MIR of `owner` is: its item's, or a constructor's
+/// struct or variant.
+pub fn mir_owner_loc(cx: &TyCx<'_>, owner: crate::mir::MirOwner) -> (FileId, TextRange) {
+    let hir = cx.hir;
+    let loc = match owner {
+        crate::mir::MirOwner::Body(owner) => return owner_loc(cx, owner),
+        crate::mir::MirOwner::Ctor(bluing_ty::ty::CallableId::StructCtor(id)) => {
+            hir.structs[id].loc
+        }
+        crate::mir::MirOwner::Ctor(bluing_ty::ty::CallableId::VariantCtor(id)) => {
+            hir.variants[id].loc
+        }
+        crate::mir::MirOwner::Ctor(bluing_ty::ty::CallableId::Fn(_)) => {
+            unreachable!("a function is no constructor")
+        }
+    };
+    (loc.file, loc.range)
+}
+
 /// The name of `owner`; an anonymous constant is named after the item it
 /// is in, as rustc names it: `f::{constant#0}`.
 pub fn owner_name(cx: &TyCx<'_>, owner: BodyOwner) -> String {

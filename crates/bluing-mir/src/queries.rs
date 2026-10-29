@@ -127,7 +127,7 @@ impl Queries {
         let mut env = BodyEnv::new(cx, owner);
         let ThirBody { thir, root, scopes } = &*thir;
         let mut mir = crate::build_mir(cx, self, &mut env, body, thir, *root, scopes);
-        crate::mir::assert_valid(cx, self, &mut env, owner, &mir);
+        crate::mir::assert_valid(cx, self, &mut env, &mir);
         crate::transform::simplify_cfg(&mut mir);
         Ok(Rc::new(mir))
     }

@@ -1,0 +1,8 @@
+fn Unit() -> Unit {
+    let mut _0: Unit;
+
+    bb0: {
+        _0 = Unit;
+        return;
+    }
+}

@@ -35,9 +35,10 @@ for wasm32), step 2 (the ABI, the encoder, linear memory, in
 scalars, calls and control flow: module assembly and the run harness,
 integer operators, floats, 128-bit integers and float `%`, function
 pointers) are done. Step 5, lowering memory and aggregates, is six
-commits (DESIGN.md); 4.5.1 (the frame and places in memory) and 4.5.2
+commits (DESIGN.md); 4.5.1 (the frame and places in memory), 4.5.2
 (arguments and results by pointer or cast, copies of values in memory)
-are done. **Next is 4.5.3, aggregates** (see "Part 4 (wasm codegen)" below). What is not supported yet is listed in
+and 4.5.3.1 (structs, tuples, arrays, `[x; N]`, constructor MIR) are
+done. **Next is 4.5.3.2, enums** (see "Part 4 (wasm codegen)" below). What is not supported yet is listed in
 DESIGN.md and pinned by `subset_*` fixtures. Lints are diagnostics with a `bluing_base::lint::Lint`, whose levels
 `bluing_hir::lint` applies last ("Lints and attributes" in DESIGN.md);
 attribute checks are `bluing-syntax/src/attrs/`. The trait solver is `crates/bluing-typeck/src/traits/`; operators
@@ -128,7 +129,7 @@ generate impl source in
   control flow, with a run harness (done, seven commits); 5. memory
   and aggregates (six commits: 5.1 frame and places, done; 5.2
   arguments and results by pointer or cast, and copies, done; 5.3
-  aggregates; 5.4 global memory; 5.5 arrays, slices and `&str`; 5.6
+  aggregates (5.3.1 structs, tuples and arrays, done; 5.3.2 enums); 5.4 global memory; 5.5 arrays, slices and `&str`; 5.6
   the driver);
   5. lowering memory and aggregates, with the frame.
   `wasmparser` (validation, already a dev-dependency of `bluing-codegen`)
@@ -152,7 +153,10 @@ generate impl source in
   (`mono/print.rs`). The driver runs it after the known-panics lint on
   bodies and before the lint on promoted constants. `tests/mono` compares
   with `-Zprint-mono-items=yes` (`rustc-mono.py`, the script's items
-  only). `Queries::build_other_crates` lets it build `std`'s bodies;
+  only). Constructors called as functions get rustc's `build_adt_ctor`
+  MIR (`mono/shim.rs`, `MonoItems::ctors`); MIR's owner is a
+  `MirOwner` (a HIR body owner or a constructor; `MirOwner::env` gives
+  its typing environment). `Queries::build_other_crates` lets it build `std`'s bodies;
   `Evaluator::runtime_mir` is each body's runtime MIR, once.
 - Types have `TypeFlags` (`Interner::flags`); a folder or visitor that
   walks types should skip those without the flags it acts on, or a type
@@ -206,7 +210,9 @@ generate impl source in
   `push_return`, and `place_frame` writing the prologue and the
   epilogues once the body is lowered), `place.rs` (`PlaceRef`,
   `memory_place` (None for operand locals), `load`, `store`, `copy`,
-  `load_cast`/`store_cast`, `push_address`), `pointer.rs` (pointer
+  `load_cast`/`store_cast`, `push_address`), `aggregate.rs`
+  (`store_rvalue` into a place: aggregates field by field, `[x; N]`;
+  `push_aggregate` as values; `set_discr`), `pointer.rs` (pointer
   casts and metadata). `LocalRef::Place` is a local in the frame, or
   at the pointer an argument or the result is passed by.
   `FunctionCx` holds the `Module` for type indices; `new_module` starts
@@ -243,10 +249,9 @@ generate impl source in
   the native stack in unoptimized builds). Only scalars cross the
   boundary, but a 128-bit or tuple result is given part by part by
   wrappers added to both modules; floats compare by bits, all NaNs
-  alike. Until 5.3 builds aggregates, fixtures read values in memory
-  from integers through pointers (types read so must be `Copy`: rustc
-  rejects moving out of a raw pointer, which Bluing's missing borrow
-  checker lets by). Every behavior a commit lowers gets run cases, traps
+  alike. Until indexing (5.5), fixtures read arrays through pointers
+  (a type read out of a raw pointer must be `Copy`: rustc rejects
+  moving out of one, which Bluing's missing borrow checker lets by). Every behavior a commit lowers gets run cases, traps
   included (a failing assertion traps in both).
 - `tests/lower.rs` pins `Unsupported` messages and sweeps every function
   collected from `bluing-mir`'s test programs (lowered or reported,

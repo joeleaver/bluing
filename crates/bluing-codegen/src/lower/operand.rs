@@ -116,19 +116,30 @@ impl FunctionCx<'_, '_, '_> {
             match value {
                 Some(value) => self.push_scalar(scalar, value)?,
                 // Not initialized: any value (no valid program reads it).
-                None => {
-                    for ty in primitive_vals(scalar.primitive()) {
-                        self.code.push(match ty {
-                            ValType::I32 => Instr::I32Const(0),
-                            ValType::I64 => Instr::I64Const(0),
-                            ValType::F32 => Instr::F32Const(0),
-                            ValType::F64 => Instr::F64Const(0),
-                        });
-                    }
-                }
+                None => self.push_poison_scalar(scalar),
             }
         }
         Ok(())
+    }
+
+    /// Pushes any value of `scalar` (rustc's poison): what no valid
+    /// program reads.
+    fn push_poison_scalar(&mut self, scalar: Scalar) {
+        for ty in primitive_vals(scalar.primitive()) {
+            self.code.push(match ty {
+                ValType::I32 => Instr::I32Const(0),
+                ValType::I64 => Instr::I64Const(0),
+                ValType::F32 => Instr::F32Const(0),
+                ValType::F64 => Instr::F64Const(0),
+            });
+        }
+    }
+
+    /// Pushes any value of `layout`, a scalar or pair.
+    pub(super) fn push_poison(&mut self, layout: &bluing_ty::layout::Layout) {
+        for scalar in scalars_of(layout) {
+            self.push_poison_scalar(scalar);
+        }
     }
 
     /// Pushes `value`, a scalar of layout `scalar`.

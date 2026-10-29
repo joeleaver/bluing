@@ -155,19 +155,18 @@ pub fn check(
 }
 
 /// Validates every body's MIR: as built and promoted, its runtime MIR,
-/// and the shims code generation needs. A problem is a compiler bug.
+/// and the shims and constructors code generation needs. A problem is a compiler bug.
 fn validate_all(evaluator: &mut Evaluator<'_, '_>, mono: &bluing_mir::mono::collector::MonoItems) {
     let promoted: Vec<_> = evaluator.promoted_mir().collect();
     let runtime: Vec<_> = evaluator.all_runtime_mir().collect();
-    let bodies = promoted.iter().chain(&runtime).flat_map(|(owner, mir)| {
-        std::iter::once(mir.body.clone())
-            .chain(mir.promoted.iter().cloned())
-            .map(move |body| (*owner, body))
-    });
-    let shims = mono.shims.values().map(|body| (body.owner, body.clone()));
-    for (owner, body) in bodies.chain(shims).collect::<Vec<_>>() {
-        let mut env = bluing_typeck::BodyEnv::new(evaluator.cx, owner);
-        assert_valid(evaluator.cx, evaluator.q, &mut env, owner, &body);
+    let bodies = promoted
+        .iter()
+        .chain(&runtime)
+        .flat_map(|(_, mir)| std::iter::once(mir.body.clone()).chain(mir.promoted.iter().cloned()));
+    let shims = mono.shims.values().chain(mono.ctors.values()).cloned();
+    for body in bodies.chain(shims).collect::<Vec<_>>() {
+        let mut env = body.owner.env(evaluator.cx);
+        assert_valid(evaluator.cx, evaluator.q, &mut env, &body);
     }
 }
 

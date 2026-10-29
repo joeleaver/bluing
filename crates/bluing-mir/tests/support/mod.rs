@@ -5,6 +5,7 @@
 
 use bluing_hir::body::BodyOwner;
 use bluing_hir::{Analysis, CrateData, CrateGraph, CrateKind, MemoryProvider, Name, VfsPath};
+use bluing_ty::ty::CallableId;
 
 pub fn analyze(text: &str) -> (Analysis, CrateGraph, bluing_hir::CrateId) {
     let mut provider = MemoryProvider::new();
@@ -77,12 +78,49 @@ pub fn thir_of(text: &str, name: &str, scopes: bool) -> String {
 
 /// The MIR of function `name` in `text`, validated and printed.
 pub fn mir_of(text: &str, name: &str) -> String {
+    if let Some(path) = name.strip_suffix("-{constructor#0}") {
+        return ctor_mir_of(text, path);
+    }
     with_mir(text, name, |cx, queries, env, mir| {
         let printed = bluing_mir::mir::print_body(mir, cx, Some(env.generics()));
         let problems = bluing_mir::mir::validate(mir, cx, queries, env);
         assert!(problems.is_empty(), "{problems:#?}\n{printed}");
         printed
     })
+}
+
+/// The MIR of the constructor of the struct or variant at `path`, as
+/// rustc's dumps name it (`S`, `E-V`), validated and printed.
+fn ctor_mir_of(text: &str, path: &str) -> String {
+    let (mut analysis, graph, script) = analyze(text);
+    let lints = std::mem::take(&mut analysis.lint_levels);
+    let mut cx = bluing_ty::collect(&analysis, &graph);
+    let mut queries = check(&mut cx, lints, &analysis, script);
+    let hir = &analysis.hir;
+    let ctor = match path.split_once('-') {
+        Some((parent, name)) => {
+            let (id, _) = (hir.variants.iter())
+                .find(|(_, v)| {
+                    v.name.as_str() == name && hir.enums[v.parent].name.as_str() == parent
+                })
+                .expect("the variant exists");
+            CallableId::VariantCtor(id)
+        }
+        None => {
+            let (id, _) = (hir.structs.iter())
+                .find(|(_, s)| s.name.as_str() == path)
+                .expect("the struct exists");
+            CallableId::StructCtor(id)
+        }
+    };
+    let mut ev = bluing_mir::interpret::Evaluator::new(&mut cx, &mut queries);
+    let body = bluing_mir::mono::shim::build_adt_ctor(&mut ev, ctor);
+    drop(ev);
+    let mut env = body.owner.env(&mut cx);
+    let printed = bluing_mir::mir::print_body(&body, &mut cx, Some(env.generics()));
+    let problems = bluing_mir::mir::validate(&body, &mut cx, &mut queries, &mut env);
+    assert!(problems.is_empty(), "{problems:#?}\n{printed}");
+    printed
 }
 
 /// The built MIR of the item named `name` in `text` (before simplifying

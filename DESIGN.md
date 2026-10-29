@@ -1540,11 +1540,37 @@ In parts, each complete for what it covers:
          harness compares 128-bit integers and tuples of scalars
          returned, each part through a wrapper of its own in both
          modules; `wide*.blu` return 128-bit integers.
-      3. **Aggregates**: structs, tuples, arrays (and `[x; N]`) and
-         enums built into places or operands; tags written and read
-         directly or in niches, as rustc's `codegen_set_discr` and
-         `codegen_get_discr`, `Discriminant`, downcasts to one of
-         several variants.
+      3. **Aggregates**, in two commits (split 2026-10-28):
+         1. *(done)* **Structs, tuples and arrays** (`lower/aggregate.rs`,
+            rustc's `codegen_rvalue`): an aggregate stored into its place
+            field by field (a field in memory copied), or built as values
+            for an operand local, each field's values where its offset
+            puts them (rustc's `OperandRefBuilder`); a single variant has
+            no tag, and an uninhabited one aborts (`codegen_set_discr`).
+            `[x; N]` fills memory (`memory.fill`) when the element is a
+            constant integer whose bytes are all one value, or a byte,
+            and is otherwise stored element by element in a loop. An
+            all-uninitialized constant is written as zeros where rustc
+            skips writing it (a refinement of poison, and none reaches
+            codegen yet). Constructors called as functions have MIR:
+            rustc's `build_adt_ctor` (`mono/shim.rs`, `_0 = Ctor(move
+            _1, ..)`), built by the collector when it collects one
+            (`MonoItems::ctors`) and compared with rustc's dump
+            (`tests/mir/ctors.blu`). A body's owner is a `MirOwner`
+            (rustc's `MirSource`): a HIR body owner, or a constructor,
+            whose MIR only the collector, the too-big-types check, the
+            driver's validation and code generation see. rustc prints an
+            aggregate without fields as its name (`Unit`, `Empty`), as
+            `Debug` does; Bluing's MIR printer now does too. Runs:
+            `tests/run/aggregates.blu`, arrays read through pointers
+            until indexing (5.5).
+         2. **Enums**: tags written (`codegen_set_discr`, direct or in a
+            niche) and read (`Discriminant`, `codegen_get_discr`, each
+            of rustc's niche decodings), aggregates of a variant of
+            several in places and operands, downcasts to one of several
+            variants in places and in operand locals (the analysis
+            taking them as rustc's does); variant constructors then
+            lower.
       4. **Global memory**: constants in memory and statics as data
          segments (`MemoryLayout`), their pointers relocated (to
          allocations' addresses, to functions' table slots), static

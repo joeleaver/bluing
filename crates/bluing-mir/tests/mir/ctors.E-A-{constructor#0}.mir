@@ -1,0 +1,8 @@
+fn E::A(_1: u32) -> E<T> {
+    let mut _0: E<T>;
+
+    bb0: {
+        _0 = E::<T>::A(move _1);
+        return;
+    }
+}

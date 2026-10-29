@@ -19,8 +19,8 @@ pub mod visit;
 use bluing_base::TextRange;
 use bluing_hir::body::{BodyOwner, LocalId};
 use bluing_hir::lint::LintScopeId;
-use bluing_hir::{Name, StaticId};
-use bluing_ty::ty::{Mutability, Ty};
+use bluing_hir::{GenericOwner, Name, StaticId};
+use bluing_ty::ty::{CallableId, Mutability, Ty};
 
 pub use bluing_typeck::BindingMode;
 pub use place::{Place, PlaceElem, PlaceTy};
@@ -28,19 +28,19 @@ pub use print::print_body;
 pub use rvalue::*;
 pub use validate::validate;
 
-/// Checks that `body`, `owner`'s MIR (or a constant promoted out of it), is
-/// valid; one that is not is a bug in building it or a pass on it.
+/// Checks that `body` is valid; one that is not is a bug in building it or
+/// a pass on it.
 pub fn assert_valid(
     cx: &mut bluing_ty::TyCx<'_>,
     consts: &mut dyn bluing_ty::ConstEval,
     env: &mut bluing_typeck::BodyEnv,
-    owner: bluing_hir::body::BodyOwner,
     body: &Body,
 ) {
     let problems = validate(body, cx, consts, env);
     assert!(
         problems.is_empty(),
-        "the MIR of {owner:?} ({:?}) is invalid: {problems:#?}\n{}",
+        "the MIR of {:?} ({:?}) is invalid: {problems:#?}\n{}",
+        body.owner,
         body.promoted,
         print_body(body, cx, Some(env.generics()))
     );
@@ -132,11 +132,49 @@ impl SourceInfo {
     }
 }
 
-/// The MIR of a function, constant or static, or of a constant promoted
-/// out of one.
+/// What a body's MIR is of (rustc's `MirSource`'s definition): code
+/// written in a function, constant or static, or a constructor, whose MIR
+/// the compiler makes (`mono::shim`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MirOwner {
+    Body(BodyOwner),
+    /// A struct's or variant's constructor called as a function.
+    Ctor(CallableId),
+}
+
+impl MirOwner {
+    /// The owner of the HIR body the MIR is built from.
+    pub fn body(self) -> BodyOwner {
+        match self {
+            MirOwner::Body(owner) => owner,
+            MirOwner::Ctor(_) => unreachable!("a constructor's MIR is built from no body"),
+        }
+    }
+
+    /// The environment the MIR's types are in: its body's, or a
+    /// constructor's type's.
+    pub fn env(self, cx: &mut bluing_ty::TyCx<'_>) -> bluing_typeck::BodyEnv {
+        let hir = cx.hir;
+        let (generic_owner, module) = match self {
+            MirOwner::Body(owner) => return bluing_typeck::BodyEnv::new(cx, owner),
+            MirOwner::Ctor(CallableId::StructCtor(id)) => {
+                (GenericOwner::Struct(id), hir.structs[id].module)
+            }
+            MirOwner::Ctor(CallableId::VariantCtor(id)) => {
+                let parent = hir.variants[id].parent;
+                (GenericOwner::Enum(parent), hir.enums[parent].module)
+            }
+            MirOwner::Ctor(CallableId::Fn(_)) => unreachable!("a function is no constructor"),
+        };
+        bluing_typeck::BodyEnv::for_item(cx, generic_owner, module)
+    }
+}
+
+/// The MIR of a function, constant or static, of a constant promoted out
+/// of one, or of a constructor.
 #[derive(Clone, Debug)]
 pub struct Body {
-    pub owner: BodyOwner,
+    pub owner: MirOwner,
     /// Which of `owner`'s promoted constants the body is, if it is one.
     pub promoted: Option<Promoted>,
     pub basic_blocks: Vec<BasicBlockData>,

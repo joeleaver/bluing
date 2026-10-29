@@ -167,7 +167,7 @@ impl Promoter<'_, '_> {
     /// the source body; the borrow there becomes one through the promoted
     /// constant.
     fn promote_candidate(mut self, candidate: Location, index: Promoted, substs: Substs) -> Body {
-        let owner = self.source.owner;
+        let owner = self.source.owner.body();
         let statement = &mut self.source.basic_blocks[candidate.block.index()].statements
             [candidate.statement_index];
         let source_info = statement.source_info;

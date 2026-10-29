@@ -368,7 +368,7 @@ impl<'a, 'cx> Builder<'a, 'cx> {
             );
         }
         Body {
-            owner: self.hir.owner,
+            owner: crate::mir::MirOwner::Body(self.hir.owner),
             promoted: None,
             basic_blocks: self.cfg.basic_blocks,
             source_scopes: self.source_scopes,

@@ -1,0 +1,8 @@
+fn empty() -> Empty {
+    let mut _0: Empty;
+
+    bb0: {
+        _0 = Empty;
+        return;
+    }
+}

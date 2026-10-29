@@ -8,7 +8,7 @@ pub mod layouts;
 mod mentioned;
 pub mod print;
 pub mod reachable;
-mod shim;
+pub mod shim;
 
 use std::collections::BTreeSet;
 

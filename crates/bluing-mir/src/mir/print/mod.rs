@@ -10,10 +10,10 @@ use bluing_hir::body::BodyOwner;
 use bluing_hir::hir::Fields;
 use bluing_ty::TyCx;
 use bluing_ty::generics::Generics;
-use bluing_ty::ty::{AdtId, Const, Mutability, Substs, Ty};
+use bluing_ty::ty::{AdtId, CallableId, Const, Mutability, Substs, Ty};
 
 use super::{
-    AggregateKind, AssertKind, BasicBlock, BinOp, Body, BorrowKind, FakeBorrowKind,
+    AggregateKind, AssertKind, BasicBlock, BinOp, Body, BorrowKind, FakeBorrowKind, MirOwner,
     OUTERMOST_SOURCE_SCOPE, Operand, Place, PlaceElem, RawPtrKind, Rvalue, SourceScope,
     StatementKind, TerminatorKind, UnwindAction, WithRetag,
 };
@@ -46,22 +46,36 @@ impl Printer<'_, '_> {
         let body = self.body;
         let hir = self.cx.hir;
         let ret = self.ty(body.return_ty());
-        let head = match body.owner {
+        let args: Vec<String> = (1..=body.arg_count)
+            .map(|index| format!("_{index}: {}", self.ty(body.local_decls[index].ty)))
+            .collect();
+        let args = args.join(", ");
+        let owner = match body.owner {
             // rustc names a promoted constant after its owner's path.
             owner if let Some(promoted) = body.promoted => {
-                let name = crate::check_consts::owner_name(self.cx, owner);
-                format!("const {name}::promoted[{}]: {ret} = {{", promoted.0)
+                let name = crate::check_consts::owner_name(self.cx, owner.body());
+                self.line(
+                    0,
+                    &format!("const {name}::promoted[{}]: {ret} = {{", promoted.0),
+                );
+                return self.rest();
             }
-            BodyOwner::Fn(id) => {
-                let args: Vec<String> = (1..=body.arg_count)
-                    .map(|index| format!("_{index}: {}", self.ty(body.local_decls[index].ty)))
-                    .collect();
-                format!(
-                    "fn {}({}) -> {ret} {{",
-                    hir.functions[id].name,
-                    args.join(", ")
-                )
+            MirOwner::Ctor(callable) => {
+                let name = match callable {
+                    CallableId::StructCtor(id) => hir.structs[id].name.to_string(),
+                    CallableId::VariantCtor(id) => {
+                        let variant = &hir.variants[id];
+                        format!("{}::{}", hir.enums[variant.parent].name, variant.name)
+                    }
+                    CallableId::Fn(_) => unreachable!("a function is no constructor"),
+                };
+                self.line(0, &format!("fn {name}({args}) -> {ret} {{"));
+                return self.rest();
             }
+            MirOwner::Body(owner) => owner,
+        };
+        let head = match owner {
+            BodyOwner::Fn(id) => format!("fn {}({args}) -> {ret} {{", hir.functions[id].name),
             BodyOwner::Const(id) => {
                 let name = hir.consts[id]
                     .name
@@ -76,11 +90,17 @@ impl Printer<'_, '_> {
             }
             // rustc prints an anonymous constant without `const`.
             BodyOwner::AnonConst(_) => {
-                let name = crate::check_consts::owner_name(self.cx, body.owner);
+                let name = crate::check_consts::owner_name(self.cx, owner);
                 format!("{name}: {ret} = {{")
             }
         };
         self.line(0, &head);
+        self.rest();
+    }
+
+    /// The body after its head: its scopes, blocks and closing brace.
+    fn rest(&mut self) {
+        let body = self.body;
         self.scope_tree(OUTERMOST_SOURCE_SCOPE, 1);
         for (index, block) in body.basic_blocks.iter().enumerate() {
             self.out.push('\n');
@@ -438,8 +458,10 @@ impl Printer<'_, '_> {
             ),
             (AdtId::Enum(_), None) => unreachable!("an enum aggregate names its variant"),
         };
+        // rustc formats them as `Debug` does: without fields, the name.
         match fields {
             Fields::Unit => name,
+            _ if operands.is_empty() => name,
             Fields::Tuple(_) => format!("{name}({})", operands.join(", ")),
             Fields::Record(fields) => {
                 let fields: Vec<String> = fields
