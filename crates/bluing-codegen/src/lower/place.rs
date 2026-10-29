@@ -1,8 +1,9 @@
 //! Places in linear memory: a local in the frame (`frame.rs`), or what a
 //! pointer points to, and their fields. A [`PlaceRef`] is an address in a
 //! wasm local plus a constant offset, with the alignment known there, as
-//! rustc's `PlaceRef` is a pointer and an alignment. A value of a scalar
-//! or pair layout is loaded and stored as its scalars, at the offsets its
+//! rustc's `PlaceRef` is a pointer and an alignment (and an unsized
+//! place's metadata); elements are `index.rs`'s. A value of a scalar or
+//! pair layout is loaded and stored as its scalars, at the offsets its
 //! layout gives (rustc's `OperandRef::store` and `load_operand`).
 
 use std::rc::Rc;
@@ -30,6 +31,9 @@ pub(super) struct PlaceRef {
     pub layout: Rc<Layout>,
     /// The alignment known at the place's address.
     pub align: u64,
+    /// For an unsized place, the wasm local holding its metadata (a
+    /// slice's or `str`'s length; rustc's `llextra`).
+    pub meta: Option<u32>,
 }
 
 /// The alignment known at `offset` bytes past an address aligned to
@@ -51,19 +55,12 @@ impl FunctionCx<'_, '_, '_> {
             LocalRef::Place(place) => place,
             // Through a pointer in an operand local: runtime MIR
             // dereferences first only.
-            LocalRef::Operand { layout, scalars }
-                if projection.first() == Some(&PlaceElem::Deref) =>
-            {
+            LocalRef::Operand { scalars, .. } if projection.first() == Some(&PlaceElem::Deref) => {
                 let ty = self.body.local(place.local).ty;
                 let ty = instance::monomorphize(self.ev, ty, self.substs);
-                let [address] = &scalars[..] else {
-                    return Err(Unsupported::new("wide pointers"));
-                };
-                let &[address] = &address[..] else {
-                    unreachable!("a pointer is one value")
-                };
+                let pointer: Vec<u32> = scalars.into_iter().flatten().collect();
                 projection = &projection[1..];
-                self.pointee(address, ty, &layout)?
+                self.pointee(&pointer, ty)
             }
             LocalRef::Operand { .. } | LocalRef::Zst | LocalRef::Unused => return Ok(None),
         };
@@ -73,44 +70,64 @@ impl FunctionCx<'_, '_, '_> {
         Ok(Some(current))
     }
 
-    /// The place a thin pointer of type `ty` (in wasm local `address`)
-    /// points to.
-    fn pointee(&mut self, address: u32, ty: Ty, layout: &Layout) -> Result<PlaceRef, Unsupported> {
-        if !matches!(layout.backend_repr, BackendRepr::Scalar(_)) {
-            return Err(Unsupported::new("wide pointers"));
-        }
+    /// The place a pointer of type `ty` points to: its address in wasm
+    /// local `pointer[0]`, and for a wide pointer, its metadata in
+    /// `pointer[1]`.
+    fn pointee(&mut self, pointer: &[u32], ty: Ty) -> PlaceRef {
         let pointee = match *self.ev.cx.interner.kind(ty) {
             TyKind::Ref(_, pointee, _) | TyKind::RawPtr(pointee, _) => pointee,
             _ => unreachable!("dereferencing what is not a pointer"),
         };
-        let pointee_layout = layout_of(self.ev, pointee, self.substs);
-        Ok(PlaceRef {
-            base: address,
+        let layout = layout_of(self.ev, pointee, self.substs);
+        let meta = match pointer {
+            [_] => None,
+            [_, meta] => Some(*meta),
+            _ => unreachable!("a pointer is one or two values"),
+        };
+        assert_eq!(
+            meta.is_some(),
+            layout.is_unsized(),
+            "a wide pointer's pointee is unsized"
+        );
+        PlaceRef {
+            base: pointer[0],
             offset: 0,
             ty: pointee,
-            align: pointee_layout.align,
-            layout: pointee_layout,
-        })
+            align: layout.align,
+            layout,
+            meta,
+        }
     }
 
     fn project(&mut self, place: PlaceRef, elem: &PlaceElem) -> Result<PlaceRef, Unsupported> {
         match *elem {
             PlaceElem::Deref => {
-                // The pointer, read from memory into a wasm local.
+                // The pointer, read from memory into wasm locals.
                 self.load(&place);
-                let address = self.new_local(ValType::I32);
-                self.code.push(Instr::LocalSet(address));
-                self.pointee(address, place.ty, &place.layout)
+                let pointer: Vec<u32> = (scalars_of(&place.layout).iter())
+                    .map(|_| self.new_local(ValType::I32))
+                    .collect();
+                for &local in pointer.iter().rev() {
+                    self.code.push(Instr::LocalSet(local));
+                }
+                Ok(self.pointee(&pointer, place.ty))
             }
             PlaceElem::Field(field, ty) => {
                 let offset = place.layout.fields.offset(field);
                 let layout = layout_of(self.ev, ty, self.substs);
+                // An unsized last field has the place's metadata.
+                let meta = if layout.is_unsized() {
+                    place.meta
+                } else {
+                    None
+                };
                 Ok(PlaceRef {
                     base: place.base,
                     offset: place.offset + offset,
                     ty: instance::monomorphize(self.ev, ty, self.substs),
                     align: restrict(place.align, offset),
                     layout,
+                    meta,
                 })
             }
             // The same place, with the variant's layout.
@@ -123,7 +140,7 @@ impl FunctionCx<'_, '_, '_> {
                 })
             }
             PlaceElem::Index(_) | PlaceElem::ConstantIndex { .. } | PlaceElem::Subslice { .. } => {
-                Err(Unsupported::new("indexing"))
+                self.project_element(place, elem)
             }
         }
     }

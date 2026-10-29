@@ -180,6 +180,7 @@ impl FunctionCx<'_, '_, '_> {
         let ty = instance::monomorphize(self.ev, constant.ty, self.substs);
         let layout = super::analyze::layout_of(self.ev, ty, self.substs);
         PlaceRef {
+            meta: None,
             base,
             offset: 0,
             ty,

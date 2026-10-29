@@ -18,6 +18,7 @@ mod float;
 mod fn_ptr;
 mod frame;
 mod function;
+mod index;
 mod operand;
 mod place;
 mod pointer;

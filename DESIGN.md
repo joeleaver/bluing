@@ -1614,10 +1614,30 @@ In parts, each complete for what it covers:
          Uninitialized bytes are written as zeros (none is read). Runs:
          `tests/run/globals.blu`, pointers into the middle of
          allocations among them.
-      5. **Arrays, slices and `&str`**: wide pointers, unsizing an
-         array to a slice, lengths (`PtrMetadata`), indexing, constant
-         indexing and subslices, string literals, `std`'s slice and
-         `str` comparisons.
+      5. *(done)* **Arrays, slices and `&str`**: a place has the
+         metadata of an unsized one (a slice's or `str`'s length in a
+         wasm local, rustc's `llextra`), which a wide pointer's deref
+         gives, a reference to it pushes, and an unsized last field
+         keeps; `lower/index.rs` projects elements as rustc's
+         `codegen_place`: a local's index moves the address, a constant
+         one (from the start, or from the end of the length) is an
+         offset, a subslice of a slice is shorter by what it leaves out.
+         Unsizing pushes the array's length behind both pointee types'
+         last fields (rustc's `unsized_info`; `Evaluator::lockstep_tails`,
+         now shared with the interpreter); `PtrMetadata` is a wide
+         pointer's second value; a cast of a wide pointer to a thin one
+         keeps the address; wide pointers compare as rustc's
+         `codegen_wide_ptr_binop` (both parts equal; by address, then by
+         length). String literals are pointers into global memory (5.4)
+         with their length. Runs: `tests/run/slices.blu`, with `std`'s
+         slice and `str` equality. The fixture found the MIR validator
+         rejecting a slice pattern's last element (`[.., a, b]`):
+         rustc's checks a constant index from the end against `offset <=
+         min_length` (fixed, `tests/mir/slice_ends.blu`). With this, every
+         function collected from `bluing-mir`'s test programs lowers
+         (`tests/lower.rs` asserts it); what is left `Unsupported` is
+         drop glue, which no type needs before `Drop` (milestone 6), and
+         calls of intrinsics besides `panic`, which `std` has none of.
       6. **The driver**: code generation for a crate without errors,
          the module written out; what is still not lowered reported as
          not supported; `subset_*` fixtures pinning codegen move.

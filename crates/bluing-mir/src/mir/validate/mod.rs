@@ -347,9 +347,21 @@ impl Validator<'_, '_> {
                     self.cx.interner.kind(ty) == &TyKind::Uint(bluing_ty::ty::UintTy::Usize)
                 })
             }
+            // As rustc's validator: from the end of a slice (never of an
+            // array), at most `min_length` back; from the start, less.
             (
                 PlaceElem::ConstantIndex {
-                    offset, min_length, ..
+                    offset,
+                    min_length,
+                    from_end: true,
+                },
+                TyKind::Slice(_),
+            ) => offset <= min_length,
+            (
+                PlaceElem::ConstantIndex {
+                    offset,
+                    min_length,
+                    from_end: false,
                 },
                 TyKind::Array(..) | TyKind::Slice(_),
             ) => offset < min_length,

@@ -57,6 +57,7 @@ impl FunctionCx<'_, '_, '_> {
         let offset = align_to(frame.size, layout.align);
         frame.size = offset + layout.size;
         PlaceRef {
+            meta: None,
             base: frame.base,
             offset,
             ty,

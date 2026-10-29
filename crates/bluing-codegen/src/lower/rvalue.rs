@@ -10,7 +10,7 @@
 //! result again.
 
 use bluing_mir::mir::{BinOp, CastKind, Operand, UnOp};
-use bluing_ty::layout::Primitive;
+use bluing_ty::layout::{BackendRepr, Primitive};
 use bluing_ty::ty::{Ty, TyKind};
 
 use super::Unsupported;
@@ -54,8 +54,7 @@ impl FunctionCx<'_, '_, '_> {
     pub(super) fn int_of(&mut self, ty: Ty) -> Result<Int, Unsupported> {
         let layout = layout_of(self.ev, ty, self.substs);
         let [scalar] = scalars_of(&layout)[..] else {
-            // A wide pointer, compared (step 5.5).
-            return Err(Unsupported::new("wide pointers"));
+            unreachable!("an integer is one scalar")
         };
         match scalar.primitive() {
             Primitive::Int(integer, signed) => Ok(Int {
@@ -101,6 +100,10 @@ impl FunctionCx<'_, '_, '_> {
         let ty = self.operand_ty(lhs);
         if let Some(float) = self.float_of(ty) {
             return self.push_float_binary(op, float, lhs, rhs);
+        }
+        let layout = layout_of(self.ev, ty, self.substs);
+        if let BackendRepr::ScalarPair(..) = layout.backend_repr {
+            return self.push_wide_ptr_binary(op, lhs, rhs);
         }
         let int = self.int_of(ty)?;
         if int.size == 16 {

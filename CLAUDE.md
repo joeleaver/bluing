@@ -38,8 +38,8 @@ pointers) are done. Step 5, lowering memory and aggregates, is six
 commits (DESIGN.md); 4.5.1 (the frame and places in memory), 4.5.2
 (arguments and results by pointer or cast, copies of values in memory)
 and 4.5.3 (aggregates: structs, tuples, arrays, `[x; N]`, constructor
-MIR, then enums' tags and downcasts) and 4.5.4 (global memory) are
-done. **Next is 4.5.5, arrays, slices and `&str`** (see "Part 4 (wasm codegen)" below). What is not supported yet is listed in
+MIR, then enums' tags and downcasts), 4.5.4 (global memory) and 4.5.5
+(arrays, slices and `&str`) are done. **Next is 4.5.6, the driver** (see "Part 4 (wasm codegen)" below). What is not supported yet is listed in
 DESIGN.md and pinned by `subset_*` fixtures. Lints are diagnostics with a `bluing_base::lint::Lint`, whose levels
 `bluing_hir::lint` applies last ("Lints and attributes" in DESIGN.md);
 attribute checks are `bluing-syntax/src/attrs/`. The trait solver is `crates/bluing-typeck/src/traits/`; operators
@@ -131,7 +131,8 @@ generate impl source in
   and aggregates (six commits: 5.1 frame and places, done; 5.2
   arguments and results by pointer or cast, and copies, done; 5.3
   aggregates, done in two commits (5.3.1 structs, tuples and arrays;
-  5.3.2 enums); 5.4 global memory, done; 5.4 global memory; 5.5 arrays, slices and `&str`; 5.6
+  5.3.2 enums); 5.4 global memory and 5.5 arrays, slices and `&str`,
+  done; 5.4 global memory; 5.5 arrays, slices and `&str`; 5.6
   the driver);
   5. lowering memory and aggregates, with the frame.
   `wasmparser` (validation, already a dev-dependency of `bluing-codegen`)
@@ -216,7 +217,10 @@ generate impl source in
   (`store_rvalue` into a place: aggregates field by field, `[x; N]`;
   `push_aggregate` as values), `enums.rs` (tags: `tag_value`,
   `set_discr`, `push_discriminant` with rustc's niche decodings),
-  `pointer.rs` (pointer casts and metadata). A downcast place has the
+  `pointer.rs` (pointer casts, unsizing, metadata, wide pointer
+  comparisons), `index.rs` (elements and subslices). A `PlaceRef` of an
+  unsized place has its metadata (`meta`, a slice's length). A downcast
+  place has the
   variant's layout (`Layout::for_variant`). To see which layout rustc
   gives a type, use `#[rustc_dump_layout(debug)]` (renamed from
   `rustc_layout`) with the pinned nightly. `LocalRef::Place` is a local in the frame, or
@@ -262,9 +266,10 @@ generate impl source in
   (a type read out of a raw pointer must be `Copy`: rustc rejects
   moving out of one, which Bluing's missing borrow checker lets by). Every behavior a commit lowers gets run cases, traps
   included (a failing assertion traps in both).
-- `tests/lower.rs` pins `Unsupported` messages and sweeps every function
-  collected from `bluing-mir`'s test programs (lowered or reported,
-  never a panic); update the expected messages as features land.
+- `tests/lower.rs` checks exports, builtins and the table, and that
+  every function collected from `bluing-mir`'s test programs lowers to
+  valid wasm. `Unsupported` is left for drop glue (milestone 6) and
+  intrinsics besides `panic`, neither reachable yet.
 - The full test suite takes about 8 minutes (the fixture oracle about 5:
   every fixture runs the collector); run single test binaries while
   working (`cargo test -p bluing-codegen`, `--test mono`).

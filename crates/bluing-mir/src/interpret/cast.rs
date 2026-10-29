@@ -182,7 +182,7 @@ impl Interp<'_, '_, '_> {
         };
         let source = pointee(&self.ev.cx.interner, src.ty());
         let target = pointee(&self.ev.cx.interner, ty);
-        let (source, target) = self.lockstep_tails(source, target);
+        let (source, target) = self.ev.lockstep_tails(source, target);
         let len = match self.ev.cx.interner.kind(source) {
             TyKind::Array(_, len) => *len,
             other => unreachable!("unsizing a pointer to {other:?}"),
@@ -196,14 +196,16 @@ impl Interp<'_, '_, '_> {
         let imm = Immediate::ScalarPair(ptr, Scalar::from_uint(len, 4));
         self.write_immediate(imm, dest)
     }
+}
 
+impl super::Evaluator<'_, '_> {
     /// The last fields of `source` and `target` while both are the same
     /// struct: where one is sized and the other not.
-    fn lockstep_tails(&mut self, mut source: Ty, mut target: Ty) -> (Ty, Ty) {
+    pub fn lockstep_tails(&mut self, mut source: Ty, mut target: Ty) -> (Ty, Ty) {
         loop {
             let (a, b) = (
-                self.ev.cx.interner.kind(source).clone(),
-                self.ev.cx.interner.kind(target).clone(),
+                self.cx.interner.kind(source).clone(),
+                self.cx.interner.kind(target).clone(),
             );
             match (a, b) {
                 (
@@ -211,19 +213,12 @@ impl Interp<'_, '_, '_> {
                     TyKind::Adt(AdtId::Struct(b), b_substs),
                 ) if a == b => {
                     let owner = bluing_hir::resolve::FieldOwner::Struct(a);
-                    let Some(last) =
-                        bluing_typeck::field_count(self.ev.cx.hir, owner).checked_sub(1)
+                    let Some(last) = bluing_typeck::field_count(self.cx.hir, owner).checked_sub(1)
                     else {
                         return (source, target);
                     };
-                    source = self
-                        .ev
-                        .env
-                        .field_ty(self.ev.cx, self.ev.q, owner, last, a_substs);
-                    target = self
-                        .ev
-                        .env
-                        .field_ty(self.ev.cx, self.ev.q, owner, last, b_substs);
+                    source = self.env.field_ty(self.cx, self.q, owner, last, a_substs);
+                    target = self.env.field_ty(self.cx, self.q, owner, last, b_substs);
                 }
                 _ => return (source, target),
             }

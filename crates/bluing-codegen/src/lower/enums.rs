@@ -148,6 +148,7 @@ impl FunctionCx<'_, '_, '_> {
     /// `place`'s, which only copies and slots read.
     fn tag_place(&mut self, place: &PlaceRef, offset: u64, scalar: Scalar) -> PlaceRef {
         PlaceRef {
+            meta: None,
             base: place.base,
             offset: place.offset + offset,
             ty: place.ty,

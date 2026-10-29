@@ -143,6 +143,7 @@ impl FunctionCx<'_, '_, '_> {
             let ty = instance::monomorphize(self.ev, decl.ty, self.substs);
             if index == 0 && indirect_ret {
                 self.locals.push(LocalRef::Place(PlaceRef {
+                    meta: None,
                     base: 0,
                     offset: 0,
                     ty,
@@ -167,6 +168,7 @@ impl FunctionCx<'_, '_, '_> {
                 LocalKind::Unused => LocalRef::Unused,
                 LocalKind::Memory if mode == Some(PassMode::Indirect) => {
                     LocalRef::Place(PlaceRef {
+                        meta: None,
                         base: params[0],
                         offset: 0,
                         ty,

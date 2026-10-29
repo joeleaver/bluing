@@ -43,13 +43,13 @@ impl FunctionCx<'_, '_, '_> {
     }
 
     /// Pushes a reference or raw pointer to `place` (`&place`,
-    /// `&raw place`): its address.
+    /// `&raw place`): its address, and an unsized place's metadata.
     pub fn push_reference(&mut self, place: &Place) -> Result<(), Unsupported> {
         let place = (self.memory_place(place)?).expect("a place borrowed is in memory");
-        if place.layout.is_unsized() {
-            return Err(Unsupported::new("wide pointers"));
-        }
         self.push_address(&place);
+        if let Some(meta) = place.meta {
+            self.code.push(Instr::LocalGet(meta));
+        }
         Ok(())
     }
 

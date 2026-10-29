@@ -1,20 +1,19 @@
-//! Lowering bodies, besides running them (`run.rs`): what is not lowered
-//! yet is reported, and every function collected from the MIR test
-//! programs either lowers to valid wasm or is reported, never a panic.
+//! Lowering bodies, besides running them (`run.rs`): modules' exports,
+//! builtins and table, and every function collected from the MIR test
+//! programs lowered to valid wasm. Only drop glue is not lowered yet,
+//! which no type needs before `std` has `Drop` (DESIGN.md).
 
 mod support;
 
 use std::fs;
 use std::path::Path;
 
-use bluing_codegen::abi::WasmSig;
 use bluing_codegen::lower::{
     Functions, Unsupported, codegen_module, exported_functions, lower_function, new_module,
     write_memory,
 };
 use bluing_codegen::memory::MemoryLayout;
-use bluing_codegen::wasm::instr::Instr;
-use bluing_codegen::wasm::module::{Function, Module};
+use bluing_codegen::wasm::module::Module;
 use bluing_mir::mono::Reachability;
 use bluing_mir::mono::collector::collect;
 
@@ -28,26 +27,6 @@ fn codegen(text: &str) -> Result<Module, Unsupported> {
         let exports = exported_functions(ev, &mono, script, &reachability);
         codegen_module(ev, &mono, &exports)
     })
-}
-
-#[test]
-fn what_is_not_lowered_yet_is_reported() {
-    let cases = [
-        (
-            "pub fn array() -> u8 { let a = [7u8; 16]; let r = &a; r[3] }",
-            "indexing, in `array`",
-        ),
-        (
-            "pub fn first(s: &[u8]) -> u8 { s[0] }",
-            "wide pointers, in `first`",
-        ),
-    ];
-    for (text, expected) in cases {
-        let Err(error) = codegen(text) else {
-            panic!("{text} is not lowered yet")
-        };
-        assert_eq!(error, Unsupported(expected.to_owned()), "{text}");
-    }
 }
 
 #[test]
@@ -133,7 +112,7 @@ fn functions_made_pointers_have_one_slot_each() {
 /// lowered, it is valid wasm (with the functions that are not in place
 /// as `unreachable`, so calls keep their indices).
 #[test]
-fn collected_functions_lower_or_are_reported() {
+fn collected_functions_lower() {
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../bluing-mir/tests");
     let mut programs = Vec::new();
     for dir in ["mir", "runtime", "promoted", "mono", "statics"] {
@@ -145,7 +124,8 @@ fn collected_functions_lower_or_are_reported() {
         }
     }
     programs.sort();
-    let (mut lowered, mut reported) = (0, 0);
+    let mut lowered = 0;
+    let mut failures = Vec::new();
     for program in &programs {
         let text = fs::read_to_string(program).expect("read the program");
         support::with_evaluator(&text, |ev, _, script| {
@@ -158,7 +138,7 @@ fn collected_functions_lower_or_are_reported() {
             let mut module = new_module();
             for index in 0..functions.instances.len() {
                 let instance = functions.instances[index];
-                let function = match lower_function(
+                match lower_function(
                     ev,
                     &mono,
                     &mut functions,
@@ -168,28 +148,13 @@ fn collected_functions_lower_or_are_reported() {
                 ) {
                     Ok(function) => {
                         lowered += 1;
-                        function
+                        module.functions.push(function);
                     }
-                    Err(_) => {
-                        reported += 1;
-                        // In its place, a function of its type.
-                        let sig = bluing_codegen::abi::fn_abi_of_instance(ev, instance)
-                            .map_or_else(
-                                |_| WasmSig {
-                                    params: Vec::new(),
-                                    results: Vec::new(),
-                                },
-                                |abi| abi.wasm_sig(),
-                            );
-                        Function {
-                            ty: module.type_index(sig),
-                            locals: Vec::new(),
-                            body: vec![Instr::Unreachable],
-                            name: String::new(),
-                        }
+                    Err(Unsupported(what)) => {
+                        failures.push(format!("{}: {what}", program.display()));
+                        return;
                     }
-                };
-                module.functions.push(function);
+                }
             }
             write_memory(ev, &mut functions, &memory, &mut module);
             functions.finish(&mut module);
@@ -198,9 +163,6 @@ fn collected_functions_lower_or_are_reported() {
             }
         });
     }
-    // Most code uses operators or memory, which later steps lower.
-    assert!(
-        lowered > 40 && reported > 0,
-        "{lowered} lowered, {reported} reported"
-    );
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert!(lowered > 100, "{lowered} lowered");
 }

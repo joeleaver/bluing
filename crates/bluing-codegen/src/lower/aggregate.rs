@@ -61,6 +61,7 @@ impl FunctionCx<'_, '_, '_> {
     fn field_at(&mut self, place: &PlaceRef, offset: u64, ty: Ty) -> PlaceRef {
         let layout = layout_of(self.ev, ty, self.substs);
         PlaceRef {
+            meta: None,
             base: place.base,
             offset: place.offset + offset,
             ty,
@@ -143,6 +144,7 @@ impl FunctionCx<'_, '_, '_> {
             Instr::BrIf(1),
         ]);
         let place = PlaceRef {
+            meta: None,
             base: at,
             offset: 0,
             ty: elem_ty,
