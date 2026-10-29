@@ -1,5 +1,7 @@
 //! `blu`, the Bluing command-line tool.
 
+mod run;
+
 use std::{fs, path::Path, process::ExitCode};
 
 use bluing::{CrateType, SourceProvider, VfsPath};
@@ -8,13 +10,23 @@ use bluing_base::LineIndex;
 const USAGE: &str = "\
 usage: blu check [--allow-unsafe] [--crate-type bin|lib] <main.blu>
        blu build [--allow-unsafe] [--crate-type bin|lib] [-o <out.wasm>] <main.blu>
+       blu run [--allow-unsafe] <main.blu>
        blu --version";
+
+/// What `blu` was asked to do with a script.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Command {
+    Check,
+    Build,
+    Run,
+}
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
-        Some("check") => check(&args[1..], false),
-        Some("build") => check(&args[1..], true),
+        Some("check") => compile(&args[1..], Command::Check),
+        Some("build") => compile(&args[1..], Command::Build),
+        Some("run") => compile(&args[1..], Command::Run),
         Some("--version" | "-V") => {
             println!("blu {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
@@ -32,12 +44,13 @@ fn usage_error() -> ExitCode {
     ExitCode::from(2)
 }
 
-/// Checks the script crate rooted at the given file, and if `build`,
-/// writes its wasm module: to `-o`'s file, or by default to the root's
-/// name with `.wasm` in the current directory, as rustc names its output.
-/// The crate is an executable unless `--crate-type lib` says otherwise,
-/// as with `rustc main.rs`.
-fn check(args: &[String], build: bool) -> ExitCode {
+/// Checks the script crate rooted at the given file; `build` writes its
+/// wasm module, to `-o`'s file or by default to the root's name with
+/// `.wasm` in the current directory, as rustc names its output; `run`
+/// runs it (see `run.rs`). The crate is an executable unless `--crate-type
+/// lib` says otherwise, as with `rustc main.rs`; `run` takes executables
+/// only, as `cargo run` does.
+fn compile(args: &[String], command: Command) -> ExitCode {
     let mut allow_unsafe = false;
     let mut crate_type = CrateType::Bin;
     let mut roots = Vec::new();
@@ -46,7 +59,7 @@ fn check(args: &[String], build: bool) -> ExitCode {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--allow-unsafe" => allow_unsafe = true,
-            "--crate-type" => match args.next().map(String::as_str) {
+            "--crate-type" if command != Command::Run => match args.next().map(String::as_str) {
                 Some("bin") => crate_type = CrateType::Bin,
                 Some("lib") => crate_type = CrateType::Lib,
                 Some(other) => {
@@ -55,7 +68,7 @@ fn check(args: &[String], build: bool) -> ExitCode {
                 }
                 None => return usage_error(),
             },
-            "-o" if build => match args.next() {
+            "-o" if command == Command::Build => match args.next() {
                 Some(path) => output = Some(path.clone()),
                 None => return usage_error(),
             },
@@ -73,7 +86,7 @@ fn check(args: &[String], build: bool) -> ExitCode {
         let stem = Path::new(root).file_stem().unwrap_or_default();
         format!("{}.wasm", stem.to_string_lossy())
     });
-    let root = match std::path::absolute(root) {
+    let root_path = match std::path::absolute(root) {
         Ok(path) => vfs_path(&path),
         Err(err) => {
             eprintln!("blu: cannot use {root}: {err}");
@@ -86,7 +99,7 @@ fn check(args: &[String], build: bool) -> ExitCode {
         crate_type,
         ..Default::default()
     };
-    let checked = match bluing::check(root, &Disk, &options) {
+    let checked = match bluing::check(root_path, &Disk, &options) {
         Ok(checked) => checked,
         Err(missing) => {
             eprintln!("blu: cannot read {}", missing.0);
@@ -114,11 +127,17 @@ fn check(args: &[String], build: bool) -> ExitCode {
     let Some(module) = checked.module else {
         return ExitCode::FAILURE;
     };
-    if build && let Err(err) = fs::write(&output, module) {
-        eprintln!("blu: cannot write {output}: {err}");
-        return ExitCode::FAILURE;
+    match command {
+        Command::Check => ExitCode::SUCCESS,
+        Command::Build => match fs::write(&output, module) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("blu: cannot write {output}: {err}");
+                ExitCode::FAILURE
+            }
+        },
+        Command::Run => run::run(root, &module),
     }
-    ExitCode::SUCCESS
 }
 
 /// An OS path as a `/`-separated virtual path.

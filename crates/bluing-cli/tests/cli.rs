@@ -1,7 +1,8 @@
 //! The `blu` command: `check` reports and writes nothing; `build` writes
 //! the module, named after the root in the current directory or as `-o`
-//! says, and none for a script with errors. A script is an executable
-//! unless `--crate-type lib` says otherwise, as with `rustc main.rs`.
+//! says, and none for a script with errors; `run` runs it, ending with
+//! its status (134 if it traps). A script is an executable unless
+//! `--crate-type lib` says otherwise, as with `rustc main.rs`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -113,6 +114,54 @@ fn o_needs_a_path_and_only_build_takes_it() {
     );
     assert_eq!(
         blu(&dir, &["check", "-o", "x.wasm", "main.blu"])
+            .status
+            .code(),
+        Some(2)
+    );
+}
+
+#[test]
+fn run_ends_with_the_scripts_status() {
+    let dir = dir("run");
+    let run = |text: &str| {
+        fs::write(dir.join("main.blu"), text).expect("write the script");
+        blu(&dir, &["run", "main.blu"])
+    };
+    let output = run("fn main() {}\n");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(output.stdout.is_empty() && output.stderr.is_empty());
+    let output = run("fn main() { std::process::exit(3) }\n");
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    // The low 8 bits, as Unix keeps them.
+    let output = run("fn main() { std::process::exit(-1) }\n");
+    assert_eq!(output.status.code(), Some(255), "{output:?}");
+    // Nothing is written: running builds no file.
+    assert!(!dir.join("main.wasm").exists());
+}
+
+#[test]
+fn run_reports_traps_and_errors() {
+    let dir = dir("run_traps");
+    let run = |text: &str| {
+        fs::write(dir.join("main.blu"), text).expect("write the script");
+        blu(&dir, &["run", "main.blu"])
+    };
+    let output = run("fn main() { std::process::abort() }\n");
+    assert_eq!(output.status.code(), Some(134), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("panicked or aborted"));
+    let output = run(
+        "fn at(i: usize) -> u8 { let a = [1u8, 2]; a[i] }\nfn main() { let _ = at(at(1) as usize); }\n",
+    );
+    assert_eq!(output.status.code(), Some(134), "{output:?}");
+    // A script with errors does not run.
+    let output = run("pub fn f() {}\n");
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("error[no-main]"));
+    // `run` takes executables only, and writes no file.
+    let output = blu(&dir, &["run", "--crate-type", "lib", "main.blu"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert_eq!(
+        blu(&dir, &["run", "-o", "x.wasm", "main.blu"])
             .status
             .code(),
         Some(2)

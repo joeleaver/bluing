@@ -21,8 +21,8 @@ decisions and the roadmap; update it when a decision changes.
 
 ## Where things stand
 
-The roadmap in DESIGN.md marks what is done. As of 2026-10-28: milestones 1
-to 3 and parts 1 to 3 of milestone 4 are done: THIR, region scopes and
+The roadmap in DESIGN.md marks what is done. As of 2026-10-29: milestones 1
+to 4 are done. Milestone 4's parts: THIR, region scopes and
 MIR building (`bluing-mir`); lint levels and MIR source scopes; layout;
 the interpreter (`bluing-mir/src/interpret/`); promotion
 (`transform/`); runtime MIR with drop elaboration (`transform/runtime/`,
@@ -43,12 +43,14 @@ scripts, is next** (DESIGN.md, "Milestone 4", part 5, split into three
 commits on 2026-10-29): a script is a WASI preview 1 command, rustc's
 `wasm32-wasip1` output is the oracle for runs, and `bluing-wasi` hosts
 modules on wasmi. Commits 5.1 (host imports, `bluing-wasi`,
-`std::process::{exit, abort}`) and 5.2 (binary crates: `CrateType`,
+`std::process::{exit, abort}`), 5.2 (binary crates: `CrateType`,
 `main` found in `bluing-hir/src/resolve/entry.rs` and checked in
 `bluing-typeck/src/entry.rs`, `std::rt::lang_start`, `_start` in
 `bluing-codegen/src/lower/entry.rs`, `crates/bluing/tests/scripts.rs`
-running executables against rustc's `wasm32-wasip1` ones) are done;
-5.3 (`blu run`) is next. What is not supported yet is listed in
+running executables against rustc's `wasm32-wasip1` ones) and 5.3
+(`blu run`, `bluing-cli/src/run.rs`) are done: **milestone 4 is
+complete. Next is milestone 5, borrow checking** (DESIGN.md, "Roadmap";
+propose its split first). What is not supported yet is listed in
 DESIGN.md and pinned by `subset_*` fixtures. Lints are diagnostics with a `bluing_base::lint::Lint`, whose levels
 `bluing_hir::lint` applies last ("Lints and attributes" in DESIGN.md);
 attribute checks are `bluing-syntax/src/attrs/`. The trait solver is `crates/bluing-typeck/src/traits/`; operators

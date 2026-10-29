@@ -43,6 +43,8 @@ version = "0.1.0"
 dependencies = [
  "bluing",
  "bluing-base",
+ "bluing-wasi",
+ "wasmi",
  "wasmparser 0.261.0",
 ]
 

@@ -1777,12 +1777,17 @@ In parts, each complete for what it covers:
       exit status, trap and stdout must agree, and match the file's `//
       exit: N` or `// trap` line. Until panic messages (they need `fmt`),
       rustc's stderr is not compared and Bluing's must be empty.
-   3. **`blu run`**: `blu run [--allow-unsafe] [--crate-type bin] <main.blu>`
-      builds the binary and runs `_start` on `bluing-wasi` with the real
-      stdout and stderr: the script's exit status is `blu`'s; a trap is
-      reported by its kind (`unreachable` as a panic or abort) with
-      status 134, as `wasmtime` and a native `panic=abort` program
-      (SIGABRT) give. CLI tests.
+   3. *(done)* **`blu run`**: `blu run [--allow-unsafe] <main.blu>`
+      checks the script as an executable (only: `--crate-type` is not
+      taken, as `cargo run` runs binaries) and runs its `_start` on wasmi
+      with `bluing-wasi`'s functions and the real stdout and stderr
+      (`bluing-cli/src/run.rs`; wasmi is a regular dependency now, with
+      its `auto-dispatch`), writing no file: the script's exit status is
+      `blu`'s (its low 8 bits, as Unix keeps it); a trap is reported by
+      its kind (`unreachable` as "panicked or aborted", stack exhaustion
+      as itself) with status 134, as `wasmtime` and a native
+      `panic=abort` program (SIGABRT) give. A script with errors does not
+      run (status 1). CLI tests. With this, milestone 4 is done.
 
 ## Testing
 
@@ -1827,8 +1832,8 @@ In parts, each complete for what it covers:
    "Milestone 2 scope".
 3. **Type checking.** *(done)* In four parts; see "Milestone 3: type
    checking".
-4. **MIR, constant evaluation and wasm codegen** for integer and struct
-   code; first runnable scripts, verified against rustc. See "Milestone 4:
+4. **MIR, constant evaluation and wasm codegen** *(done)* for integer and
+   struct code; first runnable scripts, verified against rustc. See "Milestone 4:
    MIR, constant evaluation and codegen".
 5. **Borrow checking**: moves and initialization (on the move paths and
    initialization dataflow drop elaboration brings in milestone 4), then
