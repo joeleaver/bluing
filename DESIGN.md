@@ -306,7 +306,8 @@ lint, and applies their levels last (`bluing_hir::lint`), as rustc does:
   `static_mut_refs`, `uninhabited_static`, and the two
   `text_direction_codepoint` lints. Constant evaluation brings
   `arithmetic_overflow`, `unconditional_panic` and
-  `long_running_const_eval` (milestone 4, part 3). Those about the
+  `long_running_const_eval` (milestone 4, part 3); borrow checking the
+  warn-by-default `unused_mut` (milestone 5, part 1.4). Those about the
   standard library's functions
   (`dangerous_implicit_autorefs` through methods, `enum_intrinsics_non_enums`,
   `invalid_atomic_ordering`, `invalid_from_utf8_unchecked`,
@@ -1854,12 +1855,18 @@ Split on 2026-10-29, in four parts:
       moves in promoted constants. rustc's skipping of types with an
       incoherent `Copy` impl never applies: such a crate has errors and
       is not borrow checked.
-   4. **Mutability**: `check_access_permissions` and `is_mutable`:
+   4. *(done)* **Mutability**: `check_access_permissions` and `is_mutable`:
       assigning twice to an immutable variable (E0384), assigning through
       or to what is not mutable (E0594), borrowing it mutably (E0596),
       all as `mutability`, with rustc's buffering of mutable-borrow
       errors by span; `used_mut`, `gather_used_muts` and the `unused_mut`
-      lint.
+      lint. `access_place` checks permissions only: its depth
+      (`AccessDepth`), activations of two-phase borrows and the conflict
+      check come with borrows (part 3). MIR records how each user variable
+      is bound (`BindingForm`: a pattern's `Var` with its match place, or
+      rustc's `ImplicitSelf` for `self`, `mut self`, `&self` and
+      `&mut self`; `self: Type` is a `Var`), as `can_be_made_mutable`
+      needs. With this, part 1 is done.
 2. **Regions**: user type annotations in MIR (`AscribeUserType`,
    `user_type_annotations`, which THIR and MIR building gain), universal
    regions and renumbering, the MIR type checker generating outlives

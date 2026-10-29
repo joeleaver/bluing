@@ -4,7 +4,7 @@
 //! ends, a use of moved values keyed by the moves, so that a later error
 //! for the same moves replaces an earlier one.
 
-use bluing_base::Diagnostic;
+use bluing_base::{Diagnostic, TextRange};
 use bluing_hir::hir::Fields;
 use bluing_ty::ty::{AdtId, TyKind};
 
@@ -17,6 +17,9 @@ pub(super) struct DiagnosticsBuffer {
     /// The uses of moved values, by the moves that reach them, with the
     /// place used, in the order the moves were first reported.
     buffered_move_errors: Vec<(Vec<MoveOutIndex>, Place, Diagnostic)>,
+    /// The mutable borrows of variables that could be made mutable, by
+    /// the variable's declaration, with how many there were.
+    buffered_mut_errors: Vec<(TextRange, Diagnostic, usize)>,
     buffered_diags: Vec<Diagnostic>,
 }
 
@@ -47,10 +50,33 @@ impl DiagnosticsBuffer {
             .map(|(_, place, _)| place)
     }
 
+    /// Takes out the error buffered for the variable declared at
+    /// `declaration`, with its count.
+    pub(super) fn get_buffered_mut_error(
+        &mut self,
+        declaration: TextRange,
+    ) -> Option<(Diagnostic, usize)> {
+        let index =
+            (self.buffered_mut_errors.iter()).position(|(range, ..)| *range == declaration)?;
+        let (_, diagnostic, count) = self.buffered_mut_errors.swap_remove(index);
+        Some((diagnostic, count))
+    }
+
+    pub(super) fn buffer_mut_error(
+        &mut self,
+        declaration: TextRange,
+        diagnostic: Diagnostic,
+        count: usize,
+    ) {
+        (self.buffered_mut_errors).push((declaration, diagnostic, count));
+    }
+
     /// Every error, by position (rustc sorts them by span).
     fn emit(mut self) -> Vec<Diagnostic> {
         let moves = std::mem::take(&mut self.buffered_move_errors);
         (self.buffered_diags).extend(moves.into_iter().map(|(.., diagnostic)| diagnostic));
+        let muts = std::mem::take(&mut self.buffered_mut_errors);
+        (self.buffered_diags).extend(muts.into_iter().map(|(_, diagnostic, _)| diagnostic));
         let mut diagnostics = self.buffered_diags;
         diagnostics.sort_by_key(|d| (d.range.start(), d.range.end()));
         diagnostics

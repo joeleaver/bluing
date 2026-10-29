@@ -62,8 +62,11 @@ moves and initialization (`bluing-mir/src/borrowck/`, rustc's
 `uninitialized`; `Evaluator::mir_borrowck` taints bodies; call
 arguments are `Spanned<Operand>`), and 1.3, move errors
 (`borrowck/move_errors.rs`, E0507/E0508 `move-out`, grouped by the
-`opt_match_place` MIR records in `LocalInfo::User`), are done. Next:
-1.4, mutability. What is not supported yet is listed in
+`opt_match_place` MIR records in `LocalInfo::User`'s `BindingForm`), and
+1.4, mutability (`borrowck/mutability.rs`, E0384/E0594/E0596
+`mutability`; `borrowck/used_muts.rs`, the `unused_mut` lint), are done:
+**part 1 is complete. Next is part 2, regions** (propose its commits
+first, as DESIGN.md says). What is not supported yet is listed in
 DESIGN.md and pinned by `subset_*` fixtures. Lints are diagnostics with a `bluing_base::lint::Lint`, whose levels
 `bluing_hir::lint` applies last ("Lints and attributes" in DESIGN.md);
 attribute checks are `bluing-syntax/src/attrs/`. The trait solver is `crates/bluing-typeck/src/traits/`; operators

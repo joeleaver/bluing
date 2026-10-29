@@ -11,7 +11,7 @@ mod test;
 mod tree;
 mod util;
 
-use crate::mir::LocalInfo;
+use crate::mir::{BindingForm, LocalInfo};
 use bluing_base::TextRange;
 use bluing_hir::body::LogicOp;
 
@@ -345,7 +345,10 @@ impl Builder<'_, '_> {
             self.visit_primary_bindings(pattern, &mut |this, binding| {
                 let local = this.var_local_id(binding.var, ForGuard::OutsideGuard);
                 let LocalInfo::User {
-                    opt_match_place: Some((match_place, _)),
+                    form:
+                        BindingForm::Var {
+                            opt_match_place: Some((match_place, _)),
+                        },
                     ..
                 } = &mut this.local_decls[local.index()].info
                 else {

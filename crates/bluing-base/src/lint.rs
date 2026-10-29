@@ -92,10 +92,12 @@ pub enum Lint {
     UnfulfilledLintExpectations,
     /// A static whose type has no values.
     UninhabitedStatic,
+    /// A `mut` variable never mutated, as rustc's borrow checker finds it.
+    UnusedMut,
 }
 
 impl Lint {
-    pub const ALL: [Lint; 17] = [
+    pub const ALL: [Lint; 18] = [
         Lint::AmbiguousAssociatedItems,
         Lint::ArithmeticOverflow,
         Lint::BindingsWithVariantName,
@@ -113,6 +115,7 @@ impl Lint {
         Lint::UnconditionalPanic,
         Lint::UnfulfilledLintExpectations,
         Lint::UninhabitedStatic,
+        Lint::UnusedMut,
     ];
 
     pub fn name(self) -> &'static str {
@@ -134,13 +137,16 @@ impl Lint {
             Lint::UnconditionalPanic => "unconditional_panic",
             Lint::UnfulfilledLintExpectations => "unfulfilled_lint_expectations",
             Lint::UninhabitedStatic => "uninhabited_static",
+            Lint::UnusedMut => "unused_mut",
         }
     }
 
     /// The level where no attribute sets one.
     pub fn default_level(self) -> Level {
         match self {
-            Lint::ConstEvaluatableUnchecked | Lint::UnfulfilledLintExpectations => Level::Warn,
+            Lint::ConstEvaluatableUnchecked
+            | Lint::UnfulfilledLintExpectations
+            | Lint::UnusedMut => Level::Warn,
             _ => Level::Deny,
         }
     }
@@ -155,6 +161,7 @@ impl Lint {
             | Lint::PatternsInFnsWithoutBody
             | Lint::UninhabitedStatic => &["future_incompatible"],
             Lint::StaticMutRefs => &["rust_2024_compatibility"],
+            Lint::UnusedMut => &["unused"],
             _ => &[],
         }
     }

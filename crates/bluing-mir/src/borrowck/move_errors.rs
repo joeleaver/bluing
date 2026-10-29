@@ -13,8 +13,8 @@ use super::MirBorrowckCtxt;
 use super::diagnostics::DescribePlaceOpt;
 use crate::dataflow::move_paths::{InitLocation, LookupResult, MovePathIndex};
 use crate::mir::{
-    CallSource, LocalInfo, Location, Operand, Place, PlaceElem, PlaceTy, Rvalue, StatementKind,
-    TerminatorKind,
+    BindingForm, CallSource, LocalInfo, Location, Operand, Place, PlaceElem, PlaceTy, Rvalue,
+    StatementKind, TerminatorKind,
 };
 
 #[derive(Clone, Debug)]
@@ -59,7 +59,7 @@ enum GroupedMoveError {
 }
 
 /// Where the reference or pointer a moved place is behind comes from.
-enum BorrowedContentSource {
+pub(super) enum BorrowedContentSource {
     DerefRawPointer,
     DerefMutableRef,
     DerefSharedRef,
@@ -137,7 +137,10 @@ impl MirBorrowckCtxt<'_, '_> {
                 &statement.kind
             && let Some(local) = place.as_local()
             && let LocalInfo::User {
-                opt_match_place: Some((match_place, match_range)),
+                form:
+                    BindingForm::Var {
+                        opt_match_place: Some((match_place, match_range)),
+                    },
                 ..
             } = &self.body.local(local).info
         {
@@ -334,7 +337,7 @@ impl MirBorrowckCtxt<'_, '_> {
     /// Whether `deref_base`, which a moved place dereferences, is the
     /// result of an overloaded dereference or index, or else what kind of
     /// pointer it is.
-    fn borrowed_content_source(&mut self, deref_base: &Place) -> BorrowedContentSource {
+    pub(super) fn borrowed_content_source(&mut self, deref_base: &Place) -> BorrowedContentSource {
         if let LookupResult::Exact(mpi) | LookupResult::Parent(Some(mpi)) =
             self.move_data.rev_lookup.find(deref_base)
         {
@@ -393,6 +396,24 @@ impl MirBorrowckCtxt<'_, '_> {
             Some(BorrowedContentSource::OverloadedIndex(self_ty()))
         } else {
             None
+        }
+    }
+
+    /// What makes a place immutable, for a mutability error.
+    pub(super) fn describe_for_immutable_place(&self, source: &BorrowedContentSource) -> String {
+        let generics = Some(self.env.generics());
+        match source {
+            BorrowedContentSource::DerefRawPointer => "a `*const` pointer".to_owned(),
+            BorrowedContentSource::DerefSharedRef => "a `&` reference".to_owned(),
+            BorrowedContentSource::DerefMutableRef => {
+                unreachable!("a mutable reference makes nothing immutable")
+            }
+            BorrowedContentSource::OverloadedDeref(ty) => {
+                format!("dereference of `{}`", self.cx.display(*ty, generics))
+            }
+            BorrowedContentSource::OverloadedIndex(ty) => {
+                format!("an index of `{}`", self.cx.display(*ty, generics))
+            }
         }
     }
 

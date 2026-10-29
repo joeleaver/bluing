@@ -1,16 +1,22 @@
 //! Borrow checking, as rustc's `rustc_borrowck` (see "Milestone 5" in
 //! DESIGN.md): the body after promotion is visited in reverse postorder
 //! with the dataflow states at each point, and each access to a place is
-//! checked: that what it reads was initialized and not moved out of.
-//! Regions, borrows and their conflicts, moves out of what cannot be moved
-//! out of, and mutability come in the later commits and parts of the
+//! checked: that what it reads was initialized and not moved out of, that
+//! what it moves out of can be, and that what it writes is mutable.
+//! Regions, borrows and their conflicts come in parts 2 and 3 of the
 //! milestone.
 
 mod diagnostics;
+mod flow;
 mod move_errors;
 mod moves;
+mod mutability;
 mod prefixes;
+mod promoted;
 mod report;
+mod used_muts;
+
+use std::collections::BTreeSet;
 
 use rustc_hash::FxHashSet;
 
@@ -19,19 +25,18 @@ use bluing_ty::TyCx;
 use bluing_typeck::BodyEnv;
 
 use self::diagnostics::DiagnosticsBuffer;
-use crate::dataflow::impls::{EverInitializedPlaces, MaybeUninitializedPlaces};
-use crate::dataflow::move_paths::{InitIndex, MoveData, MovePathIndex};
-use crate::dataflow::{
-    Analysis, DenseBitSet, JoinSemiLattice, Results, ResultsVisitor, TerminatorEdges, visit_results,
-};
+use self::flow::{Borrowck, BorrowckDomain, flow_results};
+use crate::dataflow::move_paths::MoveData;
+use crate::dataflow::{ResultsVisitor, visit_results};
 use crate::mir::{
-    AssertKind, BasicBlock, Body, BodyGraph, BorrowKind, FakeBorrowKind, Local, Location, Operand,
-    Place, Rvalue, Statement, StatementKind, Terminator, TerminatorKind,
+    AssertKind, Body, BodyGraph, BorrowKind, FakeBorrowKind, Local, LocalInfo, Location,
+    MutBorrowKind, Operand, Place, RawPtrKind, Rvalue, Statement, StatementKind, Terminator,
+    TerminatorKind,
 };
 use crate::transform::PromotedMir;
 
 /// Borrow checks `mir` (a body owner's after promotion, in `env`, its
-/// source in `file`); the errors found.
+/// source in `file`); the errors found, and the `unused_mut` lint.
 pub fn mir_borrowck(
     cx: &mut TyCx<'_>,
     env: &BodyEnv,
@@ -40,22 +45,11 @@ pub fn mir_borrowck(
 ) -> Vec<Diagnostic> {
     let mut errors = Vec::new();
     // Promoted constants are right by construction but for moves out of
-    // what cannot be moved out of: `&([S][0])`.
+    // what cannot be moved out of: `&{ [S][0] }`.
     for promoted in &mir.promoted {
         let move_data = MoveData::gather_moves(cx, promoted, &mut |_, _| true);
         let mut mbcx = MirBorrowckCtxt::new(cx, env, file, promoted, &move_data);
-        for (index, block) in promoted.basic_blocks.iter().enumerate() {
-            let block_id = BasicBlock(index as u32);
-            for (statement_index, statement) in block.statements.iter().enumerate() {
-                let location = Location {
-                    block: block_id,
-                    statement_index,
-                };
-                visit_moves_in_statement(&mut mbcx, statement, location);
-            }
-            let location = promoted.terminator_loc(block_id);
-            visit_moves_in_terminator(&mut mbcx, block.terminator(), location);
-        }
+        mbcx.check_promoted_moves(promoted);
         mbcx.report_move_errors();
         errors.extend(mbcx.emit_errors());
     }
@@ -65,181 +59,30 @@ pub fn mir_borrowck(
     let mut mbcx = MirBorrowckCtxt::new(cx, env, file, body, &move_data);
     visit_results(body, body.reverse_postorder(), &mut results, &mut mbcx);
     mbcx.report_move_errors();
+    // A temporary that a `mut` variable was moved into and that is
+    // mutated makes the `mut` used; a `mut` variable never initialized is
+    // left to the unused variable lints.
+    let temporary_used_locals: BTreeSet<Local> = (mbcx.used_mut.iter().copied())
+        .filter(|&local| !matches!(body.local(local).info, LocalInfo::User { .. }))
+        .collect();
+    let unused_mut_locals = (mut_vars_iter(body))
+        .filter(|local| !mbcx.used_mut.contains(local))
+        .collect();
+    mbcx.gather_used_muts(temporary_used_locals, unused_mut_locals);
+    mbcx.lint_unused_mut();
     errors.extend(mbcx.emit_errors());
     errors
 }
 
-/// Checks the operands moved in a promoted constant's statement (rustc's
-/// `MoveVisitor`).
-fn visit_moves_in_statement(
-    mbcx: &mut MirBorrowckCtxt<'_, '_>,
-    statement: &Statement,
-    location: Location,
-) {
-    if let StatementKind::Assign(_, rvalue) = &statement.kind {
-        for operand in rvalue_operands(rvalue) {
-            if let Operand::Move(place) = operand {
-                mbcx.check_movable_place(location, place);
-            }
-        }
-    }
-}
-
-fn visit_moves_in_terminator(
-    mbcx: &mut MirBorrowckCtxt<'_, '_>,
-    terminator: &Terminator,
-    location: Location,
-) {
-    let mut check = |operand: &Operand| {
-        if let Operand::Move(place) = operand {
-            mbcx.check_movable_place(location, place);
-        }
-    };
-    match &terminator.kind {
-        TerminatorKind::SwitchInt { discr, .. } => check(discr),
-        TerminatorKind::Call { func, args, .. } => {
-            check(func);
-            args.iter().for_each(|arg| check(&arg.node));
-        }
-        TerminatorKind::Assert { cond, msg, .. } => {
-            check(cond);
-            if let AssertKind::BoundsCheck { len, index } = &**msg {
-                check(len);
-                check(index);
-            }
-        }
-        _ => {}
-    }
-}
-
-/// The operands of `rvalue`, in rustc's visiting order.
-fn rvalue_operands(rvalue: &Rvalue) -> Vec<&Operand> {
-    match rvalue {
-        Rvalue::Use(operand, _)
-        | Rvalue::Repeat(operand, _)
-        | Rvalue::UnaryOp(_, operand)
-        | Rvalue::Cast(_, operand, _) => vec![operand],
-        Rvalue::BinaryOp(_, operands) => vec![&operands.0, &operands.1],
-        Rvalue::Aggregate(_, operands) => operands.iter().collect(),
-        Rvalue::Ref(..)
-        | Rvalue::RawPtr(..)
-        | Rvalue::Discriminant(_)
-        | Rvalue::CopyForDeref(_) => Vec::new(),
-    }
-}
-
-/// The analyses borrow checking visits with, iterated each on its own
-/// and visited together (rustc's `get_flow_results`).
-fn flow_results<'a>(body: &'a Body, move_data: &'a MoveData) -> Results<Borrowck<'a>> {
-    let uninits = MaybeUninitializedPlaces::new(body, move_data).iterate_to_fixpoint(body);
-    let ever_inits = EverInitializedPlaces::new(body, move_data).iterate_to_fixpoint(body);
-    let entry_states = (uninits.entry_states.into_iter())
-        .zip(ever_inits.entry_states)
-        .map(|(uninits, ever_inits)| BorrowckDomain {
-            uninits,
-            ever_inits,
+/// The `mut` user variables that are not arguments.
+fn mut_vars_iter(body: &Body) -> impl Iterator<Item = Local> + '_ {
+    (body.arg_count + 1..body.local_decls.len())
+        .map(|index| Local(index as u32))
+        .filter(|&local| {
+            let decl = body.local(local);
+            matches!(decl.info, LocalInfo::User { .. })
+                && decl.mutability == bluing_ty::ty::Mutability::Mut
         })
-        .collect();
-    Results {
-        analysis: Borrowck {
-            uninits: uninits.analysis,
-            ever_inits: ever_inits.analysis,
-        },
-        entry_states,
-    }
-}
-
-/// The analyses borrow checking needs, applied together.
-struct Borrowck<'a> {
-    uninits: MaybeUninitializedPlaces<'a>,
-    ever_inits: EverInitializedPlaces<'a>,
-}
-
-#[derive(Clone, PartialEq, Eq)]
-pub(crate) struct BorrowckDomain {
-    /// The move paths that may be uninitialized.
-    pub uninits: DenseBitSet<MovePathIndex>,
-    /// The initializations that may have happened.
-    pub ever_inits: DenseBitSet<InitIndex>,
-}
-
-impl JoinSemiLattice for BorrowckDomain {
-    fn join(&mut self, _: &Self) -> bool {
-        unreachable!("each analysis is iterated on its own");
-    }
-}
-
-impl Analysis for Borrowck<'_> {
-    type Domain = BorrowckDomain;
-    type SwitchIntData = ();
-
-    fn bottom_value(&self, body: &Body) -> BorrowckDomain {
-        BorrowckDomain {
-            uninits: self.uninits.bottom_value(body),
-            ever_inits: self.ever_inits.bottom_value(body),
-        }
-    }
-
-    fn initialize_start_block(&mut self, _: &Body, _: &mut BorrowckDomain) {
-        unreachable!("each analysis is iterated on its own");
-    }
-
-    fn apply_early_statement_effect(
-        &mut self,
-        state: &mut BorrowckDomain,
-        statement: &Statement,
-        location: Location,
-    ) {
-        (self.uninits).apply_early_statement_effect(&mut state.uninits, statement, location);
-        (self.ever_inits).apply_early_statement_effect(&mut state.ever_inits, statement, location);
-    }
-
-    fn apply_primary_statement_effect(
-        &mut self,
-        state: &mut BorrowckDomain,
-        statement: &Statement,
-        location: Location,
-    ) {
-        (self.uninits).apply_primary_statement_effect(&mut state.uninits, statement, location);
-        (self.ever_inits).apply_primary_statement_effect(
-            &mut state.ever_inits,
-            statement,
-            location,
-        );
-    }
-
-    fn apply_early_terminator_effect(
-        &mut self,
-        state: &mut BorrowckDomain,
-        terminator: &Terminator,
-        location: Location,
-    ) {
-        (self.uninits).apply_early_terminator_effect(&mut state.uninits, terminator, location);
-        (self.ever_inits).apply_early_terminator_effect(
-            &mut state.ever_inits,
-            terminator,
-            location,
-        );
-    }
-
-    fn apply_primary_terminator_effect<'m>(
-        &mut self,
-        state: &mut BorrowckDomain,
-        terminator: &'m Terminator,
-        location: Location,
-    ) -> TerminatorEdges<'m> {
-        (self.uninits).apply_primary_terminator_effect(&mut state.uninits, terminator, location);
-        (self.ever_inits).apply_primary_terminator_effect(
-            &mut state.ever_inits,
-            terminator,
-            location,
-        );
-        TerminatorEdges::None
-    }
-
-    fn apply_call_return_effect(&mut self, _: &mut BorrowckDomain, _: BasicBlock, _: &Place) {
-        unreachable!("each analysis is iterated on its own");
-    }
 }
 
 /// What an access needs initialized, for its error's wording.
@@ -273,6 +116,35 @@ impl InitializationRequiringAction {
     }
 }
 
+/// Whether an access reads or writes (rustc's `ReadOrWrite`). How deep it
+/// goes (rustc's `AccessDepth`) matters only for borrow conflicts, and
+/// comes with them (part 3), as do activations of two-phase borrows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReadOrWrite {
+    Read,
+    Write(WriteKind),
+    /// The reservation of a two-phase borrow, a read until it is
+    /// activated, but checked for permission as the write it will be.
+    Reservation(WriteKind),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WriteKind {
+    StorageDeadOrDrop,
+    Replace,
+    MutableBorrow,
+    Mutate,
+    Move,
+}
+
+/// Whether an access may change an immutable local itself (rustc's
+/// `LocalMutationIsAllowed`; its `ExceptUpvars` comes with closures).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LocalMutationIsAllowed {
+    Yes,
+    No,
+}
+
 pub(crate) struct MirBorrowckCtxt<'b, 'cx> {
     cx: &'b mut TyCx<'cx>,
     file: FileId,
@@ -280,9 +152,13 @@ pub(crate) struct MirBorrowckCtxt<'b, 'cx> {
     move_data: &'b MoveData,
     graph: BodyGraph<'b>,
     dominators: crate::graph::dominators::Dominators,
+    /// The accesses an error was reported for, so as to report each once.
+    access_place_error_reported: FxHashSet<(Place, TextRange)>,
     /// The locals an uninitialized use was reported for, so as to report
     /// each once.
     uninitialized_error_reported: FxHashSet<Local>,
+    /// The `mut` locals that are mutated, for the `unused_mut` lint.
+    used_mut: BTreeSet<Local>,
     /// The name of each local the code names.
     local_names: Vec<Option<bluing_hir::Name>>,
     diags: DiagnosticsBuffer,
@@ -312,11 +188,43 @@ impl<'b, 'cx> MirBorrowckCtxt<'b, 'cx> {
             move_data,
             graph,
             dominators,
+            access_place_error_reported: FxHashSet::default(),
             uninitialized_error_reported: FxHashSet::default(),
+            used_mut: BTreeSet::new(),
             local_names,
             diags: DiagnosticsBuffer::default(),
             move_errors: Vec::new(),
             env,
+        }
+    }
+
+    /// Checks an access to `place`: that it may be written, if it is a
+    /// write (and, with part 3, that no borrow conflicts with it).
+    fn access_place(
+        &mut self,
+        (place, range): (&Place, TextRange),
+        rw: ReadOrWrite,
+        is_local_mutation_allowed: LocalMutationIsAllowed,
+        state: &BorrowckDomain,
+    ) {
+        if self
+            .access_place_error_reported
+            .contains(&(place.clone(), range))
+        {
+            // A mutation the error was for still uses the `mut` the fix
+            // would add.
+            if rw == ReadOrWrite::Write(WriteKind::Mutate)
+                && let Ok(root_place) = self.is_mutable(place, is_local_mutation_allowed)
+            {
+                self.add_used_mut(root_place, state);
+            }
+            return;
+        }
+        let mutability_error =
+            self.check_access_permissions((place, range), rw, is_local_mutation_allowed, state);
+        if mutability_error {
+            self.access_place_error_reported
+                .insert((place.clone(), range));
         }
     }
 
@@ -328,6 +236,12 @@ impl<'b, 'cx> MirBorrowckCtxt<'b, 'cx> {
     ) {
         // Writing to `P[i]` or `*P` needs `P` initialized.
         self.check_if_assigned_path_is_moved(location, (place, range), state);
+        self.access_place(
+            (place, range),
+            ReadOrWrite::Write(WriteKind::Mutate),
+            LocalMutationIsAllowed::No,
+            state,
+        );
     }
 
     fn consume_rvalue(
@@ -338,6 +252,14 @@ impl<'b, 'cx> MirBorrowckCtxt<'b, 'cx> {
     ) {
         match rvalue {
             Rvalue::Ref(kind, place) => {
+                let rw = match kind {
+                    BorrowKind::Shared | BorrowKind::Fake(_) => ReadOrWrite::Read,
+                    BorrowKind::Mut {
+                        kind: MutBorrowKind::TwoPhaseBorrow,
+                    } => ReadOrWrite::Reservation(WriteKind::MutableBorrow),
+                    BorrowKind::Mut { .. } => ReadOrWrite::Write(WriteKind::MutableBorrow),
+                };
+                self.access_place((place, range), rw, LocalMutationIsAllowed::No, state);
                 let action = if *kind == BorrowKind::Fake(FakeBorrowKind::Shallow) {
                     InitializationRequiringAction::MatchOn
                 } else {
@@ -345,24 +267,39 @@ impl<'b, 'cx> MirBorrowckCtxt<'b, 'cx> {
                 };
                 self.check_if_path_or_subpath_is_moved(location, action, (place, range), state);
             }
-            Rvalue::RawPtr(_, place) => self.check_if_path_or_subpath_is_moved(
-                location,
-                InitializationRequiringAction::Borrow,
-                (place, range),
-                state,
-            ),
+            Rvalue::RawPtr(kind, place) => {
+                let rw = match kind {
+                    RawPtrKind::Mut => ReadOrWrite::Write(WriteKind::MutableBorrow),
+                    RawPtrKind::Const | RawPtrKind::FakeForPtrMetadata => ReadOrWrite::Read,
+                };
+                self.access_place((place, range), rw, LocalMutationIsAllowed::No, state);
+                self.check_if_path_or_subpath_is_moved(
+                    location,
+                    InitializationRequiringAction::Borrow,
+                    (place, range),
+                    state,
+                );
+            }
             Rvalue::Use(operand, _)
             | Rvalue::Repeat(operand, _)
             | Rvalue::UnaryOp(_, operand)
             | Rvalue::Cast(_, operand, _) => {
                 self.consume_operand(location, (operand, range), state)
             }
-            Rvalue::Discriminant(place) => self.check_if_path_or_subpath_is_moved(
-                location,
-                InitializationRequiringAction::Use,
-                (place, range),
-                state,
-            ),
+            Rvalue::Discriminant(place) => {
+                self.access_place(
+                    (place, range),
+                    ReadOrWrite::Read,
+                    LocalMutationIsAllowed::No,
+                    state,
+                );
+                self.check_if_path_or_subpath_is_moved(
+                    location,
+                    InitializationRequiringAction::Use,
+                    (place, range),
+                    state,
+                );
+            }
             Rvalue::BinaryOp(_, operands) => {
                 self.consume_operand(location, (&operands.0, range), state);
                 self.consume_operand(location, (&operands.1, range), state);
@@ -382,19 +319,37 @@ impl<'b, 'cx> MirBorrowckCtxt<'b, 'cx> {
         (operand, range): (&Operand, TextRange),
         state: &BorrowckDomain,
     ) {
-        if let Operand::Move(place) = operand {
-            // Whether it makes sense to move out of the place.
-            self.check_movable_place(location, place);
-        }
         match operand {
-            // Whether the place was moved out of, whether it is copied or
-            // moved.
-            Operand::Copy(place) | Operand::Move(place) => self.check_if_path_or_subpath_is_moved(
-                location,
-                InitializationRequiringAction::Use,
-                (place, range),
-                state,
-            ),
+            Operand::Copy(place) => {
+                self.access_place(
+                    (place, range),
+                    ReadOrWrite::Read,
+                    LocalMutationIsAllowed::No,
+                    state,
+                );
+                self.check_if_path_or_subpath_is_moved(
+                    location,
+                    InitializationRequiringAction::Use,
+                    (place, range),
+                    state,
+                );
+            }
+            Operand::Move(place) => {
+                // Whether it makes sense to move out of the place.
+                self.check_movable_place(location, place);
+                self.access_place(
+                    (place, range),
+                    ReadOrWrite::Write(WriteKind::Move),
+                    LocalMutationIsAllowed::Yes,
+                    state,
+                );
+                self.check_if_path_or_subpath_is_moved(
+                    location,
+                    InitializationRequiringAction::Use,
+                    (place, range),
+                    state,
+                );
+            }
             Operand::Constant(_) => {}
         }
     }
@@ -422,11 +377,14 @@ impl ResultsVisitor<Borrowck<'_>> for MirBorrowckCtxt<'_, '_> {
                 state,
             ),
             // Only liveness and unsafety checking look at mentions, and
-            // storage starting changes nothing here; what ends storage
-            // affects only borrows (part 3).
-            StatementKind::PlaceMention(_)
-            | StatementKind::StorageLive(_)
-            | StatementKind::StorageDead(_) => {}
+            // storage starting changes nothing here.
+            StatementKind::PlaceMention(_) | StatementKind::StorageLive(_) => {}
+            &StatementKind::StorageDead(local) => self.access_place(
+                (&Place::local(local), range),
+                ReadOrWrite::Write(WriteKind::StorageDeadOrDrop),
+                LocalMutationIsAllowed::Yes,
+                state,
+            ),
             StatementKind::Nop => unreachable!("no `nop`s before borrow checking"),
         }
     }
@@ -441,6 +399,19 @@ impl ResultsVisitor<Borrowck<'_>> for MirBorrowckCtxt<'_, '_> {
         match &terminator.kind {
             TerminatorKind::SwitchInt { discr, .. } => {
                 self.consume_operand(location, (discr, range), state)
+            }
+            TerminatorKind::Drop { place, replace, .. } => {
+                let write = if *replace {
+                    WriteKind::Replace
+                } else {
+                    WriteKind::StorageDeadOrDrop
+                };
+                self.access_place(
+                    (place, range),
+                    ReadOrWrite::Write(write),
+                    LocalMutationIsAllowed::Yes,
+                    state,
+                );
             }
             TerminatorKind::Call {
                 func,
@@ -461,9 +432,7 @@ impl ResultsVisitor<Borrowck<'_>> for MirBorrowckCtxt<'_, '_> {
                     self.consume_operand(location, (index, range), state);
                 }
             }
-            // What a drop writes affects only borrows (part 3).
-            TerminatorKind::Drop { .. }
-            | TerminatorKind::Goto { .. }
+            TerminatorKind::Goto { .. }
             | TerminatorKind::UnwindResume
             | TerminatorKind::Unreachable
             | TerminatorKind::Return

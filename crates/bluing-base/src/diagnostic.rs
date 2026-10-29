@@ -127,10 +127,14 @@ pub enum Code {
     /// A move out of what cannot be moved out of: from behind a reference
     /// or pointer (E0507), out of an array or slice by index (E0508).
     MoveOut,
+    /// A write to what is not mutable: assigning twice to an immutable
+    /// variable (E0384), assigning through or to what is not mutable
+    /// (E0594), borrowing it mutably (E0596).
+    Mutability,
 }
 
 impl Code {
-    pub const ALL: [Code; 47] = [
+    pub const ALL: [Code; 48] = [
         Code::Syntax,
         Code::Unsafe,
         Code::Ffi,
@@ -178,6 +182,7 @@ impl Code {
         Code::Moved,
         Code::Uninitialized,
         Code::MoveOut,
+        Code::Mutability,
     ];
 
     /// The code whose [`Code::as_str`] is `name`.
@@ -235,6 +240,7 @@ impl Code {
             Code::Moved => "moved",
             Code::Uninitialized => "uninitialized",
             Code::MoveOut => "move-out",
+            Code::Mutability => "mutability",
         }
     }
 }
@@ -353,6 +359,7 @@ mod tests {
             Code::Moved => 44,
             Code::Uninitialized => 45,
             Code::MoveOut => 46,
+            Code::Mutability => 47,
         }
     }
 

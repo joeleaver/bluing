@@ -219,6 +219,9 @@ impl MirBorrowckCtxt<'_, '_> {
                 (&prefix, base, range),
                 mpi,
             );
+            // While partial initialization is rejected, an attempt at it
+            // does not make its `mut` unused.
+            self.used_mut.insert(base.local);
         }
     }
 }

@@ -12,8 +12,8 @@ use super::util::ref_pat_borrow_kind;
 use crate::build::scope::DropKind;
 use crate::build::{Builder, ForGuard, GuardFrame, LocalsForNode};
 use crate::mir::{
-    BasicBlock, BorrowKind, FakeBorrowKind, FakeReadCause, Local, LocalDecl, LocalInfo, Place,
-    Rvalue, SourceInfo, SourceScope, StatementKind, VarDebugInfo, WithRetag,
+    BasicBlock, BindingForm, BorrowKind, FakeBorrowKind, FakeReadCause, Local, LocalDecl,
+    LocalInfo, Place, Rvalue, SourceInfo, SourceScope, StatementKind, VarDebugInfo, WithRetag,
 };
 use crate::scope::Scope;
 use crate::thir::{ArmId, BindingMode, ExprId, ExprKind, LintLevel, Pat, PatKind};
@@ -353,7 +353,7 @@ impl Builder<'_, '_> {
             info: LocalInfo::User {
                 var,
                 mode,
-                opt_match_place,
+                form: BindingForm::Var { opt_match_place },
             },
         });
         if debug_info {

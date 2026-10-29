@@ -233,6 +233,33 @@ pub struct LocalDecl {
     pub info: LocalInfo,
 }
 
+/// How a user variable is bound (rustc's `BindingForm`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BindingForm {
+    /// By a pattern. `opt_match_place` is what the pattern matched and
+    /// where (rustc's `VarBindingForm::opt_match_place`): the scrutinee,
+    /// if it is a place, and its range, for a binding of a `match` arm,
+    /// `let` or parameter pattern. Borrow checking groups moves out of it.
+    Var {
+        opt_match_place: Option<(Option<Place>, TextRange)>,
+    },
+    /// The `self` parameter, written without a type.
+    ImplicitSelf(ImplicitSelfKind),
+}
+
+/// How an implicit `self` parameter is written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImplicitSelfKind {
+    /// `self`
+    Imm,
+    /// `mut self`
+    Mut,
+    /// `&self`
+    RefImm,
+    /// `&mut self`
+    RefMut,
+}
+
 /// What a local stands for, for borrow checking and its diagnostics.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LocalInfo {
@@ -243,11 +270,7 @@ pub enum LocalInfo {
     User {
         var: LocalId,
         mode: BindingMode,
-        /// What the binding's pattern matched and where (rustc's
-        /// `VarBindingForm::opt_match_place`): the scrutinee, if it is a
-        /// place, and its range, for a binding of a `match` arm, `let`
-        /// or parameter pattern. Borrow checking groups moves out of it.
-        opt_match_place: Option<(Option<Place>, TextRange)>,
+        form: BindingForm,
     },
     /// The reference to a binding that a match guard reads the binding
     /// through, before the arm binds it.

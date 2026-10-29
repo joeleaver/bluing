@@ -17,13 +17,15 @@ use bluing_base::TextRange;
 use std::collections::HashMap;
 
 use bluing_hir::body::{Body as HirBody, BodyOwner, LocalId};
+use bluing_hir::hir::SelfParamKind;
 use bluing_ty::ty::{Mutability, Ty};
 use bluing_ty::{ConstEval, TyCx};
 use bluing_typeck::{BindingMode, BodyEnv};
 
 use crate::mir::{
-    BasicBlock, Body, Local, LocalDecl, LocalInfo, OUTERMOST_SOURCE_SCOPE, Place, RETURN_PLACE,
-    START_BLOCK, SourceInfo, SourceScope, SourceScopeData, TerminatorKind, VarDebugInfo,
+    BasicBlock, BindingForm, Body, ImplicitSelfKind, Local, LocalDecl, LocalInfo,
+    OUTERMOST_SOURCE_SCOPE, Place, RETURN_PLACE, START_BLOCK, SourceInfo, SourceScope,
+    SourceScopeData, TerminatorKind, VarDebugInfo,
 };
 use crate::scope::{Scope, ScopeData, ScopeNode, ScopeTree};
 use crate::thir::{ExprId, LintLevel, PatKind, Thir};
@@ -291,8 +293,9 @@ impl<'a, 'cx> Builder<'a, 'cx> {
                 self.maybe_new_source_scope(range, root, parent);
             }
             if let Some(var) = param.self_local {
-                // `self` is rustc's `ImplicitSelf`, without a match place.
-                self.bind_simple_argument(local, var, self.hir.locals[var].mutable, None);
+                let mutable = self.hir.locals[var].mutable;
+                let form = self.self_binding_form(mutable, range);
+                self.bind_simple_argument(local, var, mutable, form);
             } else {
                 let pat = param.pat.as_ref().expect("a parameter has a pattern");
                 match &pat.kind {
@@ -303,7 +306,14 @@ impl<'a, 'cx> Builder<'a, 'cx> {
                         mutable,
                         subpattern: None,
                         ..
-                    } => self.bind_simple_argument(local, *var, *mutable, Some((None, pat.range))),
+                    } => self.bind_simple_argument(
+                        local,
+                        *var,
+                        *mutable,
+                        BindingForm::Var {
+                            opt_match_place: Some((None, pat.range)),
+                        },
+                    ),
                     _ => {
                         scope = self.declare_bindings(
                             scope,
@@ -325,6 +335,31 @@ impl<'a, 'cx> Builder<'a, 'cx> {
         self.expr_into_dest(Place::local(RETURN_PLACE), block, root)
     }
 
+    /// How `self` is bound: written without a type, it is rustc's implicit
+    /// `self`; with one (`self: Type`), a variable like any parameter's.
+    fn self_binding_form(&self, mutable: bool, range: TextRange) -> BindingForm {
+        let BodyOwner::Fn(id) = self.hir.owner else {
+            unreachable!("only functions have `self`");
+        };
+        let self_param = self.cx.hir.functions[id].self_param.as_ref();
+        match self_param.map(|param| &param.kind) {
+            Some(SelfParamKind::Value { .. }) if mutable => {
+                BindingForm::ImplicitSelf(ImplicitSelfKind::Mut)
+            }
+            Some(SelfParamKind::Value { .. }) => BindingForm::ImplicitSelf(ImplicitSelfKind::Imm),
+            Some(SelfParamKind::Ref { mutable: false, .. }) => {
+                BindingForm::ImplicitSelf(ImplicitSelfKind::RefImm)
+            }
+            Some(SelfParamKind::Ref { mutable: true, .. }) => {
+                BindingForm::ImplicitSelf(ImplicitSelfKind::RefMut)
+            }
+            Some(SelfParamKind::Typed { .. }) => BindingForm::Var {
+                opt_match_place: Some((None, range)),
+            },
+            None => unreachable!("a `self` local is a `self` parameter's"),
+        }
+    }
+
     /// The argument `local` is the variable `var` (in the current source
     /// scope).
     fn bind_simple_argument(
@@ -332,7 +367,7 @@ impl<'a, 'cx> Builder<'a, 'cx> {
         local: Local,
         var: LocalId,
         mutable: bool,
-        opt_match_place: Option<(Option<Place>, TextRange)>,
+        form: BindingForm,
     ) {
         let scope = self.source_scope;
         let decl = &mut self.local_decls[local.index()];
@@ -345,7 +380,7 @@ impl<'a, 'cx> Builder<'a, 'cx> {
         decl.info = LocalInfo::User {
             var,
             mode: BindingMode::Move,
-            opt_match_place,
+            form,
         };
         self.var_indices.insert(var, LocalsForNode::One(local));
     }
