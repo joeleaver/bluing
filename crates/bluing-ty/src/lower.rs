@@ -5,12 +5,13 @@ use bluing_base::{Code, Diagnostic, FileId, TextRange};
 use bluing_hir::body::Body;
 use bluing_hir::hir::{LifetimeRef, Path, TypeRef, TypeRefKind};
 use bluing_hir::resolve::{LifetimeRes, PathRes, PrimTy, Res, SelfTyOf};
-use bluing_hir::{DefId, GenericOwner, Resolutions};
+use bluing_hir::{DefId, FnId, GenericOwner, GenericParamId, Resolutions};
 
 use crate::TyCx;
-use crate::generics::{Generics, generics_of, param_index};
+use crate::generics::{Generics, early_param_index, generics_of, late_bound_var, param_index};
 use crate::ty::{
-    Abi, AdtId, FloatTy, FnSig, IntTy, Interner, Mutability, ParamIndex, Region, Ty, TyKind, UintTy,
+    Abi, AdtId, BoundRegion, BoundRegionKind, DebruijnIndex, FloatTy, FnSig, IntTy, Interner,
+    Mutability, ParamIndex, Region, Ty, TyKind, UintTy,
 };
 
 /// Where the resolutions of the paths being lowered are.
@@ -53,8 +54,10 @@ pub enum RegionMode {
     /// A function's return type: the elided lifetime chosen by the elision
     /// rules, or an error if they choose none.
     FnOutput(Option<Region>),
-    /// Impl headers: each is a new anonymous lifetime.
-    Fresh,
+    /// Impl headers: each is the next of the impl's elided lifetime
+    /// parameters (rustc's fresh `'_` parameters), counted by
+    /// [`LowerCtx::next_anon`] from the first one's index in the HIR.
+    Fresh(bluing_hir::ImplId),
     /// Inside bodies, while type checking them: each elided lifetime a new
     /// [`Region::Infer`], numbered from this one on (counted by
     /// [`LowerCtx::next_anon`]).
@@ -82,6 +85,19 @@ pub struct LowerCtx<'a> {
     /// The lifetimes that appear in a function's parameters.
     pub input_regions: Vec<Region>,
     pub next_anon: u32,
+    /// The function whose signature is being lowered: its late-bound
+    /// lifetimes are bound by it. Elsewhere (its body) they are free.
+    pub sig_of: Option<FnId>,
+    /// How many binders (function pointer types) are between here and the
+    /// signature's.
+    pub binder_depth: u32,
+    /// The variable of the first elided lifetime of the innermost binder:
+    /// a signature's come after its late-bound lifetimes.
+    pub anon_start: u32,
+    /// Lifetime arguments were written for a function with late-bound
+    /// lifetimes (rustc's `ExplicitLateBound::Yes`): they are not counted,
+    /// and the early-bound lifetimes they do not give are inferred.
+    pub explicit_late_bound: bool,
 }
 
 impl<'a> LowerCtx<'a> {
@@ -101,6 +117,10 @@ impl<'a> LowerCtx<'a> {
             placeholder,
             input_regions: Vec::new(),
             next_anon: 0,
+            sig_of: None,
+            binder_depth: 0,
+            anon_start: 0,
+            explicit_late_bound: false,
         }
     }
 }
@@ -207,6 +227,11 @@ impl TyCx<'_> {
     ) -> Ty {
         let outer_regions = std::mem::replace(&mut cx.regions, RegionMode::FnInputs);
         let outer_inputs = std::mem::take(&mut cx.input_regions);
+        let outer_anon = (
+            std::mem::take(&mut cx.next_anon),
+            std::mem::take(&mut cx.anon_start),
+        );
+        cx.binder_depth += 1;
         let mut tys: Vec<Ty> = params.iter().map(|ty| self.lower_ty(cx, ty)).collect();
         cx.regions = RegionMode::FnOutput(single_region(&cx.input_regions));
         let output = match &ret.kind {
@@ -216,6 +241,8 @@ impl TyCx<'_> {
         tys.push(output);
         cx.regions = outer_regions;
         cx.input_regions = outer_inputs;
+        (cx.next_anon, cx.anon_start) = outer_anon;
+        cx.binder_depth -= 1;
         let sig = FnSig {
             inputs_and_output: self.interner.ty_list(tys),
             is_unsafe,
@@ -235,13 +262,35 @@ impl TyCx<'_> {
             None => return self.elided_region(cx, range),
             Some((lt, Some(LifetimeRes::Anonymous))) => return self.elided_region(cx, lt.range),
             Some((_, Some(LifetimeRes::Static))) => Region::Static,
-            Some((_, Some(LifetimeRes::Param(id)))) => Region::Param(param_index(self.hir, id)),
+            Some((_, Some(LifetimeRes::Param(id)))) => self.param_region(cx, id),
             Some((_, Some(LifetimeRes::Error) | None)) => Region::Error,
         };
         if cx.regions == RegionMode::FnInputs {
             cx.input_regions.push(region);
         }
         region
+    }
+
+    /// The region of the lifetime parameter `id`: an early-bound one is a
+    /// generic parameter; a late-bound one is bound by its function's
+    /// signature while lowering it, and free in its body.
+    fn param_region(&mut self, cx: &LowerCtx<'_>, id: GenericParamId) -> Region {
+        if let Some(index) = early_param_index(self.hir, id) {
+            return Region::Param(index);
+        }
+        let Some(var) = late_bound_var(self.hir, id) else {
+            return Region::Error;
+        };
+        let bound = BoundRegion {
+            var,
+            kind: BoundRegionKind::Named(id),
+        };
+        match cx.sig_of {
+            Some(f) if GenericOwner::Fn(f) == id.owner => {
+                Region::Bound(DebruijnIndex(cx.binder_depth), bound)
+            }
+            _ => Region::LateParam(bound),
+        }
     }
 
     pub fn elided_region(&mut self, cx: &mut LowerCtx<'_>, range: TextRange) -> Region {
@@ -257,7 +306,13 @@ impl TyCx<'_> {
             }
             RegionMode::Static => Region::Static,
             RegionMode::FnInputs => {
-                let region = Region::Anon(cx.next_anon);
+                let region = Region::Bound(
+                    DebruijnIndex::INNERMOST,
+                    BoundRegion {
+                        var: cx.anon_start + cx.next_anon,
+                        kind: BoundRegionKind::Anon,
+                    },
+                );
                 cx.next_anon += 1;
                 cx.input_regions.push(region);
                 region
@@ -269,10 +324,15 @@ impl TyCx<'_> {
                 self.error(cx.file, range, Code::MissingLifetime, message);
                 Region::Error
             }
-            RegionMode::Fresh => {
-                let region = Region::Anon(cx.next_anon);
+            RegionMode::Fresh(impl_id) => {
+                let id = GenericParamId {
+                    owner: GenericOwner::Impl(impl_id),
+                    index: cx.next_anon,
+                };
                 cx.next_anon += 1;
-                region
+                // The impl has as many elided parameters as lowering finds
+                // (`bluing_hir`'s `resolve_bound_vars` counts them alike).
+                early_param_index(self.hir, id).map_or(Region::Error, Region::Param)
             }
             RegionMode::Infer(first) => {
                 let region = Region::Infer(first + cx.next_anon);

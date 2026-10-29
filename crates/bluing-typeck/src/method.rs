@@ -112,7 +112,7 @@ impl FnCtxt<'_, '_> {
             }
         };
         let owner = GenericOwner::Fn(pick.method);
-        let substs = self.path_substs(owner, generic_args, name_range, Some(parent));
+        let substs = self.path_substs_in(owner, generic_args, name_range, Some(parent), true);
         self.register_own_predicates(owner, substs, range);
         self.results.call_substs.insert(expr, substs);
         let callable = bluing_ty::ty::CallableId::Fn(pick.method);

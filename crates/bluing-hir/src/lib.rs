@@ -51,9 +51,10 @@ pub fn analyze(
     graph: &CrateGraph,
     provider: &dyn SourceProvider,
 ) -> Result<Analysis, MissingCrateRoot> {
-    let collected = lower::collect(graph, provider)?;
+    let mut collected = lower::collect(graph, provider)?;
     let (resolutions, resolve_diagnostics) =
         resolve::resolve(&collected.hir, graph, collected.crate_roots);
+    resolve::resolve_bound_vars(&mut collected.hir, &resolutions);
     let mut resolutions = resolutions;
     let entry_diagnostics =
         resolve::find_entry_fns(&collected.hir, graph, &collected.files, &mut resolutions);

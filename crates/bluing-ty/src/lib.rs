@@ -7,6 +7,7 @@
 mod anon_const;
 mod args;
 mod assoc_ty;
+pub mod binder;
 mod coherence;
 mod collect;
 mod discriminants;
@@ -21,6 +22,7 @@ pub mod predicates;
 pub mod privacy;
 pub mod ty;
 pub mod variance;
+pub mod walk;
 
 pub use anon_const::ConstEval;
 pub use coherence::{SimplifiedType, TraitRef};

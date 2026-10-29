@@ -275,6 +275,9 @@ fn compare_fn(
     let Some(substs) = trait_to_impl_substs(cx, trait_ref, trait_fn, impl_fn) else {
         return;
     };
+    if !crate::impl_regions::check_region_bounds_on_impl_fn(cx, trait_fn, impl_fn) {
+        return;
+    }
     let trait_sig = cx.items.fn_sigs[trait_fn];
     let impl_sig = cx.items.fn_sigs[impl_fn];
     let expected: Vec<Ty> = cx
@@ -301,8 +304,8 @@ fn compare_fn(
             crate_id,
             intercrate: false,
         };
-        let expected_erased = EraseRegions(&mut solver.cx.interner).fold_ty(expected);
-        let found_erased = EraseRegions(&mut solver.cx.interner).fold_ty(found);
+        let expected_erased = EraseRegions::new(&mut solver.cx.interner).fold_ty(expected);
+        let found_erased = EraseRegions::new(&mut solver.cx.interner).fold_ty(found);
         let (expected_erased, _) = solver.normalize(expected_erased, 0);
         let (found_erased, _) = solver.normalize(found_erased, 0);
         types_match &= solver
@@ -377,7 +380,7 @@ fn compare_fn(
 
 /// Collects the corresponding lifetimes of two types of the same shape;
 /// `false` if their shapes differ (an associated type on one side).
-fn region_pairs(cx: &TyCx<'_>, a: Ty, b: Ty, pairs: &mut Vec<(Region, Region)>) -> bool {
+pub(crate) fn region_pairs(cx: &TyCx<'_>, a: Ty, b: Ty, pairs: &mut Vec<(Region, Region)>) -> bool {
     let (ka, kb) = (cx.interner.kind(a), cx.interner.kind(b));
     match (ka, kb) {
         (TyKind::Ref(ra, a, _), TyKind::Ref(rb, b, _)) => {
@@ -454,8 +457,8 @@ fn compare_const(
         crate_id,
         intercrate: false,
     };
-    let expected = EraseRegions(&mut solver.cx.interner).fold_ty(expected);
-    let found = EraseRegions(&mut solver.cx.interner).fold_ty(found);
+    let expected = EraseRegions::new(&mut solver.cx.interner).fold_ty(expected);
+    let found = EraseRegions::new(&mut solver.cx.interner).fold_ty(found);
     let (expected, _) = solver.normalize(expected, 0);
     let (found, _) = solver.normalize(found, 0);
     if solver

@@ -14,7 +14,7 @@ fn variances_follow_what_items_are_made_of() {
         pub struct Nested<T>(Co<'static, T>, *mut u8);
         pub struct Raw<T>(*mut T, *const u8);
         pub struct Rec<T> { pub next: Option<&'static Rec<T>>, pub value: T }
-        pub fn f<'a, T>(x: &'a T) -> T { loop {} }";
+        pub fn f<'a: 'a, T>(x: &'a T) -> T { loop {} }";
     with_results(text, "f", |cx, _, _| {
         let hir = cx.hir;
         let strukt = |name: &str| {
@@ -34,7 +34,8 @@ fn variances_follow_what_items_are_made_of() {
         assert_eq!(cx.variances_of(strukt("Raw")), [Invariant]);
         assert_eq!(cx.variances_of(strukt("Rec")), [Covariant]);
         // A parameter a function only takes is contravariant; one it takes
-        // and returns, invariant.
+        // and returns, invariant. (A late-bound lifetime is not a generic
+        // parameter: `'a` is early-bound by its bound.)
         let (id, _) = hir
             .functions
             .iter()

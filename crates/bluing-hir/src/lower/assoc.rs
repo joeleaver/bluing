@@ -84,6 +84,7 @@ impl Collector<'_> {
             generics,
             trait_ref,
             self_ty,
+            elided_in_trait_ref: 0,
             items: Vec::new(),
             is_unsafe: it.unsafe_token().is_some(),
         });

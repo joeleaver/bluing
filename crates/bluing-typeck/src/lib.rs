@@ -28,6 +28,7 @@ mod facts;
 mod finish;
 mod fn_ctxt;
 mod impl_check;
+mod impl_regions;
 mod infer;
 mod late_lints;
 mod layout;
@@ -88,7 +89,10 @@ pub fn check_body(cx: &mut TyCx<'_>, consts: &mut dyn ConstEval, body: &Body) ->
     let mut fcx = FnCtxt::new(cx, consts, body);
     match body.owner {
         BodyOwner::Fn(id) => {
+            // The signature's late-bound and elided lifetimes are free in
+            // the body.
             let sig = fcx.cx.items.fn_sigs[id];
+            let sig = bluing_ty::binder::liberate_sig(&mut fcx.cx.interner, sig);
             fcx.in_unsafe = sig.is_unsafe;
             let all: Vec<_> = fcx.cx.interner.tys(sig.inputs_and_output).to_vec();
             let range = fcx.cx.hir.functions[id].loc.range;

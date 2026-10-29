@@ -133,6 +133,9 @@ impl TyCx<'_> {
         let generics = generics_of(hir, GenericOwner::Fn(id));
         let mut cx = self.signature_ctx(f.loc.file, &generics, RegionMode::FnInputs, "functions");
         cx.self_ty = self.container_self_ty(f.container);
+        // The signature binds the late-bound lifetimes, then the elided ones.
+        cx.sig_of = Some(id);
+        cx.anon_start = crate::generics::late_bound_lifetimes(hir, id).len() as u32;
         let mut tys = Vec::new();
         let mut self_region = None;
         if let Some(param) = &f.self_param {
@@ -255,7 +258,8 @@ impl TyCx<'_> {
         }
     }
 
-    /// The self type of an impl, lowered once.
+    /// The self type of an impl, lowered once. Its elided lifetimes are the
+    /// impl's elided parameters after those of its trait reference.
     pub fn impl_self_ty(&mut self, id: ImplId) -> Ty {
         if let Some(&ty) = self.items.impl_self_tys.get(id) {
             return ty;
@@ -266,11 +270,16 @@ impl TyCx<'_> {
         let mut cx = self.signature_ctx(
             imp.loc.file,
             &generics,
-            RegionMode::Fresh,
+            RegionMode::Fresh(id),
             "implementations",
         );
-        cx.next_anon = crate::ty::Region::IMPL_SELF_ANON;
+        cx.next_anon = first_elided_param(imp) + imp.elided_in_trait_ref;
+        let errors = self.diagnostics.len();
         let ty = self.lower_ty(&mut cx, &imp.self_ty);
+        debug_assert!(
+            self.diagnostics.len() > errors || cx.next_anon as usize == imp.generics.params.len(),
+            "lowering an impl's self type finds the elided lifetimes resolution counted"
+        );
         self.items.impl_self_tys.insert(id, ty);
         ty
     }
@@ -365,4 +374,18 @@ impl TyCx<'_> {
             AdtId::Enum(id) => self.hir.enums[id].name.to_string(),
         }
     }
+}
+
+/// The index in the HIR of an impl's first elided lifetime parameter: they
+/// come after the written ones.
+pub(crate) fn first_elided_param(imp: &bluing_hir::hir::Impl) -> u32 {
+    let elided = (imp.generics.params.iter())
+        .filter(|param| {
+            matches!(
+                param.kind,
+                bluing_hir::hir::GenericParamKind::Lifetime { elided: true, .. }
+            )
+        })
+        .count();
+    (imp.generics.params.len() - elided) as u32
 }

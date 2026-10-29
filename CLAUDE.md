@@ -65,8 +65,16 @@ arguments are `Spanned<Operand>`), and 1.3, move errors
 `opt_match_place` MIR records in `LocalInfo::User`'s `BindingForm`), and
 1.4, mutability (`borrowck/mutability.rs`, E0384/E0594/E0596
 `mutability`; `borrowck/used_muts.rs`, the `unused_mut` lint), are done:
-**part 1 is complete. Next is part 2, regions** (propose its commits
-first, as DESIGN.md says). What is not supported yet is listed in
+**part 1 is complete. Part 2, regions, is under way**, split on
+2026-10-29 into eight commits (DESIGN.md: 2.1 lifetime parameters as
+rustc's, 2.2 higher-ranked function pointers, 2.3 user type annotations
+in MIR, 2.4 universal regions and renumbering, 2.5 the MIR type
+checker, 2.6 liveness, 2.7 region inference, 2.8 region errors). 2.1 is
+done: late-bound lifetimes (`Hir::late_bound`, from
+`bluing-hir/src/resolve/bound_vars.rs`) leave `generics_of` and are bound
+by the signature (`Region::Bound`, `bluing-ty/src/binder.rs`; free in
+the body as `Region::LateParam`), impl headers' elided lifetimes are the
+impl's parameters; 2.2 is next. What is not supported yet is listed in
 DESIGN.md and pinned by `subset_*` fixtures. Lints are diagnostics with a `bluing_base::lint::Lint`, whose levels
 `bluing_hir::lint` applies last ("Lints and attributes" in DESIGN.md);
 attribute checks are `bluing-syntax/src/attrs/`. The trait solver is `crates/bluing-typeck/src/traits/`; operators

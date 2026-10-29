@@ -263,7 +263,7 @@ impl Solver<'_, '_> {
         let substs = fresh_substs(self.cx, self.infer, owner);
         let impl_ref = self.cx.impl_trait_refs[id];
         let impl_substs = subst_substs(&mut self.cx.interner, impl_ref.substs, substs);
-        let impl_substs = fold_substs(&mut EraseRegions(&mut self.cx.interner), impl_substs);
+        let impl_substs = fold_substs(&mut EraseRegions::new(&mut self.cx.interner), impl_substs);
         self.infer
             .unify_args(&mut self.cx.interner, impl_substs, trait_ref.substs)
             .ok()?;

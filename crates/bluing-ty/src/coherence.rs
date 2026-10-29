@@ -10,9 +10,7 @@ use bluing_hir::{CrateKind, DefId, GenericOwner, ImplId, TraitId};
 use crate::TyCx;
 use crate::generics::{ParamKind, generics_of, hir_params};
 use crate::lower::RegionMode;
-use crate::ty::{
-    AdtId, Const, FloatTy, GenericArg, IntTy, ParamIndex, Region, Substs, Ty, TyKind, UintTy,
-};
+use crate::ty::{AdtId, Const, FloatTy, GenericArg, IntTy, ParamIndex, Substs, Ty, TyKind, UintTy};
 
 /// A type reduced to what selects its inherent impls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -148,18 +146,25 @@ impl TyCx<'_> {
         let mut cx = self.signature_ctx(
             imp.loc.file,
             &generics,
-            RegionMode::Fresh,
+            RegionMode::Fresh(id),
             "implementations",
         );
-        cx.next_anon = Region::IMPL_TRAIT_ANON;
+        cx.next_anon = crate::collect::first_elided_param(imp);
         cx.self_ty = Some(self_ty);
         let last = path.segments.last()?;
+        let errors = self.diagnostics.len();
         let substs = self.generic_args(
             &mut cx,
             GenericOwner::Trait(trait_id),
             last.args.as_ref(),
             last.range,
             vec![GenericArg::Ty(self_ty)],
+        );
+        debug_assert!(
+            self.diagnostics.len() > errors
+                || cx.next_anon
+                    == crate::collect::first_elided_param(imp) + imp.elided_in_trait_ref,
+            "lowering an impl's trait reference finds the elided lifetimes resolution counted"
         );
         Some(TraitRef { trait_id, substs })
     }

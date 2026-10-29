@@ -70,6 +70,10 @@ pub enum Lint {
     InvalidReferenceCasting,
     /// A default of a function's or impl's type parameter.
     InvalidTypeParamDefault,
+    /// Lifetime arguments written for a function that has late-bound
+    /// lifetimes, where rustc ignores them rather than rejecting them: in a
+    /// method call, or matching its early-bound lifetimes in number.
+    LateBoundLifetimeArguments,
     /// A constant or static whose evaluation takes over 2,000,000 steps
     /// (loop iterations and calls).
     LongRunningConstEval,
@@ -97,7 +101,7 @@ pub enum Lint {
 }
 
 impl Lint {
-    pub const ALL: [Lint; 18] = [
+    pub const ALL: [Lint; 19] = [
         Lint::AmbiguousAssociatedItems,
         Lint::ArithmeticOverflow,
         Lint::BindingsWithVariantName,
@@ -106,6 +110,7 @@ impl Lint {
         Lint::IllFormedAttributeInput,
         Lint::InvalidReferenceCasting,
         Lint::InvalidTypeParamDefault,
+        Lint::LateBoundLifetimeArguments,
         Lint::LongRunningConstEval,
         Lint::OverflowingLiterals,
         Lint::PatternsInFnsWithoutBody,
@@ -128,6 +133,7 @@ impl Lint {
             Lint::IllFormedAttributeInput => "ill_formed_attribute_input",
             Lint::InvalidReferenceCasting => "invalid_reference_casting",
             Lint::InvalidTypeParamDefault => "invalid_type_param_default",
+            Lint::LateBoundLifetimeArguments => "late_bound_lifetime_arguments",
             Lint::LongRunningConstEval => "long_running_const_eval",
             Lint::OverflowingLiterals => "overflowing_literals",
             Lint::PatternsInFnsWithoutBody => "patterns_in_fns_without_body",
@@ -145,6 +151,7 @@ impl Lint {
     pub fn default_level(self) -> Level {
         match self {
             Lint::ConstEvaluatableUnchecked
+            | Lint::LateBoundLifetimeArguments
             | Lint::UnfulfilledLintExpectations
             | Lint::UnusedMut => Level::Warn,
             _ => Level::Deny,
@@ -158,6 +165,7 @@ impl Lint {
             | Lint::ConstEvaluatableUnchecked
             | Lint::IllFormedAttributeInput
             | Lint::InvalidTypeParamDefault
+            | Lint::LateBoundLifetimeArguments
             | Lint::PatternsInFnsWithoutBody
             | Lint::UninhabitedStatic => &["future_incompatible"],
             Lint::StaticMutRefs => &["rust_2024_compatibility"],

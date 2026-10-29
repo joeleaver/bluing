@@ -9,12 +9,12 @@ use bluing_hir::hir::{
     WherePredicate,
 };
 use bluing_hir::resolve::Res;
-use bluing_hir::{DefId, GenericOwner, Name, TraitId};
+use bluing_hir::{DefId, GenericOwner, GenericParamId, Name, TraitId};
 
 use crate::TyCx;
 use crate::coherence::TraitRef;
 use crate::fold::{fold_substs, subst, subst_substs};
-use crate::generics::{generics_of, hir_params, parent};
+use crate::generics::{generics_of, hir_params, param_index, parent};
 use crate::lower::{LowerCtx, RegionMode};
 use crate::ty::{AliasTy, GenericArg, ParamIndex, Substs, Ty, TyKind};
 
@@ -61,7 +61,7 @@ impl Predicate {
 
     /// The predicate with every lifetime erased.
     pub fn erase_regions(self, cx: &mut TyCx<'_>) -> Predicate {
-        let mut erase = crate::fold::EraseRegions(&mut cx.interner);
+        let mut erase = crate::fold::EraseRegions::new(&mut cx.interner);
         match self {
             Predicate::Trait(trait_ref) => Predicate::Trait(TraitRef {
                 trait_id: trait_ref.trait_id,
@@ -178,9 +178,13 @@ impl TyCx<'_> {
             let GenericParamKind::Type { bounds, .. } = &param.kind else {
                 continue;
             };
-            let self_ty = self
-                .interner
-                .intern(TyKind::Param(ParamIndex(generics.own_start + local as u32)));
+            let self_ty = self.interner.intern(TyKind::Param(param_index(
+                hir,
+                GenericParamId {
+                    owner,
+                    index: local as u32,
+                },
+            )));
             for bound in bounds {
                 self.lower_bound(
                     &mut cx,
@@ -225,9 +229,13 @@ impl TyCx<'_> {
                 {
                     continue;
                 }
-                let self_ty = self
-                    .interner
-                    .intern(TyKind::Param(ParamIndex(generics.own_start + local as u32)));
+                let self_ty = self.interner.intern(TyKind::Param(param_index(
+                    hir,
+                    GenericParamId {
+                        owner,
+                        index: local as u32,
+                    },
+                )));
                 let substs = self.interner.substs(vec![GenericArg::Ty(self_ty)]);
                 clauses.push(Clause {
                     predicate: Predicate::Trait(TraitRef {

@@ -55,7 +55,8 @@ impl TyCx<'_> {
             }
         }
         let lifetime_params = own.iter().filter(|p| p.kind == ParamKind::Lifetime).count();
-        let lifetimes_ok = lifetimes.is_empty() || lifetimes.len() == lifetime_params;
+        let lifetimes_ok =
+            lifetimes.is_empty() || lifetimes.len() == lifetime_params || cx.explicit_late_bound;
         if !lifetimes_ok {
             let message = format!(
                 "`{name}` takes {lifetime_params} lifetime argument{} but {} were supplied",
@@ -94,14 +95,20 @@ impl TyCx<'_> {
 
         let mut out: Vec<GenericArg> = prefix;
         let (mut next_lifetime, mut next_other) = (0, 0);
-        for (local, param) in own.iter().enumerate() {
+        for param in &own {
+            // The parameter's index among its owner's in the HIR.
+            let local = param.id.map_or(0, |id| id.index as usize);
             let arg = match param.kind {
                 ParamKind::Lifetime => {
                     let region = if lifetimes.is_empty() {
                         self.elided_region(cx, range)
                     } else if lifetimes_ok {
-                        let lifetime = lifetimes[next_lifetime];
-                        self.region(cx, Some(lifetime), lifetime.range)
+                        match lifetimes.get(next_lifetime) {
+                            Some(lifetime) => self.region(cx, Some(lifetime), lifetime.range),
+                            // Fewer than the early-bound lifetimes, beside
+                            // late-bound ones: the rest are inferred.
+                            None => self.elided_region(cx, range),
+                        }
                     } else {
                         Region::Error
                     };

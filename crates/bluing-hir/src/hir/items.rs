@@ -77,6 +77,8 @@ pub struct GenericParams {
     /// Lifetime, type and const parameters in declaration order.
     pub params: Vec<GenericParam>,
     pub where_predicates: Vec<WherePredicate>,
+    /// The parameter list `<...>`, if written.
+    pub range: Option<TextRange>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -90,6 +92,9 @@ pub struct GenericParam {
 pub enum GenericParamKind {
     Lifetime {
         bounds: Vec<LifetimeRef>,
+        /// A fresh parameter an elided lifetime of an impl header stands
+        /// for (rustc's `'_` parameters), appended after the written ones.
+        elided: bool,
     },
     Type {
         bounds: Vec<TypeBound>,
@@ -270,6 +275,10 @@ pub struct Impl {
     pub generics: GenericParams,
     pub trait_ref: Option<Path>,
     pub self_ty: TypeRef,
+    /// How many of the elided lifetime parameters at the end of
+    /// `generics` are in the trait reference; the rest are in the self
+    /// type.
+    pub elided_in_trait_ref: u32,
     pub items: Vec<AssocItem>,
     pub is_unsafe: bool,
 }

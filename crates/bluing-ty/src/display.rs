@@ -8,8 +8,8 @@ use bluing_hir::{Files, Hir};
 
 use crate::generics::Generics;
 use crate::ty::{
-    Abi, AdtId, CallableId, Const, FloatTy, GenericArg, InferTy, IntTy, Interner, Mutability,
-    Region, Ty, TyKind, UintTy,
+    Abi, AdtId, BoundRegionKind, CallableId, Const, FloatTy, GenericArg, InferTy, IntTy, Interner,
+    Mutability, Region, Ty, TyKind, UintTy,
 };
 
 /// A type ready to print. `generics` names the generic parameters in scope;
@@ -53,7 +53,16 @@ impl TyDisplay<'_> {
                 self.param(f, index.0)?;
                 write!(f, " ")
             }
-            Region::Anon(_) | Region::Erased | Region::Infer(_) | Region::Error => Ok(()),
+            Region::Bound(_, bound) | Region::LateParam(bound) => match bound.kind {
+                BoundRegionKind::Named(id) => {
+                    let name = &crate::generics::hir_params(self.hir, id.owner).params
+                        [id.index as usize]
+                        .name;
+                    write!(f, "'{name} ")
+                }
+                BoundRegionKind::Anon => Ok(()),
+            },
+            Region::Erased | Region::Infer(_) | Region::Error => Ok(()),
         }
     }
 

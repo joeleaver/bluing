@@ -7,7 +7,6 @@
 //! unification ignores them.
 
 use bluing_hir::GenericOwner;
-use bluing_ty::fold::TyFolder;
 use bluing_ty::ty::{
     AdtId, CallableId, FnSig, GenericArg, InferTy, Mutability, Region, Substs, Ty, TyKind,
 };
@@ -163,48 +162,36 @@ impl FnCtxt<'_, '_> {
     /// as rustc generalizes a type before binding a variable to it.
     /// Variables inside stay as they are (rustc makes new ones related to
     /// them by subtyping, which Bluing's inference does not track).
+    /// A function pointer's own lifetimes (bound) stay.
     fn generalize(&mut self, ty: Ty, variance: Variance) -> Ty {
-        self.generalize_in(ty, variance, false)
-    }
-
-    /// [`Self::generalize`]; `in_fn_ptr` inside a function pointer type,
-    /// whose elided lifetimes are its own (bound) and stay.
-    fn generalize_in(&mut self, ty: Ty, variance: Variance, in_fn_ptr: bool) -> Ty {
         let ty = self.shallow(ty);
         let kind = match self.kind(ty) {
             TyKind::Ref(region, pointee, m) => TyKind::Ref(
-                self.generalize_region(region, variance, in_fn_ptr),
-                self.generalize_in(pointee, variance.xform(pointee_variance(m)), in_fn_ptr),
+                self.generalize_region(region, variance),
+                self.generalize(pointee, variance.xform(pointee_variance(m))),
                 m,
             ),
             TyKind::RawPtr(pointee, m) => TyKind::RawPtr(
-                self.generalize_in(pointee, variance.xform(pointee_variance(m)), in_fn_ptr),
+                self.generalize(pointee, variance.xform(pointee_variance(m))),
                 m,
             ),
-            TyKind::Slice(element) => {
-                TyKind::Slice(self.generalize_in(element, variance, in_fn_ptr))
-            }
-            TyKind::Array(element, len) => {
-                TyKind::Array(self.generalize_in(element, variance, in_fn_ptr), len)
-            }
+            TyKind::Slice(element) => TyKind::Slice(self.generalize(element, variance)),
+            TyKind::Array(element, len) => TyKind::Array(self.generalize(element, variance), len),
             TyKind::Tuple(list) => {
                 let tys = self.cx.interner.tys(list).to_vec();
                 let tys = tys
                     .into_iter()
-                    .map(|ty| self.generalize_in(ty, variance, in_fn_ptr))
+                    .map(|ty| self.generalize(ty, variance))
                     .collect();
                 TyKind::Tuple(self.cx.interner.ty_list(tys))
             }
             TyKind::Adt(adt, substs) => {
                 let variances = self.cx.variances_of(adt_owner(adt));
-                TyKind::Adt(
-                    adt,
-                    self.generalize_args(substs, &variances, variance, in_fn_ptr),
-                )
+                TyKind::Adt(adt, self.generalize_args(substs, &variances, variance))
             }
             TyKind::FnDef(callable, substs) => {
                 let variances = self.callable_variances(callable);
-                let substs = self.generalize_args(substs, &variances, variance, in_fn_ptr);
+                let substs = self.generalize_args(substs, &variances, variance);
                 TyKind::FnDef(callable, substs)
             }
             TyKind::FnPtr(sig) => {
@@ -212,9 +199,9 @@ impl FnCtxt<'_, '_> {
                 let contra = variance.xform(Variance::Contravariant);
                 let mut tys: Vec<Ty> = inputs
                     .into_iter()
-                    .map(|ty| self.generalize_in(ty, contra, true))
+                    .map(|ty| self.generalize(ty, contra))
                     .collect();
-                tys.push(self.generalize_in(output, variance, true));
+                tys.push(self.generalize(output, variance));
                 TyKind::FnPtr(FnSig {
                     inputs_and_output: self.cx.interner.ty_list(tys),
                     ..sig
@@ -223,7 +210,7 @@ impl FnCtxt<'_, '_> {
             TyKind::Alias(mut alias) => {
                 let invariant =
                     vec![Variance::Invariant; self.cx.interner.args(alias.substs).len()];
-                alias.substs = self.generalize_args(alias.substs, &invariant, variance, in_fn_ptr);
+                alias.substs = self.generalize_args(alias.substs, &invariant, variance);
                 TyKind::Alias(alias)
             }
             _ => return ty,
@@ -236,7 +223,6 @@ impl FnCtxt<'_, '_> {
         substs: Substs,
         variances: &[Variance],
         variance: Variance,
-        in_fn_ptr: bool,
     ) -> Substs {
         let args = self.cx.interner.args(substs).to_vec();
         let args = args
@@ -246,11 +232,9 @@ impl FnCtxt<'_, '_> {
                 let declared = variances.get(index).copied().unwrap_or(Variance::Invariant);
                 let variance = variance.xform(declared);
                 match arg {
-                    GenericArg::Ty(ty) => {
-                        GenericArg::Ty(self.generalize_in(ty, variance, in_fn_ptr))
-                    }
+                    GenericArg::Ty(ty) => GenericArg::Ty(self.generalize(ty, variance)),
                     GenericArg::Region(region) => {
-                        GenericArg::Region(self.generalize_region(region, variance, in_fn_ptr))
+                        GenericArg::Region(self.generalize_region(region, variance))
                     }
                     other => other,
                 }
@@ -259,11 +243,11 @@ impl FnCtxt<'_, '_> {
         self.cx.interner.substs(args)
     }
 
-    fn generalize_region(&mut self, region: Region, variance: Variance, in_fn_ptr: bool) -> Region {
+    fn generalize_region(&mut self, region: Region, variance: Variance) -> Region {
         match region {
             // A function pointer's own lifetimes, erased and error ones
             // stay; so does any in an invariant position.
-            Region::Anon(_) if in_fn_ptr => region,
+            Region::Bound(..) => region,
             Region::Erased | Region::Error => region,
             _ if variance == Variance::Invariant => region,
             _ => self.infer.new_region(),
@@ -463,27 +447,6 @@ fn sig_tys(fcx: &FnCtxt<'_, '_>, sig: FnSig) -> (Vec<Ty>, Ty) {
 /// Whether a function pointer type has lifetimes of its own (`for<'a>`,
 /// as elided ones are).
 fn has_bound_regions(fcx: &mut FnCtxt<'_, '_>, sig: FnSig) -> bool {
-    struct FindAnon<'a> {
-        interner: &'a mut bluing_ty::ty::Interner,
-        found: bool,
-    }
-    impl TyFolder for FindAnon<'_> {
-        fn interner(&mut self) -> &mut bluing_ty::ty::Interner {
-            self.interner
-        }
-
-        fn fold_region(&mut self, region: Region) -> Region {
-            self.found |= matches!(region, Region::Anon(_));
-            region
-        }
-    }
     let tys = fcx.cx.interner.tys(sig.inputs_and_output).to_vec();
-    let mut finder = FindAnon {
-        interner: &mut fcx.cx.interner,
-        found: false,
-    };
-    for ty in tys {
-        finder.fold_ty(ty);
-    }
-    finder.found
+    !bluing_ty::binder::bound_vars(&fcx.cx.interner, &tys).is_empty()
 }

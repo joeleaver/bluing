@@ -2,8 +2,8 @@
 //! as rustc's region variables are, for the shape of the MIR built from
 //! it (which reborrows and coercions there are); none is solved.
 
-use bluing_ty::fold::{TyFolder, super_fold_ty};
-use bluing_ty::ty::{Interner, Region, Ty, TyKind};
+use bluing_ty::fold::{TyFolder, fold_sig};
+use bluing_ty::ty::{DebruijnIndex, FnSig, Interner, Region, Ty};
 
 use super::InferCtxt;
 
@@ -42,16 +42,18 @@ impl InferCtxt {
         c
     }
 
-    /// `tys` with the lifetimes their item leaves open made new, as rustc
-    /// instantiates a signature's late-bound lifetimes (and an impl
-    /// header's elided ones) at each use: each elided lifetime one new
-    /// lifetime for all its occurrences, each erased one its own. Named
-    /// lifetimes are substituted by generic arguments instead.
+    /// `tys`, the contents of a signature's binder, with what it binds
+    /// made new lifetimes, as rustc instantiates a signature's late-bound
+    /// lifetimes at each use (`instantiate_binder_with_fresh_vars`): each
+    /// bound lifetime one new lifetime for all its occurrences, each erased
+    /// one its own. Early-bound lifetimes are substituted by generic
+    /// arguments instead.
     pub fn instantiate_regions(&mut self, interner: &mut Interner, tys: &[Ty]) -> Vec<Ty> {
         let mut folder = InstantiateRegions {
             infer: self,
             interner,
-            anon: Vec::new(),
+            current: DebruijnIndex::INNERMOST,
+            bound: Vec::new(),
         };
         tys.iter().map(|&ty| folder.fold_ty(ty)).collect()
     }
@@ -60,8 +62,10 @@ impl InferCtxt {
 struct InstantiateRegions<'a> {
     infer: &'a mut InferCtxt,
     interner: &'a mut Interner,
-    /// The lifetime each elided one became.
-    anon: Vec<(u32, Region)>,
+    /// The binder being instantiated, counted from where folding is.
+    current: DebruijnIndex,
+    /// The lifetime each bound one became.
+    bound: Vec<(u32, Region)>,
 }
 
 impl TyFolder for InstantiateRegions<'_> {
@@ -69,26 +73,28 @@ impl TyFolder for InstantiateRegions<'_> {
         self.interner
     }
 
-    fn fold_ty(&mut self, ty: Ty) -> Ty {
-        match self.interner.kind(ty) {
-            // A function pointer's elided lifetimes are its own (bound).
-            TyKind::FnPtr(_) => ty,
-            _ => super_fold_ty(self, ty),
+    fn fold_region(&mut self, region: Region) -> Region {
+        match region {
+            Region::Bound(debruijn, bound) if debruijn == self.current => {
+                match self.bound.iter().find(|(var, _)| *var == bound.var) {
+                    Some(&(_, region)) => region,
+                    None => {
+                        let region = self.infer.new_region();
+                        self.bound.push((bound.var, region));
+                        region
+                    }
+                }
+            }
+            // A function pointer's erased lifetimes are its own.
+            Region::Erased if self.current == DebruijnIndex::INNERMOST => self.infer.new_region(),
+            other => other,
         }
     }
 
-    fn fold_region(&mut self, region: Region) -> Region {
-        match region {
-            Region::Anon(n) => match self.anon.iter().find(|(m, _)| *m == n) {
-                Some(&(_, region)) => region,
-                None => {
-                    let region = self.infer.new_region();
-                    self.anon.push((n, region));
-                    region
-                }
-            },
-            Region::Erased => self.infer.new_region(),
-            other => other,
-        }
+    fn fold_binder_sig(&mut self, sig: FnSig) -> FnSig {
+        self.current = self.current.shifted_in();
+        let sig = fold_sig(self, sig);
+        self.current = self.current.shifted_out();
+        sig
     }
 }

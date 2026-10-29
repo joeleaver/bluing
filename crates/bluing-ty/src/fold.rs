@@ -19,6 +19,12 @@ pub trait TyFolder {
     fn fold_const(&mut self, value: Const) -> Const {
         value
     }
+
+    /// Folds the signature of a function pointer type, a binder: folders
+    /// that act on bound regions count the binders they enter.
+    fn fold_binder_sig(&mut self, sig: FnSig) -> FnSig {
+        fold_sig(self, sig)
+    }
 }
 
 /// Folds the parts of `ty` and rebuilds it.
@@ -50,7 +56,7 @@ pub fn super_fold_ty<F: TyFolder + ?Sized>(folder: &mut F, ty: Ty) -> Ty {
             TyKind::Tuple(folder.interner().ty_list(tys))
         }
         TyKind::FnDef(id, substs) => TyKind::FnDef(id, fold_substs(folder, substs)),
-        TyKind::FnPtr(sig) => TyKind::FnPtr(fold_sig(folder, sig)),
+        TyKind::FnPtr(sig) => TyKind::FnPtr(folder.fold_binder_sig(sig)),
         TyKind::Alias(alias) => TyKind::Alias(crate::ty::AliasTy {
             item: alias.item,
             substs: fold_substs(folder, alias.substs),
@@ -141,30 +147,54 @@ pub fn subst(interner: &mut Interner, ty: Ty, substs: Substs) -> Ty {
     Subst::new(interner, substs).fold_ty(ty)
 }
 
-/// Replaces every lifetime with [`Region::Erased`]: the view of signature
-/// types inside bodies, where lifetimes are left for borrow checking.
-pub struct EraseRegions<'a>(pub &'a mut Interner);
+/// Replaces every free lifetime with [`Region::Erased`] (rustc's
+/// `erase_regions`, which keeps those bound by function pointer types): the
+/// view of signature types inside bodies, where lifetimes are left for
+/// borrow checking.
+pub struct EraseRegions<'a> {
+    interner: &'a mut Interner,
+    /// The binders entered: lifetimes bound by them stay, and those bound
+    /// outside the type being erased (a signature's) are erased too.
+    depth: u32,
+}
+
+impl<'a> EraseRegions<'a> {
+    pub fn new(interner: &'a mut Interner) -> Self {
+        EraseRegions { interner, depth: 0 }
+    }
+}
 
 impl TyFolder for EraseRegions<'_> {
     fn interner(&mut self) -> &mut Interner {
-        self.0
+        self.interner
     }
 
     fn fold_ty(&mut self, ty: Ty) -> Ty {
-        if !self.0.flags(ty).intersects(TypeFlags::HAS_FREE_REGIONS) {
+        let flags = TypeFlags::HAS_FREE_REGIONS.union(TypeFlags::HAS_RE_BOUND);
+        if !self.interner.flags(ty).intersects(flags) {
             return ty;
         }
         super_fold_ty(self, ty)
     }
 
-    fn fold_region(&mut self, _: Region) -> Region {
-        Region::Erased
+    fn fold_region(&mut self, region: Region) -> Region {
+        match region {
+            Region::Bound(debruijn, _) if debruijn.0 < self.depth => region,
+            _ => Region::Erased,
+        }
+    }
+
+    fn fold_binder_sig(&mut self, sig: FnSig) -> FnSig {
+        self.depth += 1;
+        let sig = fold_sig(self, sig);
+        self.depth -= 1;
+        sig
     }
 }
 
-/// `ty` with every lifetime erased.
+/// `ty` with every free lifetime erased.
 pub fn erase_regions(interner: &mut Interner, ty: Ty) -> Ty {
-    EraseRegions(interner).fold_ty(ty)
+    EraseRegions::new(interner).fold_ty(ty)
 }
 
 /// `substs` with `by` substituted for the generic parameters they mention.

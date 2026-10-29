@@ -1867,14 +1867,98 @@ Split on 2026-10-29, in four parts:
       rustc's `ImplicitSelf` for `self`, `mut self`, `&self` and
       `&mut self`; `self: Type` is a `Var`), as `can_be_made_mutable`
       needs. With this, part 1 is done.
-2. **Regions**: user type annotations in MIR (`AscribeUserType`,
-   `user_type_annotations`, which THIR and MIR building gain), universal
-   regions and renumbering, the MIR type checker generating outlives
-   constraints (with higher-ranked function pointers, and the `Subtyper`
-   casts runtime MIR lacks until then), liveness (the backward
-   dataflow), region inference (SCCs, type tests) and region errors
-   ("lifetime may not live long enough", E0515, E0521, E0621, ...). Its
-   commits are decided when it starts.
+2. **Regions**: rustc's NLL region checking (`nll.rs`, `renumber.rs`,
+   `universal_regions.rs`, `type_check/`, `region_infer/`,
+   `diagnostics/region_errors.rs` and what they call in `rustc_infer`
+   and `rustc_trait_selection`). Until part 3, programs rustc rejects
+   only for borrow conflicts are still accepted: a borrow's region is
+   inferred here, but nothing checks accesses against it, so E0515
+   (returning a reference to a local, which rustc reports from
+   `conflict_errors.rs`) and E0597 come with borrows. Split on
+   2026-10-29 into eight commits:
+   1. *(done)* **Lifetime parameters as rustc's**: elided lifetimes in
+      impl headers are generic parameters of the impl (rustc's fresh `'_`
+      parameters), where `Region::Anon` numbered them outside the
+      generics: `bluing_hir`'s `resolve_bound_vars`
+      (`resolve/bound_vars.rs`, after name resolution) appends one to
+      the impl's HIR generics per elided lifetime, the trait reference's
+      first, and lowering the header takes them in order. A function's
+      late-bound lifetimes (rustc's `is_late_bound_map`, computed there
+      too: in the inputs outside projections, not in a where clause or
+      bound, not only in the output; `Hir::late_bound`) are not generic
+      parameters (`generics_of` leaves them out) but bound by its
+      signature with its elided ones (`Region::Bound` with a
+      `DebruijnIndex` and `BoundRegion`, the late-bound first;
+      `bluing-ty/src/binder.rs`); in the function's body they are free
+      (`Region::LateParam`, rustc's `liberate_late_bound_regions`).
+      Function pointer types bind their elided lifetimes the same way,
+      and erasing regions keeps the lifetimes a type binds itself.
+      Type checking instantiates a signature's bound lifetimes with new
+      region variables at each use. Lifetime arguments for a function
+      with late-bound lifetimes are rustc's E0794 (`generic-args`) or the
+      `late_bound_lifetime_arguments` lint (in a method call, or giving
+      each early-bound lifetime one, then used for them); an impl's
+      method must have its trait's number of early-bound lifetimes
+      (E0195, `trait-impl`, `bluing-typeck/src/impl_regions.rs`).
+   2. **Higher-ranked function pointers**: function pointer types are
+      binders (their elided lifetimes, and `for<'a>` written on them,
+      bound); erasing keeps bound regions, as rustc's `erase_regions`;
+      a function item reifies with its late-bound lifetimes bound;
+      type checking relates higher-ranked types as rustc's
+      `higher_ranked_sub`, with placeholders, universes and the leak
+      check (`leak_check.rs`), so "one type is more general than the
+      other" is E0308. Runtime MIR gains rustc's `Subtyper` casts.
+      Explicit `for<..>` on trait bounds stays not supported (closures,
+      milestone 7, need them).
+   3. **User type annotations in MIR**: type checking records canonical
+      user types (rustc's `user_provided_types`: `UserType::Ty`, and
+      `TypeOf` for paths with their arguments); THIR carries them
+      (`PatKind::AscribeUserType`, `ValueTypeAscription`, `user_ty` on
+      ADT expressions, constants and function items); MIR building
+      gives `user_type_annotations`, local declarations' user types,
+      `AscribeUserType` statements and constants' and aggregates' user
+      types, printed as rustc prints them (`rustc-mir.py` keeps them).
+   4. **Universal regions and renumbering**: outlives bounds (`'a: 'b`,
+      `T: 'a`) become predicates (`RegionOutlives`, `TypeOutlives`), and
+      ADTs get rustc's inferred outlives predicates (RFC 2093,
+      `inferred_outlives_of`); `UniversalRegions` (`'static`, early-bound
+      parameters, liberated late-bound ones, the signature's types),
+      `renumber_mir` of the body and its promoted constants, and
+      `UniversalRegionRelations` with the implied bounds of the inputs
+      and output and the outlives where clauses
+      (`free_region_relations.rs`). `crates/bluing-mir/tests/nll`
+      compares with rustc's `-Zdump-mir=nll` (`rustc-nll.py`), section
+      by section as later commits fill them: here the free region
+      mapping.
+   5. **The MIR type checker**: rustc's `TypeChecker` over every
+      statement, rvalue, terminator and local, relating types through
+      `relate_tys` (NLL type relating, instantiating higher-ranked
+      types with placeholders and existentials), user type ascription,
+      proving predicates and normalizing, the inputs and output,
+      promoted constants, collecting outlives constraints with their
+      locations and categories, type tests and universes
+      (`MirTypeckRegionConstraints`). The NLL tests compare the
+      outlives constraints.
+   6. **Liveness**: `LocalUseMap` and `trace` (use-live and drop-live
+      locals, drop liveness through `MaybeInitializedPlaces` and
+      `dropck_outlives`), the liveness constraints. rustc's NLL
+      liveness is this worklist over uses, not a dataflow analysis, so
+      the dataflow framework gains no backward direction (rustc's
+      `MaybeLiveLocals` serves passes Bluing does not have). The NLL
+      tests compare the live points.
+   7. **Region inference**: `RegionInferenceContext` (the constraint
+      graph and its SCCs, `handle_placeholders.rs`, region values,
+      propagation, type tests through `rustc_infer`'s outlives
+      `verify` bounds, universal regions and placeholders checked),
+      giving `RegionErrors`. The NLL tests compare the inferred region
+      values.
+   8. **Region errors**: `report_region_errors`: "lifetime may not live
+      long enough" with `best_blame_constraint`'s span, E0521 (borrowed
+      data escapes), E0621 (explicit lifetime required), E0309/E0310
+      (a parameter type may not live long enough), and higher-ranked
+      errors ("one type is more general than the other", "not general
+      enough"), with rustc's deduplication. A body with region errors
+      is tainted as for part 1's errors.
 3. **Borrows**: the borrow set, the `Borrows` dataflow killing borrows
    where their region ends, `places_conflict`, access conflicts (E0499,
    E0502, E0503, E0505, E0506, E0510, E0597, E0716, E0713), two-phase

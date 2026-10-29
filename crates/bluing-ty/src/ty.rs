@@ -76,14 +76,17 @@ pub struct ParamIndex(pub u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Region {
     Static,
-    /// A lifetime parameter of the item.
+    /// An early-bound lifetime parameter of the item (rustc's
+    /// `ReEarlyParam`): a generic parameter, given by generic arguments.
     Param(ParamIndex),
-    /// An elided or `'_` lifetime in a signature: a distinct, unnamed
-    /// lifetime, numbered within the signature. An impl's self type and
-    /// trait reference number theirs from [`Region::IMPL_SELF_ANON`] and
-    /// [`Region::IMPL_TRAIT_ANON`], so they differ from those of its
-    /// methods' signatures and from each other.
-    Anon(u32),
+    /// A lifetime bound by a binder (rustc's `ReBound`): a late-bound or
+    /// elided lifetime of a function's signature, bound by it, or one of a
+    /// function pointer type, bound by the type. The index counts the
+    /// binders between the lifetime and the one binding it.
+    Bound(DebruijnIndex, BoundRegion),
+    /// A late-bound lifetime of the function whose body this is, freed from
+    /// its signature's binder (rustc's `ReLateParam`).
+    LateParam(BoundRegion),
     /// A lifetime inside a body, left for borrow checking.
     Erased,
     /// A lifetime inside a body while type checking it, where rustc's type
@@ -94,9 +97,37 @@ pub enum Region {
     Error,
 }
 
-impl Region {
-    pub const IMPL_SELF_ANON: u32 = 1 << 20;
-    pub const IMPL_TRAIT_ANON: u32 = 2 << 20;
+/// How many binders out a bound lifetime's binder is: 0 for the innermost.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DebruijnIndex(pub u32);
+
+impl DebruijnIndex {
+    pub const INNERMOST: DebruijnIndex = DebruijnIndex(0);
+
+    pub fn shifted_in(self) -> DebruijnIndex {
+        DebruijnIndex(self.0 + 1)
+    }
+
+    pub fn shifted_out(self) -> DebruijnIndex {
+        DebruijnIndex(self.0 - 1)
+    }
+}
+
+/// A lifetime a binder binds: its variable, numbered within the binder,
+/// and what it was written as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct BoundRegion {
+    pub var: u32,
+    pub kind: BoundRegionKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum BoundRegionKind {
+    /// Elided, or bound by a function pointer type (whose lifetimes are
+    /// anonymous, so equal types are equal).
+    Anon,
+    /// A late-bound lifetime parameter of a function.
+    Named(bluing_hir::GenericParamId),
 }
 
 /// The value of a constant generic argument or array length.
@@ -199,6 +230,9 @@ impl TypeFlags {
     pub const HAS_CT_INFER: TypeFlags = TypeFlags(1 << 6);
     pub const HAS_CT_UNEVALUATED: TypeFlags = TypeFlags(1 << 7);
     pub const HAS_ERROR: TypeFlags = TypeFlags(1 << 8);
+    /// A lifetime bound by a binder: in a function pointer type, or a
+    /// signature's.
+    pub const HAS_RE_BOUND: TypeFlags = TypeFlags(1 << 9);
     pub const HAS_PARAM: TypeFlags =
         TypeFlags(Self::HAS_TY_PARAM.0 | Self::HAS_RE_PARAM.0 | Self::HAS_CT_PARAM.0);
     pub const HAS_INFER: TypeFlags = TypeFlags(Self::HAS_TY_INFER.0 | Self::HAS_CT_INFER.0);
@@ -221,7 +255,8 @@ impl TypeFlags {
             Region::Erased => TypeFlags::default(),
             Region::Param(_) => TypeFlags(Self::HAS_RE_PARAM.0 | Self::HAS_FREE_REGIONS.0),
             Region::Error => TypeFlags(Self::HAS_ERROR.0 | Self::HAS_FREE_REGIONS.0),
-            Region::Static | Region::Anon(_) | Region::Infer(_) => Self::HAS_FREE_REGIONS,
+            Region::Bound(..) => Self::HAS_RE_BOUND,
+            Region::Static | Region::LateParam(_) | Region::Infer(_) => Self::HAS_FREE_REGIONS,
         }
     }
 

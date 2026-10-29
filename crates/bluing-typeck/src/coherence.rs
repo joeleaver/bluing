@@ -139,7 +139,7 @@ fn check_lang_impl(cx: &mut TyCx<'_>, consts: &mut dyn ConstEval, id: ImplId, tr
         return;
     }
     let self_ty = cx.impl_self_ty(id);
-    let self_ty = EraseRegions(&mut cx.interner).fold_ty(self_ty);
+    let self_ty = EraseRegions::new(&mut cx.interner).fold_ty(self_ty);
     let (adt, substs) = match *cx.interner.kind(self_ty) {
         TyKind::Adt(adt, substs) => (adt, substs),
         TyKind::Bool
@@ -181,7 +181,7 @@ fn check_lang_impl(cx: &mut TyCx<'_>, consts: &mut dyn ConstEval, id: ImplId, tr
         };
         for (index, field) in cx.items.fields[&owner].clone().into_iter().enumerate() {
             let field = subst(&mut cx.interner, field, substs);
-            let field = EraseRegions(&mut cx.interner).fold_ty(field);
+            let field = EraseRegions::new(&mut cx.interner).fold_ty(field);
             let Some(predicate) = lang_predicate(cx, field, "copy") else {
                 return;
             };
@@ -268,7 +268,7 @@ fn overlap(cx: &mut TyCx<'_>, consts: &mut dyn ConstEval, a: ImplId, b: ImplId) 
     }
     let self_ty = solver.cx.impl_self_ty(b);
     let self_ty = subst(&mut solver.cx.interner, self_ty, substs_b);
-    let self_ty = EraseRegions(&mut solver.cx.interner).fold_ty(self_ty);
+    let self_ty = EraseRegions::new(&mut solver.cx.interner).fold_ty(self_ty);
     let self_ty = solver.infer.resolve(&mut solver.cx.interner, self_ty);
     // An impl whose types have errors was reported already.
     (!crate::traits::references_error(solver.cx, self_ty)).then_some(self_ty)
@@ -283,7 +283,7 @@ fn impl_header(cx: &mut TyCx<'_>, id: ImplId, substs: bluing_ty::ty::Substs) -> 
     match cx.impl_trait_refs.get(id).copied() {
         Some(trait_ref) => {
             let impl_substs = subst_substs(&mut cx.interner, trait_ref.substs, substs);
-            let impl_substs = fold_substs(&mut EraseRegions(&mut cx.interner), impl_substs);
+            let impl_substs = fold_substs(&mut EraseRegions::new(&mut cx.interner), impl_substs);
             Header::Trait(TraitRef {
                 trait_id: trait_ref.trait_id,
                 substs: impl_substs,
@@ -292,7 +292,7 @@ fn impl_header(cx: &mut TyCx<'_>, id: ImplId, substs: bluing_ty::ty::Substs) -> 
         None => {
             let self_ty = cx.impl_self_ty(id);
             let self_ty = subst(&mut cx.interner, self_ty, substs);
-            Header::Inherent(EraseRegions(&mut cx.interner).fold_ty(self_ty))
+            Header::Inherent(EraseRegions::new(&mut cx.interner).fold_ty(self_ty))
         }
     }
 }

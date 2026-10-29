@@ -224,7 +224,7 @@ impl<'c, 'a> Wf<'c, 'a> {
 
     /// `ty` with lifetimes erased and associated types normalized.
     fn normalize(&mut self, ty: Ty, range: TextRange) -> Ty {
-        let ty = EraseRegions(&mut self.cx.interner).fold_ty(ty);
+        let ty = EraseRegions::new(&mut self.cx.interner).fold_ty(ty);
         let mut solver = Solver {
             cx: self.cx,
             consts: self.consts,

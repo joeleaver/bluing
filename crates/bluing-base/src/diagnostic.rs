@@ -49,7 +49,8 @@ pub enum Code {
     /// with a value out of `while`, `return` outside a function, ...
     Control,
     /// The wrong number of generic arguments, or generic arguments where
-    /// none are allowed.
+    /// none are allowed (E0107, ...); lifetime arguments for a function
+    /// with late-bound lifetimes (E0794).
     GenericArgs,
     /// A reference or path without a lifetime where one cannot be elided.
     MissingLifetime,

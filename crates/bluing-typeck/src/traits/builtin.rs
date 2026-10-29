@@ -84,7 +84,7 @@ impl Solver<'_, '_> {
                 let owner = FieldOwner::Struct(id);
                 let last = self.cx.items.fields[&owner].last().copied()?;
                 let last = bluing_ty::fold::subst(&mut self.cx.interner, last, substs);
-                let last = EraseRegions(&mut self.cx.interner).fold_ty(last);
+                let last = EraseRegions::new(&mut self.cx.interner).fold_ty(last);
                 self.sized_constraint(last)
             }
             TyKind::Param(_) | TyKind::Alias(_) | TyKind::Error => Some(ty),

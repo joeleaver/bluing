@@ -3,7 +3,7 @@
 //! trait's implicit `Self`, then the item's own.
 
 use bluing_hir::hir::{Container, GenericParamKind, GenericParams};
-use bluing_hir::{GenericOwner, GenericParamId, Hir, Name};
+use bluing_hir::{FnId, GenericOwner, GenericParamId, Hir, Name};
 
 use crate::ty::ParamIndex;
 
@@ -18,6 +18,9 @@ pub enum ParamKind {
 pub struct ParamDef {
     pub name: Name,
     pub kind: ParamKind,
+    /// The parameter in the HIR: its owner's, and its index there. A
+    /// trait's implicit `Self` has none.
+    pub id: Option<GenericParamId>,
 }
 
 /// The generic parameters in scope for an item.
@@ -79,10 +82,23 @@ pub fn generics_of(hir: &Hir, owner: GenericOwner) -> Generics {
         params.push(ParamDef {
             name: Name::new("Self"),
             kind: ParamKind::Type { has_default: false },
+            id: None,
         });
     }
     let own_start = params.len() as u32;
-    params.extend(hir_params(hir, owner).params.iter().map(|param| ParamDef {
+    // A function's late-bound lifetimes are bound by its signature instead
+    // (rustc's `generics_of` leaves them out).
+    let own = (hir_params(hir, owner).params.iter().enumerate())
+        .map(|(index, param)| {
+            let id = GenericParamId {
+                owner,
+                index: index as u32,
+            };
+            (id, param)
+        })
+        .filter(|(id, _)| !hir.late_bound.contains(id));
+    params.extend(own.map(|(id, param)| ParamDef {
+        id: Some(id),
         name: param.name.clone(),
         kind: match &param.kind {
             GenericParamKind::Lifetime { .. } => ParamKind::Lifetime,
@@ -97,7 +113,41 @@ pub fn generics_of(hir: &Hir, owner: GenericOwner) -> Generics {
     Generics { params, own_start }
 }
 
-/// The index of a parameter among all the parameters in scope of its owner.
+/// The index of a parameter among all the parameters in scope of its
+/// owner. A late-bound lifetime has none: see [`late_bound_var`].
 pub fn param_index(hir: &Hir, id: GenericParamId) -> ParamIndex {
-    ParamIndex(generics_of(hir, id.owner).own_start + id.index)
+    early_param_index(hir, id).expect("a generic parameter, not a late-bound lifetime")
+}
+
+/// The index of a parameter among all the parameters in scope of its
+/// owner, unless it is a late-bound lifetime.
+pub fn early_param_index(hir: &Hir, id: GenericParamId) -> Option<ParamIndex> {
+    let generics = generics_of(hir, id.owner);
+    let local = generics
+        .own()
+        .iter()
+        .position(|param| param.id == Some(id))?;
+    Some(ParamIndex(generics.own_start + local as u32))
+}
+
+/// The late-bound lifetimes of a function, in order: the variables its
+/// signature binds before its elided lifetimes.
+pub fn late_bound_lifetimes(hir: &Hir, id: FnId) -> Vec<GenericParamId> {
+    let owner = GenericOwner::Fn(id);
+    (0..hir.functions[id].generics.params.len() as u32)
+        .map(|index| GenericParamId { owner, index })
+        .filter(|id| hir.late_bound.contains(id))
+        .collect()
+}
+
+/// The variable a function's signature binds for its late-bound lifetime
+/// `id`.
+pub fn late_bound_var(hir: &Hir, id: GenericParamId) -> Option<u32> {
+    let GenericOwner::Fn(fn_id) = id.owner else {
+        return None;
+    };
+    let position = late_bound_lifetimes(hir, fn_id)
+        .iter()
+        .position(|&p| p == id)?;
+    Some(position as u32)
 }

@@ -2,6 +2,7 @@
 //! lifetime in item signatures. The rules are described in DESIGN.md under
 //! "Name resolution".
 
+mod bound_vars;
 mod duplicates;
 mod entry;
 mod env;
@@ -18,6 +19,7 @@ pub use res::{LifetimeRes, PathRes, PrimTy, Res, SelfTyOf};
 pub use scope::{Binding, BindingSource, ModuleScope, NameBindings, Namespace, ScopeDef};
 pub use visibility::Visibility;
 
+pub(crate) use bound_vars::resolve_bound_vars;
 pub(crate) use entry::find_entry_fns;
 pub(crate) use env::{Lookup, NameEnv};
 pub(crate) use imports::GlobSource;

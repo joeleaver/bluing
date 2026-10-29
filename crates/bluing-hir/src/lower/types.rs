@@ -360,7 +360,10 @@ impl TypeLowerer<'_> {
     }
 
     pub fn generics(&mut self, node: &impl HasGenericParams) -> GenericParams {
-        let mut generics = GenericParams::default();
+        let mut generics = GenericParams {
+            range: node.generic_param_list().map(|list| Self::range(&list)),
+            ..GenericParams::default()
+        };
         for param in node
             .generic_param_list()
             .into_iter()
@@ -392,7 +395,10 @@ impl TypeLowerer<'_> {
                 (
                     name,
                     Self::range(&lifetime),
-                    GenericParamKind::Lifetime { bounds },
+                    GenericParamKind::Lifetime {
+                        bounds,
+                        elided: false,
+                    },
                 )
             }
             ast::GenericParam::TypeParam(param) => {

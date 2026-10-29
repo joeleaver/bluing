@@ -39,6 +39,10 @@ pub struct Hir {
     /// these are valid.
     pub path_count: u32,
     pub lifetime_count: u32,
+    /// The late-bound lifetime parameters of functions (rustc's
+    /// `is_late_bound_map`), found once paths are resolved: bound by the
+    /// signature, not generic parameters.
+    pub late_bound: std::collections::BTreeSet<crate::GenericParamId>,
 }
 
 #[derive(Debug)]

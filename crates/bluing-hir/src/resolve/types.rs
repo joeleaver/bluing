@@ -171,7 +171,7 @@ impl TypeResolver<'_, '_> {
     pub(crate) fn resolve_generics(&mut self, scope: &LexScope<'_>, generics: &GenericParams) {
         for param in &generics.params {
             match &param.kind {
-                GenericParamKind::Lifetime { bounds } => {
+                GenericParamKind::Lifetime { bounds, .. } => {
                     for lifetime in bounds {
                         self.resolve_lifetime(scope, lifetime);
                     }
