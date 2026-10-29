@@ -8,7 +8,14 @@ use rustc_hash::FxHashSet;
 
 use bluing_base::{Code, Diagnostic, TextRange};
 
+use super::diagnostics::DescribePlaceOpt;
 use super::{InitializationRequiringAction, MirBorrowckCtxt};
+
+/// How rustc describes the place moved out of or uninitialized.
+const MOVED_PLACE: DescribePlaceOpt = DescribePlaceOpt {
+    including_downcast: true,
+    including_tuple_field: true,
+};
 use crate::dataflow::move_paths::{MoveOutIndex, MovePathIndex};
 use crate::graph::ControlFlowGraph;
 use crate::mir::{Location, Place, StatementKind};
@@ -40,7 +47,7 @@ impl MirBorrowckCtxt<'_, '_> {
                 used_place != moved && is_prefix_of(used_place, moved)
             });
             let partially = if is_partial_move { "partially " } else { "" };
-            let moved_path = (self.describe_place(moved_place))
+            let moved_path = (self.describe_place_with_options(moved_place, MOVED_PLACE))
                 .map(|path| format!(": `{path}`"))
                 .unwrap_or_default();
             let message = format!("{} of {partially}moved value{moved_path}", action.as_noun());
@@ -63,7 +70,7 @@ impl MirBorrowckCtxt<'_, '_> {
         let spans: Vec<TextRange> = (self.move_data.init_path_map[mpi.index()].iter())
             .map(|&init| self.move_data.inits[init.index()].range(self.body))
             .collect();
-        let desc = (self.describe_place(moved_place))
+        let desc = (self.describe_place_with_options(moved_place, MOVED_PLACE))
             .map(|name| format!("`{name}` "))
             .unwrap_or_default();
         let isnt_initialized = match action {

@@ -262,6 +262,7 @@ impl Builder<'_, '_> {
         scope_range: TextRange,
         pattern: &Pat,
         guard: Option<ExprId>,
+        opt_match_place: Option<(Option<&Place>, TextRange)>,
         debug_info: bool,
     ) -> Option<SourceScope> {
         self.visit_primary_bindings(pattern, &mut |this, binding| {
@@ -278,6 +279,7 @@ impl Builder<'_, '_> {
                 visibility,
                 binding,
                 guard.is_some(),
+                opt_match_place.map(|(place, range)| (place.cloned(), range)),
                 debug_info,
             );
             this.source_scope = saved_scope;
@@ -296,7 +298,7 @@ impl Builder<'_, '_> {
     ) {
         match &self.thir.exprs[guard].kind {
             ExprKind::Let { pat, .. } => {
-                let _ = self.declare_bindings(visibility_scope, scope_range, pat, None, true);
+                let _ = self.declare_bindings(visibility_scope, scope_range, pat, None, None, true);
             }
             &ExprKind::Scope { value, .. } => {
                 self.declare_guard_bindings(value, scope_range, visibility_scope);
@@ -325,6 +327,7 @@ impl Builder<'_, '_> {
         visibility_scope: SourceScope,
         binding: PrimaryBinding,
         has_guard: bool,
+        opt_match_place: Option<(Option<Place>, TextRange)>,
         debug_info: bool,
     ) {
         let PrimaryBinding {
@@ -347,7 +350,11 @@ impl Builder<'_, '_> {
             },
             ty: var_ty,
             source_info,
-            info: LocalInfo::User { var, mode },
+            info: LocalInfo::User {
+                var,
+                mode,
+                opt_match_place,
+            },
         });
         if debug_info {
             self.var_debug_info.push(VarDebugInfo {

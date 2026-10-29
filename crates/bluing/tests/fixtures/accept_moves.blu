@@ -1,6 +1,8 @@
 // bluing: ok
 // rustc: ok
-// Moves and initialization rustc's borrow checker accepts.
+// options: allow-unsafe
+// Moves, initialization and copies out of references and pointers that
+// rustc's borrow checker accepts.
 struct S;
 
 fn take(_: S) {}
@@ -87,4 +89,10 @@ fn elements_by_pattern(arr: [S; 3]) {
     let [a, _, c] = arr;
     take(a);
     take(c);
+}
+
+fn copied_out_of_references(r: &(i32, S), p: *const u8) -> i32 {
+    let (x, ref _s) = *r;
+    let _b = unsafe { *p };
+    x
 }

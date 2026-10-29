@@ -234,13 +234,21 @@ pub struct LocalDecl {
 }
 
 /// What a local stands for, for borrow checking and its diagnostics.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LocalInfo {
     /// The return place or a temporary.
     Temp,
     /// A variable the code declares: a binding of a pattern, a parameter
     /// or `self`.
-    User { var: LocalId, mode: BindingMode },
+    User {
+        var: LocalId,
+        mode: BindingMode,
+        /// What the binding's pattern matched and where (rustc's
+        /// `VarBindingForm::opt_match_place`): the scrutinee, if it is a
+        /// place, and its range, for a binding of a `match` arm, `let`
+        /// or parameter pattern. Borrow checking groups moves out of it.
+        opt_match_place: Option<(Option<Place>, TextRange)>,
+    },
     /// The reference to a binding that a match guard reads the binding
     /// through, before the arm binds it.
     RefForGuard(Local),

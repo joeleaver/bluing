@@ -635,7 +635,8 @@ into `std`, so they arrive with the standard library in milestone 6. Closures,
 
 Until milestone 5, programs that rustc rejects only because of moves, borrows
 or assignments to immutable variables are accepted: rustc checks those on MIR
-too, in its borrow checker.
+too, in its borrow checker. Milestone 5 brings them in parts: moves and
+initialization are checked (part 1); borrows and regions are not yet.
 
 Until milestone 4, programs that rustc rejects only because of constant
 evaluation are accepted, for the same reason: rustc evaluates constants by
@@ -1842,12 +1843,17 @@ Split on 2026-10-29, in four parts:
       rustc's HIR `ConditionVisitor` finds the place left uninitialized
       only by a later `match` arm and rustc says "isn't initialized" (the
       code and position are rustc's).
-   3. **Move errors**: `check_movable_place` (out of a reference or raw
+   3. *(done)* **Move errors**: `check_movable_place` (out of a reference or raw
       pointer, E0507; out of an array or slice by index, E0508; out of a
       type with a destructor, E0509, which waits for `Drop` in milestone
       6), rustc's grouping of them by the binding's match place (MIR
       records `opt_match_place` for each binding, as rustc's
-      `VarBindingForm`), all as `move-out`; promoted bodies' moves.
+      `VarBindingForm`: parameters, `let`, `let ... else`, `if let` and
+      `match` arms, set by `place_into_pattern`), all as `move-out`, with
+      rustc's messages (`BorrowedContentSource`, statics, guards); the
+      moves in promoted constants. rustc's skipping of types with an
+      incoherent `Copy` impl never applies: such a crate has errors and
+      is not borrow checked.
    4. **Mutability**: `check_access_permissions` and `is_mutable`:
       assigning twice to an immutable variable (E0384), assigning through
       or to what is not mutable (E0594), borrowing it mutably (E0596),

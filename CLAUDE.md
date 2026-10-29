@@ -60,7 +60,10 @@ drop elaboration and the const qualif resolver run on it. Commit 1.2,
 moves and initialization (`bluing-mir/src/borrowck/`, rustc's
 `MirBorrowckCtxt` without borrows: E0382 `moved`, E0381
 `uninitialized`; `Evaluator::mir_borrowck` taints bodies; call
-arguments are `Spanned<Operand>`), is done. Next: 1.3, move errors. What is not supported yet is listed in
+arguments are `Spanned<Operand>`), and 1.3, move errors
+(`borrowck/move_errors.rs`, E0507/E0508 `move-out`, grouped by the
+`opt_match_place` MIR records in `LocalInfo::User`), are done. Next:
+1.4, mutability. What is not supported yet is listed in
 DESIGN.md and pinned by `subset_*` fixtures. Lints are diagnostics with a `bluing_base::lint::Lint`, whose levels
 `bluing_hir::lint` applies last ("Lints and attributes" in DESIGN.md);
 attribute checks are `bluing-syntax/src/attrs/`. The trait solver is `crates/bluing-typeck/src/traits/`; operators
@@ -287,7 +290,7 @@ generate impl source in
   wrappers added to both modules; floats compare by bits, all NaNs
   alike. Until indexing (5.5), fixtures read arrays through pointers
   (a type read out of a raw pointer must be `Copy`: rustc rejects
-  moving out of one, which Bluing's missing borrow checker lets by). Every behavior a commit lowers gets run cases, traps
+  moving out of one, E0507, as Bluing does). Every behavior a commit lowers gets run cases, traps
   included (a failing assertion traps in both).
 - `tests/lower.rs` checks exports, builtins and the table, and that
   every function collected from `bluing-mir`'s test programs lowers to

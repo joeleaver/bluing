@@ -13,6 +13,7 @@ mod expr;
 mod matches;
 mod scope;
 
+use bluing_base::TextRange;
 use std::collections::HashMap;
 
 use bluing_hir::body::{Body as HirBody, BodyOwner, LocalId};
@@ -290,7 +291,8 @@ impl<'a, 'cx> Builder<'a, 'cx> {
                 self.maybe_new_source_scope(range, root, parent);
             }
             if let Some(var) = param.self_local {
-                self.bind_simple_argument(local, var, self.hir.locals[var].mutable);
+                // `self` is rustc's `ImplicitSelf`, without a match place.
+                self.bind_simple_argument(local, var, self.hir.locals[var].mutable, None);
             } else {
                 let pat = param.pat.as_ref().expect("a parameter has a pattern");
                 match &pat.kind {
@@ -301,10 +303,17 @@ impl<'a, 'cx> Builder<'a, 'cx> {
                         mutable,
                         subpattern: None,
                         ..
-                    } => self.bind_simple_argument(local, *var, *mutable),
+                    } => self.bind_simple_argument(local, *var, *mutable, Some((None, pat.range))),
                     _ => {
-                        scope = self.declare_bindings(scope, body_range, pat, None, true);
-                        block = self.place_into_pattern(block, pat, place).into_block();
+                        scope = self.declare_bindings(
+                            scope,
+                            body_range,
+                            pat,
+                            None,
+                            Some((Some(&place), pat.range)),
+                            true,
+                        );
+                        block = (self.place_into_pattern(block, pat, place, false)).into_block();
                     }
                 }
             }
@@ -318,7 +327,13 @@ impl<'a, 'cx> Builder<'a, 'cx> {
 
     /// The argument `local` is the variable `var` (in the current source
     /// scope).
-    fn bind_simple_argument(&mut self, local: Local, var: LocalId, mutable: bool) {
+    fn bind_simple_argument(
+        &mut self,
+        local: Local,
+        var: LocalId,
+        mutable: bool,
+        opt_match_place: Option<(Option<Place>, TextRange)>,
+    ) {
         let scope = self.source_scope;
         let decl = &mut self.local_decls[local.index()];
         decl.mutability = if mutable {
@@ -330,6 +345,7 @@ impl<'a, 'cx> Builder<'a, 'cx> {
         decl.info = LocalInfo::User {
             var,
             mode: BindingMode::Move,
+            opt_match_place,
         };
         self.var_indices.insert(var, LocalsForNode::One(local));
     }

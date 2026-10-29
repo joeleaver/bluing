@@ -11,6 +11,7 @@ mod test;
 mod tree;
 mod util;
 
+use crate::mir::LocalInfo;
 use bluing_base::TextRange;
 use bluing_hir::body::LogicOp;
 
@@ -228,8 +229,14 @@ impl Builder<'_, '_> {
                         // for the alternatives of an or-pattern.
                         let old_fixed_temps_scope =
                             std::mem::replace(&mut this.fixed_temps_scope, guard_scope);
-                        let visibility_scope =
-                            this.declare_bindings(None, arm.range, &arm.pattern, arm.guard, true);
+                        let visibility_scope = this.declare_bindings(
+                            None,
+                            arm.range,
+                            &arm.pattern,
+                            arm.guard,
+                            Some((Some(&scrutinee_place), scrutinee_range)),
+                            true,
+                        );
                         let arm_block = this.bind_pattern(
                             outer_source_info,
                             branch,
@@ -307,7 +314,7 @@ impl Builder<'_, '_> {
             }
             _ => {
                 let place = unpack!(block = self.lower_scrutinee(block, initializer));
-                self.place_into_pattern(block, pattern, place)
+                self.place_into_pattern(block, pattern, place, true)
             }
         }
     }
@@ -318,6 +325,7 @@ impl Builder<'_, '_> {
         block: BasicBlock,
         pattern: &Pat,
         place: Place,
+        set_match_place: bool,
     ) -> BlockAnd<()> {
         let built = self.lower_match_tree(
             block,
@@ -332,6 +340,20 @@ impl Builder<'_, '_> {
             .into_iter()
             .next()
             .expect("one pattern, one branch");
+        // A `let`'s bindings matched the place its initializer is in.
+        if set_match_place {
+            self.visit_primary_bindings(pattern, &mut |this, binding| {
+                let local = this.var_local_id(binding.var, ForGuard::OutsideGuard);
+                let LocalInfo::User {
+                    opt_match_place: Some((match_place, _)),
+                    ..
+                } = &mut this.local_decls[local.index()].info
+                else {
+                    unreachable!("a `let` binding is a user variable with a match place");
+                };
+                *match_place = Some(place.clone());
+            });
+        }
         let source_info = self.source_info(pattern.range);
         self.bind_pattern(source_info, branch, &[], pattern.range, None)
             .unit()
@@ -368,7 +390,14 @@ impl Builder<'_, '_> {
         match declare_let_bindings {
             DeclareLetBindings::Yes => {
                 let range = pat.range.cover(scope_range);
-                let _ = self.declare_bindings(source_scope, range, pat, None, true);
+                let _ = self.declare_bindings(
+                    source_scope,
+                    range,
+                    pat,
+                    None,
+                    Some((Some(&scrutinee), expr_range)),
+                    true,
+                );
             }
             DeclareLetBindings::No => {}
             DeclareLetBindings::LetNotPermitted => {

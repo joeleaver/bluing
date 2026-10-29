@@ -62,11 +62,42 @@ impl MirBorrowckCtxt<'_, '_> {
         self.diags.emit()
     }
 
-    /// `place` as the code would write it, if it can be: through a local
-    /// the code names, without a variant (rustc's
-    /// `describe_place_with_options`, including downcasts and tuple
-    /// fields).
+    /// `place` as the code would write it, if it can be (rustc's
+    /// `describe_place`: through a variant, with tuple struct fields).
     pub(super) fn describe_place(&mut self, place: &Place) -> Option<String> {
+        self.describe_place_with_options(
+            place,
+            DescribePlaceOpt {
+                including_downcast: false,
+                including_tuple_field: true,
+            },
+        )
+    }
+
+    /// `place` described in backticks, or "value".
+    pub(super) fn describe_any_place(&mut self, place: &Place) -> String {
+        match self.describe_place(place) {
+            Some(description) => format!("`{description}`"),
+            None => "value".to_owned(),
+        }
+    }
+
+    /// The name of the first variant `place` goes through, if any.
+    pub(super) fn describe_name(&self, place: &Place) -> Option<String> {
+        place.projection.iter().find_map(|elem| match elem {
+            PlaceElem::Downcast(variant) => Some(self.cx.hir.variants[*variant].name.to_string()),
+            _ => None,
+        })
+    }
+
+    /// `place` as the code would write it, if it can be: through a local
+    /// the code names, and not through a variant if `including_downcast`
+    /// (rustc's `describe_place_with_options`).
+    pub(super) fn describe_place_with_options(
+        &mut self,
+        place: &Place,
+        opt: DescribePlaceOpt,
+    ) -> Option<String> {
         let local = place.local;
         let mut autoderef_index = None;
         let mut buf = String::new();
@@ -98,13 +129,16 @@ impl MirBorrowckCtxt<'_, '_> {
                         buf.insert(0, '*');
                     }
                 }
-                PlaceElem::Downcast(_) => return None,
+                PlaceElem::Downcast(_) if opt.including_downcast => return None,
+                PlaceElem::Downcast(_) => {}
                 PlaceElem::Field(field, _) => {
                     let base = Place {
                         local,
                         projection: place.projection[..index].to_vec(),
                     };
-                    if let Some(name) = self.describe_field(&base, *field) {
+                    if let Some(name) =
+                        self.describe_field(&base, *field, opt.including_tuple_field)
+                    {
                         buf.push('.');
                         buf.push_str(&name);
                     }
@@ -138,16 +172,27 @@ impl MirBorrowckCtxt<'_, '_> {
 
     /// The name of field `field` of `base`: a struct's field name, a tuple's
     /// index.
-    fn describe_field(&mut self, base: &Place, field: usize) -> Option<String> {
+    fn describe_field(
+        &mut self,
+        base: &Place,
+        field: usize,
+        including_tuple_field: bool,
+    ) -> Option<String> {
         let ty = base.ty(&self.body.local_decls, &mut self.cx.interner);
         let PlaceTy { ty, variant } = ty;
         match self.cx.interner.kind(ty).clone() {
-            TyKind::Adt(AdtId::Struct(id), _) => {
-                Some(field_name(&self.cx.hir.structs[id].fields, field))
-            }
+            TyKind::Adt(AdtId::Struct(id), _) => field_name(
+                &self.cx.hir.structs[id].fields,
+                field,
+                including_tuple_field,
+            ),
             TyKind::Adt(AdtId::Enum(_), _) => {
                 let variant = variant.expect("a field of an enum is a variant's");
-                Some(field_name(&self.cx.hir.variants[variant].fields, field))
+                field_name(
+                    &self.cx.hir.variants[variant].fields,
+                    field,
+                    including_tuple_field,
+                )
             }
             TyKind::Tuple(_) => Some(field.to_string()),
             // Fields are of structs, variants and tuples only.
@@ -156,9 +201,21 @@ impl MirBorrowckCtxt<'_, '_> {
     }
 }
 
-fn field_name(fields: &Fields, index: usize) -> String {
+/// A field's name; a tuple struct's or variant's only if
+/// `including_tuple_field`.
+fn field_name(fields: &Fields, index: usize, including_tuple_field: bool) -> Option<String> {
     match fields {
-        Fields::Record(fields) | Fields::Tuple(fields) => fields[index].name.to_string(),
+        Fields::Record(fields) => Some(fields[index].name.to_string()),
+        Fields::Tuple(fields) => including_tuple_field.then(|| fields[index].name.to_string()),
         Fields::Unit => unreachable!("a field of a unit struct"),
     }
+}
+
+/// How to describe a place.
+#[derive(Clone, Copy)]
+pub(super) struct DescribePlaceOpt {
+    /// Not at all if it goes through a variant.
+    pub including_downcast: bool,
+    /// With the fields of tuple structs and variants.
+    pub including_tuple_field: bool,
 }

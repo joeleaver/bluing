@@ -134,7 +134,8 @@ impl Evaluator<'_, '_> {
             return false;
         };
         let file = owner_loc(self.cx, owner).0;
-        let errors = crate::borrowck::mir_borrowck(self.cx, file, &mir.body);
+        let env = BodyEnv::new(self.cx, owner);
+        let errors = crate::borrowck::mir_borrowck(self.cx, &env, file, &mir);
         let tainted = errors.iter().any(Diagnostic::is_error);
         self.q.diagnostics.extend(errors);
         self.q.eval.borrowck.insert(owner, tainted);

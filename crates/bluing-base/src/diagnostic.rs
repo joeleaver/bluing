@@ -124,10 +124,13 @@ pub enum Code {
     /// A use of a variable, or a part of one, that may not have been
     /// initialized (E0381).
     Uninitialized,
+    /// A move out of what cannot be moved out of: from behind a reference
+    /// or pointer (E0507), out of an array or slice by index (E0508).
+    MoveOut,
 }
 
 impl Code {
-    pub const ALL: [Code; 46] = [
+    pub const ALL: [Code; 47] = [
         Code::Syntax,
         Code::Unsafe,
         Code::Ffi,
@@ -174,6 +177,7 @@ impl Code {
         Code::MainSignature,
         Code::Moved,
         Code::Uninitialized,
+        Code::MoveOut,
     ];
 
     /// The code whose [`Code::as_str`] is `name`.
@@ -230,6 +234,7 @@ impl Code {
             Code::MainSignature => "main-signature",
             Code::Moved => "moved",
             Code::Uninitialized => "uninitialized",
+            Code::MoveOut => "move-out",
         }
     }
 }
@@ -347,6 +352,7 @@ mod tests {
             Code::MainSignature => 43,
             Code::Moved => 44,
             Code::Uninitialized => 45,
+            Code::MoveOut => 46,
         }
     }
 

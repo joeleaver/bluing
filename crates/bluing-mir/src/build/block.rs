@@ -91,6 +91,7 @@ impl Builder<'_, '_> {
                             remainder_range,
                             pattern,
                             None,
+                            Some((Some(&destination), initializer_range)),
                             !from_assignment,
                         );
                         let (matching, failure) =
@@ -140,11 +141,13 @@ impl Builder<'_, '_> {
                         Some(init) => {
                             block = self
                                 .in_scope(init_scope, *lint_level, |this| {
+                                    let initializer_range = this.thir.exprs[init].range;
                                     let _ = this.declare_bindings(
                                         visibility_scope,
                                         remainder_range,
                                         pattern,
                                         None,
+                                        Some((None, initializer_range)),
                                         debug_info,
                                     );
                                     this.expr_into_pattern(block, pattern, init)
@@ -157,6 +160,7 @@ impl Builder<'_, '_> {
                                     visibility_scope,
                                     remainder_range,
                                     pattern,
+                                    None,
                                     None,
                                     debug_info,
                                 );

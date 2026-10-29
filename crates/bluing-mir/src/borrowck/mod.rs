@@ -7,6 +7,7 @@
 //! milestone.
 
 mod diagnostics;
+mod move_errors;
 mod moves;
 mod prefixes;
 mod report;
@@ -15,6 +16,7 @@ use rustc_hash::FxHashSet;
 
 use bluing_base::{Diagnostic, FileId, TextRange};
 use bluing_ty::TyCx;
+use bluing_typeck::BodyEnv;
 
 use self::diagnostics::DiagnosticsBuffer;
 use crate::dataflow::impls::{EverInitializedPlaces, MaybeUninitializedPlaces};
@@ -26,15 +28,104 @@ use crate::mir::{
     AssertKind, BasicBlock, Body, BodyGraph, BorrowKind, FakeBorrowKind, Local, Location, Operand,
     Place, Rvalue, Statement, StatementKind, Terminator, TerminatorKind,
 };
+use crate::transform::PromotedMir;
 
-/// Borrow checks `body` (of a body owner, after promotion, its source in
-/// `file`); the errors found.
-pub fn mir_borrowck(cx: &mut TyCx<'_>, file: FileId, body: &Body) -> Vec<Diagnostic> {
+/// Borrow checks `mir` (a body owner's after promotion, in `env`, its
+/// source in `file`); the errors found.
+pub fn mir_borrowck(
+    cx: &mut TyCx<'_>,
+    env: &BodyEnv,
+    file: FileId,
+    mir: &PromotedMir,
+) -> Vec<Diagnostic> {
+    let mut errors = Vec::new();
+    // Promoted constants are right by construction but for moves out of
+    // what cannot be moved out of: `&([S][0])`.
+    for promoted in &mir.promoted {
+        let move_data = MoveData::gather_moves(cx, promoted, &mut |_, _| true);
+        let mut mbcx = MirBorrowckCtxt::new(cx, env, file, promoted, &move_data);
+        for (index, block) in promoted.basic_blocks.iter().enumerate() {
+            let block_id = BasicBlock(index as u32);
+            for (statement_index, statement) in block.statements.iter().enumerate() {
+                let location = Location {
+                    block: block_id,
+                    statement_index,
+                };
+                visit_moves_in_statement(&mut mbcx, statement, location);
+            }
+            let location = promoted.terminator_loc(block_id);
+            visit_moves_in_terminator(&mut mbcx, block.terminator(), location);
+        }
+        mbcx.report_move_errors();
+        errors.extend(mbcx.emit_errors());
+    }
+    let body = &mir.body;
     let move_data = MoveData::gather_moves(cx, body, &mut |_, _| true);
     let mut results = flow_results(body, &move_data);
-    let mut mbcx = MirBorrowckCtxt::new(cx, file, body, &move_data);
+    let mut mbcx = MirBorrowckCtxt::new(cx, env, file, body, &move_data);
     visit_results(body, body.reverse_postorder(), &mut results, &mut mbcx);
-    mbcx.emit_errors()
+    mbcx.report_move_errors();
+    errors.extend(mbcx.emit_errors());
+    errors
+}
+
+/// Checks the operands moved in a promoted constant's statement (rustc's
+/// `MoveVisitor`).
+fn visit_moves_in_statement(
+    mbcx: &mut MirBorrowckCtxt<'_, '_>,
+    statement: &Statement,
+    location: Location,
+) {
+    if let StatementKind::Assign(_, rvalue) = &statement.kind {
+        for operand in rvalue_operands(rvalue) {
+            if let Operand::Move(place) = operand {
+                mbcx.check_movable_place(location, place);
+            }
+        }
+    }
+}
+
+fn visit_moves_in_terminator(
+    mbcx: &mut MirBorrowckCtxt<'_, '_>,
+    terminator: &Terminator,
+    location: Location,
+) {
+    let mut check = |operand: &Operand| {
+        if let Operand::Move(place) = operand {
+            mbcx.check_movable_place(location, place);
+        }
+    };
+    match &terminator.kind {
+        TerminatorKind::SwitchInt { discr, .. } => check(discr),
+        TerminatorKind::Call { func, args, .. } => {
+            check(func);
+            args.iter().for_each(|arg| check(&arg.node));
+        }
+        TerminatorKind::Assert { cond, msg, .. } => {
+            check(cond);
+            if let AssertKind::BoundsCheck { len, index } = &**msg {
+                check(len);
+                check(index);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The operands of `rvalue`, in rustc's visiting order.
+fn rvalue_operands(rvalue: &Rvalue) -> Vec<&Operand> {
+    match rvalue {
+        Rvalue::Use(operand, _)
+        | Rvalue::Repeat(operand, _)
+        | Rvalue::UnaryOp(_, operand)
+        | Rvalue::Cast(_, operand, _) => vec![operand],
+        Rvalue::BinaryOp(_, operands) => vec![&operands.0, &operands.1],
+        Rvalue::Aggregate(_, operands) => operands.iter().collect(),
+        Rvalue::Ref(..)
+        | Rvalue::RawPtr(..)
+        | Rvalue::Discriminant(_)
+        | Rvalue::CopyForDeref(_) => Vec::new(),
+    }
 }
 
 /// The analyses borrow checking visits with, iterated each on its own
@@ -195,10 +286,19 @@ pub(crate) struct MirBorrowckCtxt<'b, 'cx> {
     /// The name of each local the code names.
     local_names: Vec<Option<bluing_hir::Name>>,
     diags: DiagnosticsBuffer,
+    /// The moves out of what cannot be moved out of, reported together.
+    move_errors: Vec<move_errors::MoveError>,
+    env: &'b BodyEnv,
 }
 
 impl<'b, 'cx> MirBorrowckCtxt<'b, 'cx> {
-    fn new(cx: &'b mut TyCx<'cx>, file: FileId, body: &'b Body, move_data: &'b MoveData) -> Self {
+    fn new(
+        cx: &'b mut TyCx<'cx>,
+        env: &'b BodyEnv,
+        file: FileId,
+        body: &'b Body,
+        move_data: &'b MoveData,
+    ) -> Self {
         let graph = BodyGraph::new(body);
         let dominators = crate::graph::dominators::dominators(&graph);
         let mut local_names = vec![None; body.local_decls.len()];
@@ -215,6 +315,8 @@ impl<'b, 'cx> MirBorrowckCtxt<'b, 'cx> {
             uninitialized_error_reported: FxHashSet::default(),
             local_names,
             diags: DiagnosticsBuffer::default(),
+            move_errors: Vec::new(),
+            env,
         }
     }
 
@@ -280,6 +382,10 @@ impl<'b, 'cx> MirBorrowckCtxt<'b, 'cx> {
         (operand, range): (&Operand, TextRange),
         state: &BorrowckDomain,
     ) {
+        if let Operand::Move(place) = operand {
+            // Whether it makes sense to move out of the place.
+            self.check_movable_place(location, place);
+        }
         match operand {
             // Whether the place was moved out of, whether it is copied or
             // moved.
