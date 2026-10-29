@@ -7,7 +7,7 @@
 //! field's values where its offset puts them.
 
 use bluing_mir::interpret::{ConstOperand, Scalar as Value};
-use bluing_mir::mir::{AggregateKind, Operand, Rvalue};
+use bluing_mir::mir::{AggregateKind, CastKind, Operand, Rvalue};
 use bluing_ty::layout::{BackendRepr, FieldsShape, Integer, Layout, Primitive, Scalar};
 use bluing_ty::ty::Ty;
 
@@ -24,7 +24,10 @@ impl FunctionCx<'_, '_, '_> {
     /// Stores the value of `rvalue` into `dst`, which is not zero-sized.
     pub(super) fn store_rvalue(&mut self, dst: &PlaceRef, rvalue: &Rvalue) {
         match rvalue {
-            Rvalue::Use(operand, _) => self.store_operand(dst, operand),
+            // A value of a subtype is the same value.
+            Rvalue::Use(operand, _) | Rvalue::Cast(CastKind::Subtype, operand, _) => {
+                self.store_operand(dst, operand)
+            }
             Rvalue::Repeat(elem, _) => self.store_repeat(dst, elem),
             Rvalue::Aggregate(kind, operands) => self.store_aggregate(dst, kind, operands),
             _ => {

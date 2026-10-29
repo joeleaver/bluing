@@ -338,6 +338,8 @@ impl FunctionCx<'_, '_, '_> {
 
     pub fn push_cast(&mut self, kind: CastKind, operand: &Operand, target: Ty) {
         match kind {
+            // The same value, of a supertype.
+            CastKind::Subtype => return self.push_operand(operand),
             CastKind::IntToInt => {}
             CastKind::IntToFloat | CastKind::FloatToInt | CastKind::FloatToFloat => {
                 let target = bluing_mir::mono::instance::monomorphize(self.ev, target, self.substs);

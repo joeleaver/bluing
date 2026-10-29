@@ -137,6 +137,12 @@ impl Validator<'_, '_> {
         };
         let is_int = |k: &TyKind| matches!(k, TyKind::Int(_) | TyKind::Uint(_));
         let ok = match kind {
+            // Types that are the same but for lifetimes.
+            CastKind::Subtype => {
+                let from = bluing_ty::fold::erase_regions(&mut self.cx.interner, from);
+                let to = bluing_ty::fold::erase_regions(&mut self.cx.interner, to);
+                self.same_but_for_binders(from, to)
+            }
             CastKind::IntToInt => int_like(&from_kind) && int_like(&to_kind),
             CastKind::IntToFloat => int_like(&from_kind) && matches!(to_kind, TyKind::Float(_)),
             CastKind::FloatToInt => matches!(from_kind, TyKind::Float(_)) && is_int(&to_kind),
@@ -198,7 +204,7 @@ impl Validator<'_, '_> {
         Some(match kind {
             AggregateKind::Array(element) => {
                 for &ty in &tys {
-                    self.expect_same(*element, ty, "array element");
+                    self.expect_subtype(*element, ty, "array element");
                 }
                 let len = Const::Value(tys.len() as u128);
                 self.cx.interner.intern(TyKind::Array(*element, len))
@@ -232,7 +238,9 @@ impl Validator<'_, '_> {
                         let field = self
                             .env
                             .field_ty(self.cx, self.consts, owner, index, *substs);
-                        self.expect_same(field, ty, "field");
+                        // A field's value may be of a subtype of its type,
+                        // in runtime MIR too.
+                        self.expect_subtype(field, ty, "field");
                     }
                 }
                 self.cx.interner.intern(TyKind::Adt(*adt, *substs))

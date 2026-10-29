@@ -21,6 +21,8 @@ impl Interp<'_, '_, '_> {
     /// Writes `src` cast to `ty` (by `kind`) to `dest`.
     pub fn cast(&mut self, src: &Op, kind: CastKind, ty: Ty, dest: &Place) -> EvalResult<()> {
         match kind {
+            // The same value, of a supertype.
+            CastKind::Subtype => self.copy_op(src, dest),
             CastKind::PointerCoercion(PointerCoercion::Unsize, _) => self.unsize(src, ty, dest),
             CastKind::IntToInt
             | CastKind::IntToFloat

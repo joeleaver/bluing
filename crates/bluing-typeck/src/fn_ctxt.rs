@@ -330,13 +330,18 @@ impl<'cx, 'a> FnCtxt<'cx, 'a> {
         if self.unify(expected, actual) {
             return true;
         }
+        self.report_mismatch(range, expected, actual);
+        false
+    }
+
+    /// Reports that a value of `actual` is not one of `expected` (E0308).
+    pub fn report_mismatch(&mut self, range: TextRange, expected: Ty, actual: Ty) {
         let message = format!(
             "mismatched types: expected `{}`, found `{}`",
             self.display(expected),
             self.display(actual)
         );
         self.error(range, Code::TypeMismatch, message);
-        false
     }
 
     /// The expectation for each branch of an `if` or `match`: an expected

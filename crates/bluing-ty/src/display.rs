@@ -53,14 +53,20 @@ impl TyDisplay<'_> {
                 self.param(f, index.0)?;
                 write!(f, " ")
             }
-            Region::Bound(_, bound) | Region::LateParam(bound) => match bound.kind {
+            Region::Bound(_, bound)
+            | Region::LateParam(bound)
+            | Region::Placeholder(crate::ty::PlaceholderRegion { bound, .. }) => match bound.kind {
                 BoundRegionKind::Named(id) => {
                     let name = &crate::generics::hir_params(self.hir, id.owner).params
                         [id.index as usize]
                         .name;
                     write!(f, "'{name} ")
                 }
-                BoundRegionKind::Anon => Ok(()),
+                // A function pointer's are named in order in its binder.
+                BoundRegionKind::Anon => match region {
+                    Region::Bound(..) => write!(f, "'{} ", bound_name(bound.var)),
+                    _ => Ok(()),
+                },
             },
             Region::Erased | Region::Infer(_) | Region::Error => Ok(()),
         }
@@ -172,6 +178,15 @@ impl fmt::Display for TyDisplay<'_> {
             }
             TyKind::FnPtr(sig) => {
                 let (inputs, output) = self.interner.sig_parts(*sig);
+                // rustc names each binder's lifetimes from `'a`.
+                let tys = self.interner.tys(sig.inputs_and_output);
+                let bound = crate::binder::bound_vars(self.interner, tys);
+                if !bound.is_empty() {
+                    let names: Vec<String> = (bound.iter())
+                        .map(|b| format!("'{}", bound_name(b.var)))
+                        .collect();
+                    write!(f, "for<{}> ", names.join(", "))?;
+                }
                 if sig.is_unsafe {
                     write!(f, "unsafe ")?;
                 }
@@ -240,5 +255,13 @@ pub fn uint_name(uint: UintTy) -> &'static str {
         UintTy::U64 => "u64",
         UintTy::U128 => "u128",
         UintTy::Usize => "usize",
+    }
+}
+
+/// The name rustc prints for a function pointer's `var`th lifetime.
+fn bound_name(var: u32) -> String {
+    match char::from_u32('a' as u32 + var) {
+        Some(c) if var < 26 => c.to_string(),
+        _ => format!("r{var}"),
     }
 }

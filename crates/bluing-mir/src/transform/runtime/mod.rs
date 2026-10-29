@@ -6,12 +6,11 @@
 //! stable Rust rejects), `RemoveNoopLandingPads` (only when panics
 //! unwind), `PostAnalysisNormalize` (types are as normal already, there
 //! being no opaque types), `AddMovesForPackedDrops` (no `repr(packed)`),
-//! `ElaborateBoxDerefs` and `StateTransform` (no `Box`, no coroutines);
-//! `Subtyper`'s casts need higher-ranked function pointer types, which
-//! Bluing's types do not have yet (see DESIGN.md).
+//! `ElaborateBoxDerefs` and `StateTransform` (no `Box`, no coroutines).
 
 mod cleanup;
 mod derefer;
+mod subtyper;
 
 use bluing_ty::{ConstEval, TyCx};
 use bluing_typeck::BodyEnv;
@@ -31,6 +30,8 @@ pub fn runtime_mir(
     simplify_cfg(body);
     derefer::derefer(body, &mut cx.interner);
     cleanup::critical_call_edges(body);
+    subtyper::subtyper(body, &mut cx.interner);
+    body.phase = crate::mir::MirPhase::Runtime;
     elaborate_drops(cx, consts, env, body);
     cleanup::abort_unwinding_calls(body);
     derefer::erase_deref_temps(body);

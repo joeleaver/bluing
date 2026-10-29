@@ -5,6 +5,7 @@
 mod diagnostic;
 mod line_index;
 pub mod lint;
+pub mod scc;
 
 pub use diagnostic::{Code, Diagnostic, Severity};
 pub use line_index::{LineCol, LineIndex};

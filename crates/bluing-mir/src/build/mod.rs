@@ -428,6 +428,7 @@ impl<'a, 'cx> Builder<'a, 'cx> {
             var_debug_info: self.var_debug_info,
             // Found once the body is built, before promotion.
             required_consts: Vec::new(),
+            phase: crate::mir::MirPhase::Analysis,
         }
     }
 

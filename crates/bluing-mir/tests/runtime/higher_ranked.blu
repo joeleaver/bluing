@@ -1,0 +1,15 @@
+// runtime: f
+// Function pointer types bind their elided lifetimes: a function item
+// reifies to one, and storing one where a less general one is expected is
+// subtyping.
+pub fn id(x: &u8) -> &u8 {
+    x
+}
+
+pub fn f<'a>(g: fn(&u8, fn(&u8) -> &u8) -> &'a u8, s: &'a u8) -> &'a u8 {
+    let p: fn(&u8) -> &u8 = id;
+    let q: fn(&'static u8) -> &'static u8 = p;
+    let _r = q;
+    let _o: Option<fn(&'a u8) -> &'a u8> = Some(p);
+    g(s, p)
+}

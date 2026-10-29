@@ -255,6 +255,19 @@ impl ConstPropagator<'_, '_, '_, '_> {
                 let scalar = self.interp.numeric_cast(&op_value, *kind, *ty).ok()?;
                 Value::Immediate(Immediate::Scalar(scalar), *ty)
             }
+            // rustc's `Transmute | Subtype`: the same immediate, of a
+            // scalar or pair layout.
+            Rvalue::Cast(CastKind::Subtype, operand, ty) => {
+                let (imm, from) = self.eval_operand(operand)?;
+                let from_repr = self.interp.layout_of(from).ok()?.backend_repr;
+                let to_repr = self.interp.layout_of(*ty).ok()?.backend_repr;
+                match (from_repr, to_repr) {
+                    (BackendRepr::Scalar(_), BackendRepr::Scalar(_))
+                    | (BackendRepr::ScalarPair(..), BackendRepr::ScalarPair(..)) => {}
+                    _ => return None,
+                }
+                Value::Immediate(imm, *ty)
+            }
             Rvalue::Discriminant(place) => {
                 let variant = match self.get_const(place)? {
                     Value::Immediate(imm, ty) => {

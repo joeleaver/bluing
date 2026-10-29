@@ -14,6 +14,7 @@ mod unsize;
 use bluing_base::{Code, TextRange};
 use bluing_hir::body::ExprId;
 use bluing_ty::ty::{Abi, CallableId, FnSig, InferTy, Mutability, Ty, TyKind};
+use bluing_ty::variance::Variance;
 
 pub use many::CoerceMany;
 
@@ -86,7 +87,11 @@ impl FnCtxt<'_, '_> {
                 self.apply_coercion(expr, coercion, expected, range);
                 true
             }
-            None => self.demand_eq(range, expected, actual),
+            // rustc reports the coercion's error (`demand_coerce`).
+            None => {
+                self.report_mismatch(range, expected, actual);
+                false
+            }
         }
     }
 
@@ -326,18 +331,58 @@ impl FnCtxt<'_, '_> {
         let coercion = Coercion::pointer(PointerCoercion::ReifyFnPointer(Safety::of(
             target.is_unsafe,
         )));
-        self.relate_then(pointer, b, coercion)
+        self.relate_then_leak_check(pointer, b, coercion)
     }
 
-    /// The signature of a function item, as a function pointer has it.
+    /// [`Self::relate_then`], with rustc's leak check of what relating the
+    /// two adds (`ForceLeakCheck::Yes`): a coercion to a function pointer
+    /// fails where the pointer's lifetimes are not as general as `b`'s.
+    fn relate_then_leak_check(&mut self, a: Ty, b: Ty, coercion: Coercion) -> Option<Coercion> {
+        let snapshot = self.infer.snapshot();
+        let Some(coercion) = self.relate_then(a, b, coercion) else {
+            self.infer.rollback_to(snapshot);
+            return None;
+        };
+        let variance = if self.coerce_lub {
+            Variance::Invariant
+        } else {
+            Variance::Covariant
+        };
+        if self.leak_check(a, b, variance) {
+            self.infer.commit(snapshot);
+            Some(coercion)
+        } else {
+            self.infer.rollback_to(snapshot);
+            None
+        }
+    }
+
+    /// The signature of a function item, as a function pointer has it
+    /// (rustc's `sig_for_fn_def_coercion`): its late-bound and elided
+    /// lifetimes bound by the pointer type.
     pub fn fn_item_sig(
         &mut self,
         callable: CallableId,
         substs: bluing_ty::ty::Substs,
         range: TextRange,
     ) -> FnSig {
-        let (mut tys, output) = self.callable_sig(callable, substs, range);
-        tys.push(output);
+        let tys = match callable {
+            CallableId::Fn(id) => {
+                let sig = self.cx.items.fn_sigs[id];
+                let all = self.cx.interner.tys(sig.inputs_and_output).to_vec();
+                all.into_iter()
+                    .map(|ty| {
+                        let ty = bluing_ty::fold::subst(&mut self.cx.interner, ty, substs);
+                        self.normalize(ty, range)
+                    })
+                    .collect()
+            }
+            CallableId::StructCtor(_) | CallableId::VariantCtor(_) => {
+                let (mut tys, output) = self.callable_sig(callable, substs, range);
+                tys.push(output);
+                tys
+            }
+        };
         let (is_unsafe, abi) = match callable {
             CallableId::Fn(id) => {
                 let sig = self.cx.items.fn_sigs[id];
@@ -345,11 +390,12 @@ impl FnCtxt<'_, '_> {
             }
             CallableId::StructCtor(_) | CallableId::VariantCtor(_) => (false, Abi::Rust),
         };
-        FnSig {
+        let sig = FnSig {
             inputs_and_output: self.cx.interner.ty_list(tys),
             is_unsafe,
             abi,
-        }
+        };
+        bluing_ty::binder::anonymize_sig(&mut self.cx.interner, sig)
     }
 
     /// A function pointer `a` of signature `sig` to `b`, which may be the
@@ -364,9 +410,9 @@ impl FnCtxt<'_, '_> {
                 ..sig
             }));
             let coercion = Coercion::pointer(PointerCoercion::UnsafeFnPointer);
-            return self.relate_then(unsafe_ptr, b, coercion);
+            return self.relate_then_leak_check(unsafe_ptr, b, coercion);
         }
-        self.relate_then(a, b, Coercion::default())
+        self.relate_then_leak_check(a, b, Coercion::default())
     }
 
     pub(crate) fn report_deref_limit(&mut self, ty: Ty, range: TextRange) {

@@ -81,6 +81,30 @@ pub fn liberate_sig(interner: &mut Interner, sig: FnSig) -> FnSig {
     instantiate_sig(interner, sig, &mut |_, bound| Region::LateParam(bound))
 }
 
+/// `ty` with every lifetime erased, those its function pointer types bind
+/// too: what types that differ only by subtyping have in common.
+pub fn erase_all_regions(interner: &mut Interner, ty: Ty) -> Ty {
+    struct EraseAll<'a>(&'a mut Interner);
+    impl TyFolder for EraseAll<'_> {
+        fn interner(&mut self) -> &mut Interner {
+            self.0
+        }
+
+        fn fold_ty(&mut self, ty: Ty) -> Ty {
+            let flags = TypeFlags::HAS_FREE_REGIONS.union(TypeFlags::HAS_RE_BOUND);
+            if !self.0.flags(ty).intersects(flags) {
+                return ty;
+            }
+            super_fold_ty(self, ty)
+        }
+
+        fn fold_region(&mut self, _: Region) -> Region {
+            Region::Erased
+        }
+    }
+    EraseAll(interner).fold_ty(ty)
+}
+
 /// The lifetimes a binder whose contents are `tys` binds, by variable.
 pub fn bound_vars(interner: &Interner, tys: &[Ty]) -> Vec<BoundRegion> {
     let mut found = Vec::new();

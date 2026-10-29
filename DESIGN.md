@@ -948,10 +948,8 @@ In parts, each complete for what it covers:
         of (E0730); drop glue in code generation will.
       - `Subtyper` inserts a `Subtype` cast where a value's type is a
         subtype of its place's by a higher-ranked function pointer
-        (`for<'a> fn(&'a u8)` stored as `fn(&'static u8)`). Bluing's
-        function pointer types have no binders yet, so it does not run
-        and such MIR lacks those casts until milestone 5 brings
-        higher-ranked types for region checking.
+        (`for<'a> fn(&'a u8)` stored as `fn(&'static u8)`); it came
+        with function pointer binders in milestone 5, part 2.2.
    6. *(done)* **The known-panics lint** (`arithmetic_overflow`,
       `unconditional_panic`), rustc's `KnownPanicsLint`
       (`bluing-mir/src/known_panics/`), run by the driver on each body's
@@ -1900,16 +1898,29 @@ Split on 2026-10-29, in four parts:
       each early-bound lifetime one, then used for them); an impl's
       method must have its trait's number of early-bound lifetimes
       (E0195, `trait-impl`, `bluing-typeck/src/impl_regions.rs`).
-   2. **Higher-ranked function pointers**: function pointer types are
-      binders (their elided lifetimes, and `for<'a>` written on them,
-      bound); erasing keeps bound regions, as rustc's `erase_regions`;
-      a function item reifies with its late-bound lifetimes bound;
-      type checking relates higher-ranked types as rustc's
-      `higher_ranked_sub`, with placeholders, universes and the leak
-      check (`leak_check.rs`), so "one type is more general than the
-      other" is E0308. Runtime MIR gains rustc's `Subtyper` casts.
-      Explicit `for<..>` on trait bounds stays not supported (closures,
-      milestone 7, need them).
+   2. *(done)* **Higher-ranked function pointers**: a function item
+      reifies with its late-bound lifetimes bound by the pointer type
+      (`fn_item_sig`, anonymized as rustc's `anonymize_bound_vars`), and
+      the coercions rustc leak-checks (`ForceLeakCheck::Yes`: from a
+      function item or pointer to a function pointer) relate the two
+      types again for their lifetimes (`bluing-typeck/src/leak_check.rs`:
+      the subtype's binder instantiated with new lifetimes and the
+      supertype's with placeholders, `Region::Placeholder`, in a new
+      universe, as rustc's `TypeRelating::binders`) and run rustc's leak
+      check on what that adds (strongly connected components,
+      `bluing_base::scc`): a coercion that fails it is E0308
+      (`type-mismatch`), and a failed coercion is reported as the
+      coercion's error, not retried as equality. Types print function
+      pointer binders as rustc does (`for<'a> fn(&'a u8)`). Runtime MIR
+      gains rustc's `Subtyper` (`transform/runtime/subtyper.rs`):
+      `CastKind::Subtype` where an assignment's value is of a subtype of
+      its place's type, and bodies have a `MirPhase`, so the validator
+      allows subtyping before runtime MIR and equality after (a call's
+      arguments and an aggregate's fields allow subtyping in both, as
+      rustc's). Explicit `for<..>` binders stay not supported: on
+      function pointer types they add nothing elision cannot write
+      but naming, and on bounds they need higher-ranked trait bounds,
+      which come with closures (milestone 7).
    3. **User type annotations in MIR**: type checking records canonical
       user types (rustc's `user_provided_types`: `UserType::Ty`, and
       `TypeOf` for paths with their arguments); THIR carries them

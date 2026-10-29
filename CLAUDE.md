@@ -74,7 +74,12 @@ done: late-bound lifetimes (`Hir::late_bound`, from
 `bluing-hir/src/resolve/bound_vars.rs`) leave `generics_of` and are bound
 by the signature (`Region::Bound`, `bluing-ty/src/binder.rs`; free in
 the body as `Region::LateParam`), impl headers' elided lifetimes are the
-impl's parameters; 2.2 is next. What is not supported yet is listed in
+impl's parameters. 2.2 is done: function items reify with their
+late-bound lifetimes bound, fn-pointer coercions run rustc's leak check
+(`bluing-typeck/src/leak_check.rs`, `Region::Placeholder`,
+`bluing_base::scc`), runtime MIR has `Subtyper`'s `Subtype` casts
+(`transform/runtime/subtyper.rs`) and bodies a `MirPhase`; 2.3 is
+next. What is not supported yet is listed in
 DESIGN.md and pinned by `subset_*` fixtures. Lints are diagnostics with a `bluing_base::lint::Lint`, whose levels
 `bluing_hir::lint` applies last ("Lints and attributes" in DESIGN.md);
 attribute checks are `bluing-syntax/src/attrs/`. The trait solver is `crates/bluing-typeck/src/traits/`; operators

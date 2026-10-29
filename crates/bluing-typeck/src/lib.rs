@@ -32,6 +32,7 @@ mod impl_regions;
 mod infer;
 mod late_lints;
 mod layout;
+mod leak_check;
 mod matching;
 mod method;
 mod ops;

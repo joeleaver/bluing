@@ -77,6 +77,7 @@ pub fn build_adt_ctor(ev: &mut Evaluator<'_, '_>, ctor: CallableId) -> Body {
         arg_count: inputs.len(),
         var_debug_info: Vec::new(),
         required_consts: Vec::new(),
+        phase: crate::mir::MirPhase::Runtime,
     }
 }
 
@@ -144,6 +145,7 @@ impl CloneShimBuilder {
             arg_count: 1,
             var_debug_info: Vec::new(),
             required_consts: Vec::new(),
+            phase: crate::mir::MirPhase::Runtime,
         };
         CloneShimBuilder {
             clone,

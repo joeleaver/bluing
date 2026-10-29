@@ -413,7 +413,7 @@ impl FnCtxt<'_, '_> {
         }
     }
 
-    fn callable_variances(&mut self, callable: CallableId) -> Vec<Variance> {
+    pub(crate) fn callable_variances(&mut self, callable: CallableId) -> Vec<Variance> {
         let owner = match callable {
             CallableId::Fn(id) => GenericOwner::Fn(id),
             CallableId::StructCtor(id) => GenericOwner::Struct(id),
@@ -423,7 +423,7 @@ impl FnCtxt<'_, '_> {
     }
 }
 
-fn adt_owner(adt: AdtId) -> GenericOwner {
+pub(crate) fn adt_owner(adt: AdtId) -> GenericOwner {
     match adt {
         AdtId::Struct(id) => GenericOwner::Struct(id),
         AdtId::Enum(id) => GenericOwner::Enum(id),
@@ -432,7 +432,7 @@ fn adt_owner(adt: AdtId) -> GenericOwner {
 
 /// How a pointer's pointee relates when the pointer does: covariantly
 /// behind `&` and `*const`, invariantly behind `&mut` and `*mut`.
-fn pointee_variance(mutability: Mutability) -> Variance {
+pub(crate) fn pointee_variance(mutability: Mutability) -> Variance {
     match mutability {
         Mutability::Not => Variance::Covariant,
         Mutability::Mut => Variance::Invariant,

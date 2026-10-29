@@ -282,6 +282,7 @@ pub fn promote_candidates(
             arg_count: 0,
             var_debug_info: Vec::new(),
             required_consts: Vec::new(),
+            phase: crate::mir::MirPhase::Analysis,
         };
         let index = Promoted(promotions.len() as u32);
         let promoter = Promoter {

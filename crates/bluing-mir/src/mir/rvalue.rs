@@ -3,7 +3,7 @@
 
 use bluing_hir::body::BodyOwner;
 use bluing_hir::{AnonConstId, ConstId, StaticId, VariantId};
-use bluing_ty::ty::{AdtId, Const, Interner, Substs, Ty};
+use bluing_ty::ty::{AdtId, Const, IntTy, Interner, Mutability, Region, Substs, Ty, TyKind};
 
 pub use bluing_typeck::PointerCoercion;
 
@@ -174,6 +174,10 @@ pub enum CastKind {
     /// An address to a pointer.
     PointerWithExposedProvenance,
     PointerCoercion(PointerCoercion, CoercionSource),
+    /// A value to a supertype of its type by subtyping (of higher-ranked
+    /// function pointers), which runtime MIR makes explicit (rustc's
+    /// `Subtyper`).
+    Subtype,
 }
 
 /// Whether a pointer coercion was written as an `as` cast.
@@ -226,4 +230,70 @@ pub enum AggregateKind {
         variant: Option<VariantId>,
         substs: Substs,
     },
+}
+
+impl Rvalue {
+    /// The type of the value (rustc's `Rvalue::ty`), with the lifetime of a
+    /// borrow erased.
+    pub fn ty(&self, local_decls: &[LocalDecl], interner: &mut Interner) -> Ty {
+        match self {
+            Rvalue::Use(operand, _) => operand.ty(local_decls, interner),
+            Rvalue::CopyForDeref(place) => place.ty(local_decls, interner).ty,
+            Rvalue::Repeat(operand, count) => {
+                let element = operand.ty(local_decls, interner);
+                interner.intern(TyKind::Array(element, *count))
+            }
+            Rvalue::Ref(kind, place) => {
+                let pointee = place.ty(local_decls, interner).ty;
+                let mutability = match kind {
+                    BorrowKind::Mut { .. } => Mutability::Mut,
+                    BorrowKind::Shared | BorrowKind::Fake(_) => Mutability::Not,
+                };
+                interner.intern(TyKind::Ref(Region::Erased, pointee, mutability))
+            }
+            Rvalue::RawPtr(kind, place) => {
+                let pointee = place.ty(local_decls, interner).ty;
+                let mutability = match kind {
+                    RawPtrKind::Mut => Mutability::Mut,
+                    RawPtrKind::Const | RawPtrKind::FakeForPtrMetadata => Mutability::Not,
+                };
+                interner.intern(TyKind::RawPtr(pointee, mutability))
+            }
+            Rvalue::Cast(_, _, ty) => *ty,
+            Rvalue::BinaryOp(op, operands) => {
+                let lhs = operands.0.ty(local_decls, interner);
+                match op {
+                    BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                        interner.bool()
+                    }
+                    BinOp::AddWithOverflow | BinOp::SubWithOverflow | BinOp::MulWithOverflow => {
+                        let bool_ty = interner.bool();
+                        let list = interner.ty_list(vec![lhs, bool_ty]);
+                        interner.intern(TyKind::Tuple(list))
+                    }
+                    _ => lhs,
+                }
+            }
+            Rvalue::UnaryOp(UnOp::PtrMetadata, _) => interner.usize(),
+            Rvalue::UnaryOp(_, operand) => operand.ty(local_decls, interner),
+            Rvalue::Discriminant(_) => interner.intern(TyKind::Int(IntTy::Isize)),
+            Rvalue::Aggregate(kind, operands) => match &**kind {
+                AggregateKind::Array(element) => {
+                    let len = Const::Value(operands.len() as u128);
+                    interner.intern(TyKind::Array(*element, len))
+                }
+                AggregateKind::Tuple => {
+                    let tys = operands
+                        .iter()
+                        .map(|op| op.ty(local_decls, interner))
+                        .collect();
+                    let list = interner.ty_list(tys);
+                    interner.intern(TyKind::Tuple(list))
+                }
+                AggregateKind::Adt { adt, substs, .. } => {
+                    interner.intern(TyKind::Adt(*adt, *substs))
+                }
+            },
+        }
+    }
 }

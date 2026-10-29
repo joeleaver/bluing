@@ -189,6 +189,17 @@ pub struct Body {
     /// those promotion moved out of it), as rustc's `required_consts`:
     /// evaluated before the body runs, so a failure cannot go unseen.
     pub required_consts: Vec<Constant>,
+    /// Which passes have made it what it is (rustc's `MirPhase`).
+    pub phase: MirPhase,
+}
+
+/// What a body's MIR is: as built and analyzed (borrow checked), or
+/// lowered for running, where types relate only by equality (rustc's
+/// `MirPhase::Runtime`; `Subtyper` makes subtyping explicit).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MirPhase {
+    Analysis,
+    Runtime,
 }
 
 /// A variable's name and the local that holds it (or, in a match guard,

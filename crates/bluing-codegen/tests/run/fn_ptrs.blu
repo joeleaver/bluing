@@ -95,3 +95,18 @@ pub fn ordered_against_itself(a: bool) -> bool {
 // run: reified_twice()
 // run: ordered_against_itself(true)
 // run: ordered_against_itself(false)
+
+// A function pointer that binds its lifetimes, stored where a less general
+// one is expected: runtime MIR casts it (`Subtype`), the same pointer.
+fn first(x: &u32) -> &u32 {
+    x
+}
+
+pub fn subtyped(n: u32) -> u32 {
+    let general: fn(&u32) -> &u32 = first;
+    let specific: fn(&'static u32) -> &'static u32 = general;
+    let pair: (fn(&'static u32) -> &'static u32, u32) = (general, n);
+    *specific(&7) + *(pair.0)(&3) + pair.1
+}
+
+// run: subtyped(5)

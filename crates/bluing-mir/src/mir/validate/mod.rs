@@ -118,7 +118,13 @@ impl Validator<'_, '_> {
                     return;
                 };
                 if let Some(rvalue_ty) = self.rvalue_ty(rvalue) {
-                    self.expect_same(place_ty, rvalue_ty, "assignment");
+                    // Before runtime MIR, a value may be of a subtype of
+                    // its place's (rustc's `mir_assign_valid_types`).
+                    if self.body.phase == crate::mir::MirPhase::Runtime {
+                        self.expect_same(place_ty, rvalue_ty, "assignment");
+                    } else {
+                        self.expect_subtype(place_ty, rvalue_ty, "assignment");
+                    }
                 }
             }
             StatementKind::FakeRead(_, place) | StatementKind::PlaceMention(place) => {
@@ -275,11 +281,11 @@ impl Validator<'_, '_> {
         }
         for (arg, input) in args.iter().zip(inputs) {
             if let Some(ty) = self.operand_ty(&arg.node) {
-                self.expect_same(input, ty, "argument");
+                self.expect_subtype(input, ty, "argument");
             }
         }
         if let Some(ty) = self.place_ty(destination) {
-            self.expect_same(ty, output, "call destination");
+            self.expect_subtype(ty, output, "call destination");
         }
     }
 
@@ -294,6 +300,24 @@ impl Validator<'_, '_> {
         for operand in operands {
             self.operand_ty(operand);
         }
+    }
+
+    /// Fails unless `actual` is `expected` but for the lifetimes function
+    /// pointer types bind, which subtyping relates.
+    fn expect_subtype(&mut self, expected: Ty, actual: Ty, what: &str) {
+        if !self.same_but_for_binders(expected, actual) {
+            self.expect_same(expected, actual, what);
+        }
+    }
+
+    /// Whether `a` and `b` are the same type but for lifetimes, modulo
+    /// normalization.
+    fn same_but_for_binders(&mut self, a: Ty, b: Ty) -> bool {
+        let a = self.env.normalize(self.cx, self.consts, a);
+        let b = self.env.normalize(self.cx, self.consts, b);
+        let a = bluing_ty::binder::erase_all_regions(&mut self.cx.interner, a);
+        let b = bluing_ty::binder::erase_all_regions(&mut self.cx.interner, b);
+        a == b
     }
 
     /// Fails unless `actual` is `expected`, modulo normalization.

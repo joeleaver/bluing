@@ -65,7 +65,8 @@ impl FunctionCx<'_, '_, '_> {
             CastKind::IntToInt
             | CastKind::IntToFloat
             | CastKind::FloatToInt
-            | CastKind::FloatToFloat => unreachable!("`{kind:?}` is not a pointer cast"),
+            | CastKind::FloatToFloat
+            | CastKind::Subtype => unreachable!("`{kind:?}` is not a pointer cast"),
         }
     }
 

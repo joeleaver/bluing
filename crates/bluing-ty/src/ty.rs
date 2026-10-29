@@ -87,6 +87,10 @@ pub enum Region {
     /// A late-bound lifetime of the function whose body this is, freed from
     /// its signature's binder (rustc's `ReLateParam`).
     LateParam(BoundRegion),
+    /// A lifetime a binder binds, standing for any lifetime while relating
+    /// higher-ranked types (rustc's `RePlaceholder`): in a universe of its
+    /// own.
+    Placeholder(PlaceholderRegion),
     /// A lifetime inside a body, left for borrow checking.
     Erased,
     /// A lifetime inside a body while type checking it, where rustc's type
@@ -95,6 +99,13 @@ pub enum Region {
     /// a reference reborrows.
     Infer(u32),
     Error,
+}
+
+/// A bound lifetime made a placeholder in `universe`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PlaceholderRegion {
+    pub universe: u32,
+    pub bound: BoundRegion,
 }
 
 /// How many binders out a bound lifetime's binder is: 0 for the innermost.
@@ -256,7 +267,9 @@ impl TypeFlags {
             Region::Param(_) => TypeFlags(Self::HAS_RE_PARAM.0 | Self::HAS_FREE_REGIONS.0),
             Region::Error => TypeFlags(Self::HAS_ERROR.0 | Self::HAS_FREE_REGIONS.0),
             Region::Bound(..) => Self::HAS_RE_BOUND,
-            Region::Static | Region::LateParam(_) | Region::Infer(_) => Self::HAS_FREE_REGIONS,
+            Region::Static | Region::LateParam(_) | Region::Placeholder(_) | Region::Infer(_) => {
+                Self::HAS_FREE_REGIONS
+            }
         }
     }
 
