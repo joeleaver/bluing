@@ -12,6 +12,7 @@ mod aggregate;
 mod analyze;
 mod builtins;
 mod call;
+mod entry;
 mod enums;
 mod float;
 mod fn_ptr;
@@ -34,7 +35,7 @@ use bluing_hir::{CrateId, DefId};
 use bluing_mir::interpret::Evaluator;
 use bluing_mir::mir::Body;
 use bluing_mir::mono::Reachability;
-use bluing_mir::mono::collector::{MonoItem, MonoItems};
+use bluing_mir::mono::collector::{Entry, MonoItem, MonoItems};
 use bluing_mir::mono::instance::{Instance, InstanceDef};
 use bluing_ty::ty::CallableId;
 
@@ -45,6 +46,7 @@ use crate::wasm::module::{Export, ExportKind, Function, Global, Import, Module};
 
 pub use analyze::{LocalKind, local_kinds};
 pub use builtins::Builtin;
+pub use entry::START;
 
 /// The functions of the module: the imports (the functions the host
 /// provides that code uses, as collection found them) first, as wasm
@@ -130,11 +132,12 @@ impl Functions {
 }
 
 /// The module of the collected items `mono`, exporting `exports` by their
-/// names.
+/// names, and for an executable its `entry` as `_start`.
 pub fn codegen_module(
     ev: &mut Evaluator<'_, '_>,
     mono: &MonoItems,
     exports: &[(String, Instance)],
+    entry: Option<Entry>,
 ) -> Module {
     let mut functions = Functions::of(mono);
     let mut memory = MemoryLayout::default();
@@ -145,8 +148,18 @@ pub fn codegen_module(
         let function = lower_function(ev, mono, &mut functions, &mut memory, &mut module, instance);
         module.functions.push(function);
     }
+    let start = entry.map(|entry| entry::start_function(ev, &mut functions, &mut module, entry));
     write_memory(ev, &mut functions, &memory, &mut module);
     functions.finish(&mut module);
+    // After the builtins, which `_start` does not call.
+    if let Some(start) = start {
+        module.exports.push(Export {
+            name: entry::START.to_owned(),
+            kind: ExportKind::Func,
+            index: (module.imports.len() + module.functions.len()) as u32,
+        });
+        module.functions.push(start);
+    }
     for (name, instance) in exports {
         module.exports.push(Export {
             name: name.clone(),

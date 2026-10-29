@@ -1,0 +1,9 @@
+// bluing: not-yet-supported
+// rustc: ok
+// options: bin
+// `ExitCode`'s constants are `std`'s, which scripts cannot evaluate yet
+// (milestone 6).
+use std::process::ExitCode;
+fn main() -> ExitCode {
+    ExitCode::FAILURE
+}

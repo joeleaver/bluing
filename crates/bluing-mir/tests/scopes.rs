@@ -1,7 +1,9 @@
 //! Checks region scopes: where locals live and when temporaries die.
 
 use bluing_hir::body::{Body, BodyOwner, Expr, ExprId, Pat, Stmt};
-use bluing_hir::{Analysis, CrateData, CrateGraph, CrateKind, MemoryProvider, Name, VfsPath};
+use bluing_hir::{
+    Analysis, CrateData, CrateGraph, CrateKind, CrateType, MemoryProvider, Name, VfsPath,
+};
 use bluing_mir::scope::{Scope, ScopeData, ScopeNode, ScopeTree, scope_tree};
 
 fn analyze(text: &str) -> Analysis {
@@ -22,6 +24,7 @@ fn analyze(text: &str) -> Analysis {
         root: VfsPath::new("/script/main.blu"),
         kind: CrateKind::Script {
             allow_unsafe: false,
+            crate_type: CrateType::Lib,
         },
         deps: vec![std],
     });
@@ -238,7 +241,9 @@ fn locals_live_in_their_let_and_parameters_in_the_arguments() {
 #[test]
 fn constants_extend_borrowed_temporaries_to_the_end_of_the_program() {
     let analysis = analyze(&format!("{HELPERS}pub const X: &u8 = &t();"));
-    let (id, _) = analysis.hir.consts.iter().next().expect("a constant");
+    let (id, _) = (analysis.hir.consts.iter())
+        .find(|(_, c)| c.name.as_ref().is_some_and(|name| name.as_str() == "X"))
+        .expect("the constant `X`");
     let body = &analysis.bodies[&BodyOwner::Const(id)];
     let tree = scope_tree(body);
     let t = call_of(body, "t");

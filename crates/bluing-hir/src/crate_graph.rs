@@ -20,10 +20,37 @@ pub struct CrateData {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CrateKind {
     /// A script package. Gets the standard prelude of its `std` dependency.
-    Script { allow_unsafe: bool },
+    Script {
+        allow_unsafe: bool,
+        crate_type: CrateType,
+    },
     /// A library compiled in library mode (Bluing's `std`): `unsafe` and
     /// `#[lang]` attributes allowed, no implicit prelude.
     Library,
+}
+
+/// What a script crate compiles to, as rustc's `--crate-type`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CrateType {
+    /// An executable: a WASI command whose `main` runs (`bin`).
+    Bin,
+    /// A library: its public functions exported by their paths (`lib`).
+    #[default]
+    Lib,
+}
+
+impl CrateData {
+    /// Whether the crate is an executable, which has a `main` (rustc's
+    /// `CrateType::Executable` among the crate types).
+    pub fn is_executable(&self) -> bool {
+        matches!(
+            self.kind,
+            CrateKind::Script {
+                crate_type: CrateType::Bin,
+                ..
+            }
+        )
+    }
 }
 
 impl CrateGraph {

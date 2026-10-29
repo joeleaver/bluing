@@ -4,7 +4,9 @@
 //! themselves mentions: the bodies of generic, `#[inline]` and `const`
 //! functions, the values of constants and statics. Reachability stops at
 //! a function compiled in this crate, which the collector starts from.
-//! Bluing compiles a script as rustc compiles a library (`any_library`).
+//! A library (`any_library`) keeps everything it reaches; an executable
+//! only items with `#[no_mangle]` or `#[export_name]`, which scripts
+//! cannot write, so nothing (its bodies are still scanned, as rustc's).
 
 use std::collections::BTreeSet;
 
@@ -27,6 +29,7 @@ pub fn reachable_set(
 ) -> BTreeSet<VisDef> {
     let mut cx = ReachableContext {
         krate,
+        any_library: !ev.cx.graph[krate].is_executable(),
         reachable_symbols: BTreeSet::new(),
         worklist: Vec::new(),
     };
@@ -122,6 +125,8 @@ fn assoc_def(item: AssocItem) -> DefId {
 
 struct ReachableContext {
     krate: CrateId,
+    /// Whether other crates link to this one (rustc's `any_library`).
+    any_library: bool,
     /// What must be exported, in the linking sense.
     reachable_symbols: BTreeSet<VisDef>,
     /// Items whose bodies or values to scan.
@@ -140,8 +145,12 @@ impl ReachableContext {
     }
 
     fn propagate_node(&mut self, ev: &mut Evaluator<'_, '_>, item: VisDef) {
-        // A library's reachable items stay linkable after it is compiled.
-        self.reachable_symbols.insert(item);
+        // A library's reachable items stay linkable after it is compiled;
+        // an executable exports only items marked to be (none: scripts
+        // cannot write `#[no_mangle]` or `#[export_name]`).
+        if self.any_library {
+            self.reachable_symbols.insert(item);
+        }
         let hir = ev.cx.hir;
         match item {
             VisDef::Def(DefId::Fn(id)) => match hir.functions[id].container {
@@ -243,6 +252,9 @@ impl ReachableContext {
     /// Finds what a constant's or static's value points to, but not what
     /// only evaluating it needed.
     fn propagate_from_alloc(&mut self, ev: &mut Evaluator<'_, '_>, alloc: AllocId) {
+        if !self.any_library {
+            return;
+        }
         let Some(GlobalAlloc::Memory(memory)) = ev.q.eval.globals.allocs.get(&alloc) else {
             return;
         };

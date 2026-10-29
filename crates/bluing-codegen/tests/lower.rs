@@ -22,7 +22,7 @@ fn codegen(text: &str) -> Module {
         let mono = collect(ev, &[(script, &reachability)]);
         assert!(mono.diagnostics.is_empty(), "{:?}", mono.diagnostics);
         let exports = exported_functions(ev, &mono, script, &reachability);
-        codegen_module(ev, &mono, &exports)
+        codegen_module(ev, &mono, &exports, None)
     })
 }
 
@@ -168,7 +168,7 @@ fn collected_functions_lower() {
             let mono = collect(ev, &[(script, &reachability)]);
             assert!(mono.diagnostics.is_empty(), "{:?}", mono.diagnostics);
             lowered += Functions::of(&mono).instances.len();
-            let module = codegen_module(ev, &mono, &[]);
+            let module = codegen_module(ev, &mono, &[], None);
             if let Err(error) = wasmparser::validate(&module.encode()) {
                 panic!("{}: {error}", program.display());
             }

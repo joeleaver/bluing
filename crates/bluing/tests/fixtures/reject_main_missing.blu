@@ -1,0 +1,9 @@
+// bluing: no-main
+// rustc: error
+// options: bin
+// An executable needs a `main` function in its root (E0601): one in a
+// module does not count, nor does a constant named `main`.
+mod inner {
+    pub fn main() {}
+}
+pub const main: u8 = 1;

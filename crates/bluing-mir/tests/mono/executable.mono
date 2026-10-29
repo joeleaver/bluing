@@ -1,0 +1,6 @@
+MONO_ITEM fn Pair
+MONO_ITEM fn called
+MONO_ITEM fn generic::<u16>
+MONO_ITEM fn main
+MONO_ITEM static UNUSED
+MONO_ITEM static USED

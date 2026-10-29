@@ -219,6 +219,8 @@ source ─ parse ─ name resolution ─ type check (with region variables) ─ 
 - What the host provides, `std` imports with `unsafe extern "C"` blocks
   (library mode only; scripts cannot write `extern`): WASI preview 1's
   functions (`sys.blu`), each a wasm import of the modules that use it.
+- An executable's `main` runs through `rt::lang_start` (`#[lang =
+  "start"]`), with `process::Termination` (`#[lang = "termination"]`).
 - Scripts trust `std`, as rustc trusts its precompiled library: checking a
   script checks the script's items, impls (with coherence against `std`'s)
   and bodies. `std` itself is checked, items and bodies, by a test.
@@ -1734,32 +1736,47 @@ In parts, each complete for what it covers:
       `cdylib`, whose imports are those four) and links both modules to
       the host, so a run's outcome is a result, a trap, or an exit status
       (`tests/run/process.blu`; breaking `sys::exit` fails it).
-   2. **Binary crates.** `Options::crate_type` (`Bin`, `Lib`), as rustc's
-      `--crate-type`; `blu check` and `blu build` take `--crate-type` and
-      default to `bin`, as `rustc main.rs`; the fixture oracle stays `lib`,
-      and fixtures say `// options: bin`. The entry is rustc's `entry_fn`
-      (`rustc_passes/src/entry.rs`) with the resolver's `main_def` (a
-      `main` in the crate root's value namespace, imported ones too),
-      E0601 with its notes; its type is checked as `check_main_fn_ty`
-      (E0752, E0131, E0646, E0580, `Termination` with E0277). `std` gains
-      `process::{Termination, ExitCode}` (`SUCCESS`, `FAILURE`,
-      `From<u8>`; impls for `()` and `ExitCode`; `!`, `Infallible` and
-      `Result<T, E: Debug>` wait for milestone 6 and report
-      `not-yet-supported`) and `#[lang = "start"] rt::lang_start`, with
-      rustc's signature: it calls `main`, reports, and exits with the code
-      when it is not 0, which wasi-libc's `_start` does after rustc's
-      entry wrapper returns (Bluing has no libc); without the closure and
-      `dyn` rustc's uses (milestone 7), which nothing observes. An
-      executable exports nothing by path (rustc's reachable non-generics
-      are empty there); the collector adds `main` and `lang_start::<T>`
-      (`push_extra_entry_roots`); codegen writes the entry wrapper
-      (`maybe_create_entry_wrapper`) as WASI's `_start`, calling
-      `lang_start::<T>(main, 0, null, 0)`. Runs: `crates/bluing/tests/
-      scripts.rs` builds each `tests/scripts/*.blu` as a binary with both
-      compilers and runs `_start` on `bluing-wasi`; exit status, trap and
-      stdout must agree, and match the file's `// exit: N` or `// trap`
-      line. Until panic messages (they need `fmt`), rustc's stderr is not
-      compared and Bluing's must be empty.
+   2. *(done)* **Binary crates.** `Options::crate_type` (`CrateType::Bin`,
+      `Lib`; `bluing_hir::CrateKind::Script` carries it), as rustc's
+      `--crate-type`: the driver's default is `Lib`, as the fixture oracle
+      compiles; `blu check` and `blu build` take `--crate-type bin|lib`
+      and default to `bin`, as `rustc main.rs`; fixtures say `// options:
+      bin`, and `tests/mono` programs `// crate-type: bin`. The entry is
+      rustc's `resolve_main` and `entry_fn` (`resolve/entry.rs`: `main` in
+      the crate root's value namespace, an imported one too, else E0601
+      `no-main` at the end of the root file, without rustc's notes); its
+      type is checked as `check_main_fn_ty` (`bluing-typeck/src/entry.rs`:
+      E0752, `Termination` with E0277, E0580, E0131, E0646, the last four
+      but E0277 as `main-signature`). `std` gains
+      `process::{Termination, ExitCode}` (impls for `()` and `ExitCode`;
+      `!`, `Infallible` and `Result<T, E: Debug>` wait for milestone 6,
+      and the solver's `std_impls_pending` makes a `main` returning `!`
+      or `Result` `not-yet-supported`) and `#[lang = "start"]
+      rt::lang_start`, with rustc's signature: it calls `main`, reports,
+      and exits with the status when it is not 0, which wasi-libc's
+      `_start` does after rustc's entry wrapper returns (Bluing has no
+      libc); without the closure and `dyn` rustc's uses (milestone 7),
+      which nothing observes. Changed from the plan: `ExitCode`'s
+      `From<u8>` waits for `From` (milestone 6), and its `SUCCESS` and
+      `FAILURE` are `std`'s constants, which scripts cannot evaluate yet
+      (milestone 6, `subset_exit_code_constants`): until then a script
+      ends with another status through `process::exit`, and `std`'s
+      `report` for `()` writes `ExitCode(0)`. An executable exports
+      nothing by path: rustc's `reachable_set` keeps only items marked
+      `#[no_mangle]` or `#[export_name]` there (`any_library`), which
+      scripts cannot write; the collector adds `main` and
+      `lang_start::<T>` (`push_extra_entry_roots`,
+      `mono::collector::entry`), and statics stay roots, as rustc's
+      (`tests/mono/executable.blu`). Codegen writes the entry wrapper
+      (`maybe_create_entry_wrapper`) as WASI's `_start`
+      (`lower/entry.rs`), calling `lang_start::<T>(main, 0, null, 0)`;
+      the module exports `_start` and `memory` (rustc's also exports
+      wasi-libc's `__main_void`, which no host calls). Runs:
+      `crates/bluing/tests/scripts.rs` builds each `tests/scripts/*.blu`
+      as a binary with both compilers and runs `_start` on `bluing-wasi`;
+      exit status, trap and stdout must agree, and match the file's `//
+      exit: N` or `// trap` line. Until panic messages (they need `fmt`),
+      rustc's stderr is not compared and Bluing's must be empty.
    3. **`blu run`**: `blu run [--allow-unsafe] [--crate-type bin] <main.blu>`
       builds the binary and runs `_start` on `bluing-wasi` with the real
       stdout and stderr: the script's exit status is `blu`'s; a trap is
@@ -1793,6 +1810,11 @@ In parts, each complete for what it covers:
   program, which `tests/mir/rustc-mir.py` produces with a nightly rustc of
   the version Bluing follows (`RUSTC=...`). Printing small programs and
   comparing is also how differences in type checking's shape are found.
+- **Runs against rustc's.** `crates/bluing-codegen/tests/run.rs` calls
+  single functions of a program, and `crates/bluing/tests/scripts.rs`
+  runs executables' `_start`, each compiled by Bluing and by rustc for
+  `wasm32-wasip1`, on wasmi with `bluing-wasi`'s WASI functions: results,
+  traps, exit statuses and output must agree.
 - Behavior that rustc decides was checked against rustc 1.98 while writing
   the resolver; when in doubt, add a fixture rather than reasoning about it.
 

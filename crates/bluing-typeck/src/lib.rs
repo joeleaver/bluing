@@ -21,6 +21,7 @@ mod coerce;
 mod coherence;
 mod const_check;
 mod control;
+mod entry;
 mod enums;
 mod expr;
 mod facts;
@@ -72,6 +73,7 @@ pub fn check_items(cx: &mut TyCx<'_>, consts: &mut dyn ConstEval, crates: &[Crat
     repr::check(cx, consts, crates);
     coherence::check(cx, consts, crates);
     impl_check::check(cx, consts, crates);
+    entry::check(cx, consts, crates);
 }
 
 /// The crate `owner`'s body is in.

@@ -4,8 +4,20 @@
 #![allow(dead_code)]
 
 use bluing_hir::body::BodyOwner;
-use bluing_hir::{Analysis, CrateData, CrateGraph, CrateKind, MemoryProvider, Name, VfsPath};
+use bluing_hir::{
+    Analysis, CrateData, CrateGraph, CrateKind, CrateType, MemoryProvider, Name, VfsPath,
+};
 use bluing_ty::ty::CallableId;
+
+/// The crate type of a test program: an executable if its first line is
+/// `// crate-type: bin` (which `tests/mono/rustc-mono.py` reads too), a
+/// library otherwise.
+pub fn crate_type_of(text: &str) -> CrateType {
+    match text.lines().next() {
+        Some("// crate-type: bin") => CrateType::Bin,
+        _ => CrateType::Lib,
+    }
+}
 
 pub fn analyze(text: &str) -> (Analysis, CrateGraph, bluing_hir::CrateId) {
     let mut provider = MemoryProvider::new();
@@ -23,7 +35,10 @@ pub fn analyze(text: &str) -> (Analysis, CrateGraph, bluing_hir::CrateId) {
     let script = graph.add(CrateData {
         name: Name::new("script"),
         root: VfsPath::new("/script/main.blu"),
-        kind: CrateKind::Script { allow_unsafe: true },
+        kind: CrateKind::Script {
+            allow_unsafe: true,
+            crate_type: crate_type_of(text),
+        },
         deps: vec![std],
     });
     let analysis = bluing_hir::analyze(&graph, &provider).expect("roots exist");

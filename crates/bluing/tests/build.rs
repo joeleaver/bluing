@@ -1,10 +1,12 @@
-//! The module the driver generates: for a crate without errors, its
+//! The module the driver generates: for a library without errors, its
 //! functions other crates could use exported by their paths, which run;
+//! for an executable, WASI's `_start` (`tests/scripts.rs` runs them);
 //! none for a crate with errors, a lint's among them.
 
 mod support;
 
-use support::check_files;
+use bluing::{CrateType, Options};
+use support::{check_files, check_files_with};
 use wasmi::{Engine, Linker, Module, Store, Val};
 
 /// Calls `export` of `module` with `args`, giving its results.
@@ -55,4 +57,37 @@ fn a_crate_with_errors_has_no_module() {
     let overflow = check_files(&[("main.blu", "pub fn f() -> u8 { 255u8 + 1 }\n")]);
     assert!(overflow.diagnostics.iter().any(|d| d.is_error()));
     assert!(overflow.module.is_none());
+}
+
+#[test]
+fn an_executable_exports_its_start_and_memory() {
+    let options = Options {
+        crate_type: CrateType::Bin,
+        ..Options::default()
+    };
+    let exports_and_imports = |text: &str| {
+        let checked = check_files_with(&[("main.blu", text)], &options);
+        let module = checked.module.expect("a module");
+        let engine = Engine::default();
+        let parsed = Module::new(&engine, &module[..]).expect("the module is valid");
+        let mut exports: Vec<String> = parsed.exports().map(|e| e.name().to_owned()).collect();
+        exports.sort();
+        let imports: Vec<String> = (parsed.imports())
+            .map(|i| format!("{}::{}", i.module(), i.name()))
+            .collect();
+        (exports, imports)
+    };
+    // Its public functions are not exported. `lang_start` ends the
+    // process when `main`'s status is not 0, so `proc_exit` is imported.
+    let (exports, imports) = exports_and_imports("pub fn f() -> u8 { 1 }\nfn main() {}\n");
+    assert_eq!(exports, ["_start", "memory"]);
+    assert_eq!(imports, ["wasi_snapshot_preview1::proc_exit"]);
+    // A library imports what it uses only.
+    let library = check_files(&[("main.blu", "pub fn f() -> u8 { 1 }\n")]);
+    let module = library.module.expect("a module");
+    let parsed = Module::new(&Engine::default(), &module[..]).expect("the module is valid");
+    assert_eq!(parsed.imports().count(), 0);
+    // Without `main`, no module.
+    let checked = check_files_with(&[("main.blu", "pub fn f() {}\n")], &options);
+    assert!(checked.module.is_none());
 }

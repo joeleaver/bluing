@@ -25,6 +25,7 @@ dependencies = [
  "bluing-std",
  "bluing-ty",
  "bluing-typeck",
+ "bluing-wasi",
  "wasmi",
  "wasmparser 0.261.0",
 ]
@@ -42,6 +43,7 @@ version = "0.1.0"
 dependencies = [
  "bluing",
  "bluing-base",
+ "wasmparser 0.261.0",
 ]
 
 [[package]]

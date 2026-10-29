@@ -76,7 +76,8 @@ pub fn render(checked: &Checked) -> String {
 /// // bluing: ok                 (or a comma-separated list of codes,
 /// //                              warnings as `warning(code)`)
 /// // rustc: ok                  (or `error`)
-/// // options: allow-unsafe      (optional)
+/// // options: allow-unsafe, bin (optional; `bin` compiles an executable,
+/// //                              as `--crate-type bin`)
 /// //- main.blu                  (optional; starts a file, default main.blu)
 /// ...source...
 /// ```
@@ -101,6 +102,7 @@ impl Fixture {
             for option in value.split(',').map(str::trim) {
                 match option {
                     "allow-unsafe" => options.allow_unsafe = true,
+                    "bin" => options.crate_type = bluing::CrateType::Bin,
                     other => return Err(format!("unknown option `{other}`")),
                 }
             }

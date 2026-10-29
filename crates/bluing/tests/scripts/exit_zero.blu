@@ -1,0 +1,14 @@
+// `exit(0)` ends the process at once, successfully: what follows does not
+// run (it would panic).
+// exit: 0
+fn main() {
+    let values = [1u8, 2];
+    let mut index = 0;
+    while index < 2 {
+        index += 1;
+    }
+    if index == 2 {
+        std::process::exit(0);
+    }
+    let _ = values[index];
+}

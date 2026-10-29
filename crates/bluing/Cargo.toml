@@ -18,5 +18,6 @@ bluing-typeck.workspace = true
 
 [dev-dependencies]
 bluing-base.workspace = true
+bluing-wasi.workspace = true
 wasmparser = "=0.261.0"
 wasmi = { version = "=2.0.0", default-features = false, features = ["std", "validate", "portable-dispatch"] }

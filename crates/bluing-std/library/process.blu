@@ -1,4 +1,8 @@
-//! Processes: ending this one.
+//! Processes: how this one ends.
+
+use crate::clone::Clone;
+use crate::cmp::{Eq, PartialEq};
+use crate::marker::Copy;
 
 /// Terminates the current process with `code` as its exit status.
 pub fn exit(code: i32) -> ! {
@@ -9,3 +13,61 @@ pub fn exit(code: i32) -> ! {
 pub fn abort() -> ! {
     crate::intrinsics::abort()
 }
+
+/// What `main` may return: the exit status it stands for.
+#[lang = "termination"]
+pub trait Termination {
+    /// The exit status this value stands for.
+    fn report(self) -> ExitCode;
+}
+
+impl Termination for () {
+    fn report(self) -> ExitCode {
+        // `ExitCode::SUCCESS`, as Rust's writes it, once the constants of
+        // `std` can be evaluated in code it compiles (milestone 6).
+        ExitCode(0)
+    }
+}
+
+impl Termination for ExitCode {
+    fn report(self) -> ExitCode {
+        self
+    }
+}
+
+/// The status a process exits with. `From<u8>` waits for `From`
+/// (milestone 6).
+pub struct ExitCode(u8);
+
+impl ExitCode {
+    /// Success: status 0.
+    pub const SUCCESS: ExitCode = ExitCode(0);
+    /// Failure: status 1.
+    pub const FAILURE: ExitCode = ExitCode(1);
+
+    /// The status, for the runtime.
+    #[unstable(feature = "process_exitcode_internals", issue = "none")]
+    pub fn to_i32(self) -> i32 {
+        self.0 as i32
+    }
+}
+
+// What `#[derive(Clone, Copy, PartialEq, Eq)]` writes, as Rust's
+// `ExitCode` derives them.
+impl Clone for ExitCode {
+    fn clone(&self) -> ExitCode {
+        *self
+    }
+}
+
+impl Copy for ExitCode {}
+
+impl crate::marker::StructuralPartialEq for ExitCode {}
+
+impl PartialEq for ExitCode {
+    fn eq(&self, other: &ExitCode) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl Eq for ExitCode {}

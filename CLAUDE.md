@@ -42,9 +42,13 @@ errors (`Checked::module`) and `blu build` writes it. **Part 5, running
 scripts, is next** (DESIGN.md, "Milestone 4", part 5, split into three
 commits on 2026-10-29): a script is a WASI preview 1 command, rustc's
 `wasm32-wasip1` output is the oracle for runs, and `bluing-wasi` hosts
-modules on wasmi. Commit 5.1 (host imports, `bluing-wasi`,
-`std::process::{exit, abort}`) is done; 5.2 (binary crates, `main`,
-`_start`) is next. What is not supported yet is listed in
+modules on wasmi. Commits 5.1 (host imports, `bluing-wasi`,
+`std::process::{exit, abort}`) and 5.2 (binary crates: `CrateType`,
+`main` found in `bluing-hir/src/resolve/entry.rs` and checked in
+`bluing-typeck/src/entry.rs`, `std::rt::lang_start`, `_start` in
+`bluing-codegen/src/lower/entry.rs`, `crates/bluing/tests/scripts.rs`
+running executables against rustc's `wasm32-wasip1` ones) are done;
+5.3 (`blu run`) is next. What is not supported yet is listed in
 DESIGN.md and pinned by `subset_*` fixtures. Lints are diagnostics with a `bluing_base::lint::Lint`, whose levels
 `bluing_hir::lint` applies last ("Lints and attributes" in DESIGN.md);
 attribute checks are `bluing-syntax/src/attrs/`. The trait solver is `crates/bluing-typeck/src/traits/`; operators

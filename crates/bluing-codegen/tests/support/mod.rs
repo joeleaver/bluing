@@ -6,7 +6,9 @@
 
 pub mod structured;
 
-use bluing_hir::{Analysis, CrateData, CrateGraph, CrateKind, MemoryProvider, Name, VfsPath};
+use bluing_hir::{
+    Analysis, CrateData, CrateGraph, CrateKind, CrateType, MemoryProvider, Name, VfsPath,
+};
 use bluing_mir::Queries;
 use bluing_mir::interpret::Evaluator;
 
@@ -31,7 +33,10 @@ pub fn with_evaluator<R>(
     let script = graph.add(CrateData {
         name: Name::new("script"),
         root: VfsPath::new("/script/main.blu"),
-        kind: CrateKind::Script { allow_unsafe: true },
+        kind: CrateKind::Script {
+            allow_unsafe: true,
+            crate_type: CrateType::Lib,
+        },
         deps: vec![std],
     });
     let mut analysis = bluing_hir::analyze(&graph, &provider).expect("roots exist");

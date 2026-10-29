@@ -1,0 +1,7 @@
+// bluing: duplicate, no-main
+// rustc: error
+// options: bin
+// A unit struct named `main` takes the value namespace's name (E0428),
+// so the crate has no `main` function (E0601).
+struct main;
+fn main() {}

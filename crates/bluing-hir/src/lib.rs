@@ -19,7 +19,7 @@ mod vfs;
 
 pub use bluing_base::{Diagnostic, FileId};
 pub use bluing_syntax::ra_ap_syntax;
-pub use crate_graph::{CrateData, CrateGraph, CrateKind};
+pub use crate_graph::{CrateData, CrateGraph, CrateKind, CrateType};
 pub use files::{Expansion, FileData, Files};
 pub use hir::Hir;
 pub use ids::*;
@@ -55,6 +55,8 @@ pub fn analyze(
     let (resolutions, resolve_diagnostics) =
         resolve::resolve(&collected.hir, graph, collected.crate_roots);
     let mut resolutions = resolutions;
+    let entry_diagnostics =
+        resolve::find_entry_fns(&collected.hir, graph, &collected.files, &mut resolutions);
     let anon_sources = std::mem::take(&mut resolutions.anon_const_sources);
     let (bodies, anon_consts, body_diagnostics) = body::lower_bodies(
         &collected.hir,
@@ -68,6 +70,7 @@ pub fn analyze(
     let mut diagnostics = collected.diagnostics;
     diagnostics.extend(lint_diagnostics);
     diagnostics.extend(resolve_diagnostics);
+    diagnostics.extend(entry_diagnostics);
     diagnostics.extend(body_diagnostics);
     diagnostics.sort_by_key(|d| (d.file, d.range.start(), d.range.end()));
     Ok(Analysis {

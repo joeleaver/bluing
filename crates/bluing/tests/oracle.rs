@@ -99,12 +99,16 @@ fn run_rustc(name: &str, fixture: &Fixture) -> Result<RustcOutcome, String> {
         fs::write(&path, text).map_err(|err| format!("write {}: {err}", path.display()))?;
     }
     let root = Path::new(&fixture.files[0].0).with_extension("rs");
+    let crate_type = match fixture.options.crate_type {
+        bluing::CrateType::Bin => "bin",
+        bluing::CrateType::Lib => "lib",
+    };
     let output = Command::new("rustc")
         .args([
             "--edition",
             "2024",
             "--crate-type",
-            "lib",
+            crate_type,
             // Code generation runs the lints that MIR passes report
             // (`arithmetic_overflow`, `unconditional_panic`), which
             // checking alone skips, and Bluing compiles to wasm too.

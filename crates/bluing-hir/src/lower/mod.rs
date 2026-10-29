@@ -41,6 +41,8 @@ const LANG_ITEMS: &[&str] = &[
     "None",
     "panic",
     "abort",
+    "termination",
+    "start",
     "add",
     "sub",
     "mul",
@@ -108,7 +110,7 @@ pub(crate) fn collect(
             .read(&data.root)
             .ok_or_else(|| MissingCrateRoot(data.root.clone()))?;
         let options = match data.kind {
-            CrateKind::Script { allow_unsafe } => Options {
+            CrateKind::Script { allow_unsafe, .. } => Options {
                 allow_unsafe,
                 library: false,
             },

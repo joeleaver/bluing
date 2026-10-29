@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use bluing_hir::body::{BodyOwner, Expr, ExprId, Stmt};
 use bluing_hir::{
-    Analysis, CrateData, CrateGraph, CrateKind, MemoryProvider, Name, VfsPath, analyze,
+    Analysis, CrateData, CrateGraph, CrateKind, CrateType, MemoryProvider, Name, VfsPath, analyze,
 };
 use bluing_ty::ty::{Const, Ty};
 use bluing_ty::{ConstEval, TyCx};
@@ -63,6 +63,7 @@ fn analyze_script(text: &str) -> Checked {
         root: VfsPath::new("/script/main.blu"),
         kind: CrateKind::Script {
             allow_unsafe: false,
+            crate_type: CrateType::Lib,
         },
         deps: vec![std],
     });

@@ -20,12 +20,17 @@ use bluing_mir::interpret::Evaluator;
 use bluing_mir::mir::assert_valid;
 use bluing_mir::mono::Reachability;
 
-pub use bluing_hir::{MemoryProvider, MissingCrateRoot, SourceProvider, VfsPath};
+pub use bluing_codegen::lower::START;
+pub use bluing_hir::{CrateType, MemoryProvider, MissingCrateRoot, SourceProvider, VfsPath};
 
 #[derive(Clone, Debug, Default)]
 pub struct Options {
     /// Let the script use `unsafe`.
     pub allow_unsafe: bool,
+    /// What the script compiles to, as rustc's `--crate-type`: a library
+    /// by default (as the fixture oracle compiles), or an executable,
+    /// which `blu` builds by default as `rustc main.rs` does.
+    pub crate_type: CrateType,
     /// Also check the standard library's own items and bodies, as its tests
     /// do. Scripts trust it otherwise, as rustc trusts its precompiled one.
     pub check_std: bool,
@@ -36,8 +41,9 @@ pub struct Checked {
     pub files: Files,
     /// Every diagnostic, ordered by file and position.
     pub diagnostics: Vec<Diagnostic>,
-    /// The script's wasm module, if it has no errors: its functions that
-    /// other crates could use exported by their paths, and its memory.
+    /// The script's wasm module, if it has no errors: for a library, its
+    /// functions that other crates could use exported by their paths; for
+    /// an executable, WASI's `_start`, which runs `main`; and its memory.
     pub module: Option<Vec<u8>>,
 }
 
@@ -62,6 +68,7 @@ pub fn check(
         root,
         kind: CrateKind::Script {
             allow_unsafe: options.allow_unsafe,
+            crate_type: options.crate_type,
         },
         deps: vec![std],
     });
@@ -163,7 +170,9 @@ pub fn check(
                 script,
                 script_reachability,
             );
-            let lowered = bluing_codegen::lower::codegen_module(&mut evaluator, &mono, &exports);
+            let entry = bluing_mir::mono::collector::entry(&mut evaluator, script);
+            let lowered =
+                bluing_codegen::lower::codegen_module(&mut evaluator, &mono, &exports, entry);
             module = Some(lowered.encode());
         }
         diagnostics.extend(evaluated);

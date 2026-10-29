@@ -113,10 +113,15 @@ pub enum Code {
     /// Values of a type bigger than wasm32 can address, which code
     /// generation would have to lay out.
     TooBig,
+    /// A binary crate without a `main` function in its root (E0601).
+    NoMain,
+    /// A `main` function of the wrong kind: with parameters, generics, a
+    /// `where` clause, `unsafe` or `async` (E0580, E0131, E0646, E0752).
+    MainSignature,
 }
 
 impl Code {
-    pub const ALL: [Code; 42] = [
+    pub const ALL: [Code; 44] = [
         Code::Syntax,
         Code::Unsafe,
         Code::Ffi,
@@ -159,6 +164,8 @@ impl Code {
         Code::ConstEval,
         Code::RecursionLimit,
         Code::TooBig,
+        Code::NoMain,
+        Code::MainSignature,
     ];
 
     /// The code whose [`Code::as_str`] is `name`.
@@ -211,6 +218,8 @@ impl Code {
             Code::ConstEval => "const-eval",
             Code::RecursionLimit => "recursion-limit",
             Code::TooBig => "too-big",
+            Code::NoMain => "no-main",
+            Code::MainSignature => "main-signature",
         }
     }
 }
@@ -324,6 +333,8 @@ mod tests {
             Code::ConstEval => 39,
             Code::RecursionLimit => 40,
             Code::TooBig => 41,
+            Code::NoMain => 42,
+            Code::MainSignature => 43,
         }
     }
 

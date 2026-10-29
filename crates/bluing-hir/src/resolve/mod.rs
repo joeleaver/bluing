@@ -3,6 +3,7 @@
 //! "Name resolution".
 
 mod duplicates;
+mod entry;
 mod env;
 mod imports;
 mod paths;
@@ -17,6 +18,7 @@ pub use res::{LifetimeRes, PathRes, PrimTy, Res, SelfTyOf};
 pub use scope::{Binding, BindingSource, ModuleScope, NameBindings, Namespace, ScopeDef};
 pub use visibility::Visibility;
 
+pub(crate) use entry::find_entry_fns;
 pub(crate) use env::{Lookup, NameEnv};
 pub(crate) use imports::GlobSource;
 pub use signatures::SigScope;
@@ -33,7 +35,8 @@ use la_arena::ArenaMap;
 
 use crate::hir::{AssocItem, Fields, Hir, ModuleItem, RawVisibility};
 use crate::{
-    CrateGraph, CrateId, DefId, ImportId, LifetimeId, ModuleId, Name, PathId, StructId, VariantId,
+    CrateGraph, CrateId, DefId, FnId, ImportId, LifetimeId, ModuleId, Name, PathId, StructId,
+    VariantId,
 };
 
 /// The owner of a list of fields.
@@ -64,6 +67,8 @@ pub struct Resolutions {
     lifetimes: Vec<Option<LifetimeRes>>,
     /// The anonymous constants in signatures, for body lowering.
     pub(crate) anon_const_sources: Vec<AnonConstSource>,
+    /// The `main` of each executable crate that has one.
+    pub entry_fns: ArenaMap<CrateId, FnId>,
 }
 
 impl Resolutions {

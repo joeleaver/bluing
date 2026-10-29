@@ -15,4 +15,5 @@ pub(crate) mod panicking;
 pub mod prelude;
 pub mod process;
 pub mod result;
+pub(crate) mod rt;
 pub(crate) mod sys;

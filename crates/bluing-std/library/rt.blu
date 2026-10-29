@@ -1,0 +1,20 @@
+//! The runtime around an executable's `main`.
+
+/// Runs `main` (the module's `_start` calls it, with no arguments) and
+/// ends the process with its result's exit status unless that is 0,
+/// which wasi-libc's `_start` does with what rustc's entry wrapper
+/// returns (Bluing has no libc). Rust's `lang_start` calls `main`
+/// through a closure and `dyn` (milestone 7), which nothing observes.
+#[lang = "start"]
+fn lang_start<T: crate::process::Termination + 'static>(
+    main: fn() -> T,
+    _argc: isize,
+    _argv: *const *const u8,
+    _sigpipe: u8,
+) -> isize {
+    let code = main().report().to_i32();
+    if code != 0 {
+        crate::sys::exit(code)
+    }
+    0
+}

@@ -1,0 +1,5 @@
+// bluing: main-signature
+// rustc: error
+// options: bin
+// `main` takes no arguments (E0580).
+fn main(_x: u8) {}

@@ -111,7 +111,9 @@ impl Solver<'_, '_> {
 
     /// Whether `trait_ref` is a trait of the standard library on a type the
     /// library cannot implement traits for yet: `str`, slices and function
-    /// pointers (behind references), which need the library of milestone 6.
+    /// pointers (behind references), which need the library of milestone 6;
+    /// and `Termination` for `Result` and `!`, which need `Debug` and impls
+    /// for `!` (milestone 6).
     pub(super) fn std_impls_pending(&mut self, trait_ref: TraitRef) -> bool {
         let hir = self.cx.hir;
         let krate = hir.modules[hir.traits[trait_ref.trait_id].module].krate;
@@ -122,6 +124,18 @@ impl Solver<'_, '_> {
             return false;
         }
         let mut ty = self.cx.trait_self_ty(trait_ref);
+        if self.cx.lang_trait("termination") == Some(trait_ref.trait_id) {
+            return match *self.cx.interner.kind(ty) {
+                bluing_ty::ty::TyKind::Never => true,
+                bluing_ty::ty::TyKind::Adt(bluing_ty::ty::AdtId::Enum(id), _) => {
+                    let data = &hir.enums[id];
+                    data.name.as_str() == "Result"
+                        && self.cx.graph[hir.modules[data.module].krate].kind
+                            == bluing_hir::CrateKind::Library
+                }
+                _ => false,
+            };
+        }
         while let bluing_ty::ty::TyKind::Ref(_, inner, _) = *self.cx.interner.kind(ty) {
             ty = inner;
         }

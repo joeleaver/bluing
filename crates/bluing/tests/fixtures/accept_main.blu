@@ -1,0 +1,17 @@
+// bluing: ok
+// rustc: ok
+// options: bin
+// An executable's `main`, which may come from a module through `use`;
+// public functions it does not call are compiled into nothing.
+mod run {
+    pub fn main() {
+        let _ = super::helper(2);
+    }
+}
+pub fn helper(x: u8) -> u8 {
+    x + 1
+}
+pub fn unused() -> u8 {
+    0
+}
+use run::main;

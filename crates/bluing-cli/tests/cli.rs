@@ -1,6 +1,7 @@
 //! The `blu` command: `check` reports and writes nothing; `build` writes
 //! the module, named after the root in the current directory or as `-o`
-//! says, and none for a script with errors.
+//! says, and none for a script with errors. A script is an executable
+//! unless `--crate-type lib` says otherwise, as with `rustc main.rs`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -29,7 +30,22 @@ fn is_module(path: &Path) -> bool {
     fs::read(path).is_ok_and(|bytes| bytes.starts_with(b"\0asm\x01\0\0\0"))
 }
 
-const SCRIPT: &str = "pub fn add(a: u32, b: u32) -> u32 { a + b }\n";
+const SCRIPT: &str = "pub fn add(a: u32, b: u32) -> u32 { a + b }\nfn main() {}\n";
+
+/// The names a module exports, sorted.
+fn exports(path: &Path) -> Vec<String> {
+    let bytes = fs::read(path).expect("read the module");
+    let mut names = Vec::new();
+    for payload in wasmparser::Parser::new(0).parse_all(&bytes) {
+        if let Ok(wasmparser::Payload::ExportSection(reader)) = payload {
+            for export in reader {
+                names.push(export.expect("an export").name.to_owned());
+            }
+        }
+    }
+    names.sort();
+    names
+}
 
 #[test]
 fn build_writes_the_module_named_after_the_root() {
@@ -38,6 +54,24 @@ fn build_writes_the_module_named_after_the_root() {
     let output = blu(&dir, &["build", "main.blu"]);
     assert!(output.status.success(), "{output:?}");
     assert!(is_module(&dir.join("main.wasm")));
+    assert_eq!(exports(&dir.join("main.wasm")), ["_start", "memory"]);
+}
+
+#[test]
+fn crate_type_lib_builds_a_library() {
+    let dir = dir("library");
+    let library = "pub fn add(a: u32, b: u32) -> u32 { a + b }\n";
+    fs::write(dir.join("main.blu"), library).expect("write the script");
+    let output = blu(&dir, &["build", "--crate-type", "lib", "main.blu"]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(exports(&dir.join("main.wasm")), ["add", "memory"]);
+    // As an executable, it has no `main`.
+    let output = blu(&dir, &["check", "--crate-type", "bin", "main.blu"]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("error[no-main]"));
+    // Other crate types are not Bluing's.
+    let output = blu(&dir, &["check", "--crate-type", "dylib", "main.blu"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
 }
 
 #[test]

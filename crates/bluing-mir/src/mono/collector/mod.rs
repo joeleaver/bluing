@@ -21,6 +21,7 @@ use bluing_hir::{BodyOwner, CrateId, StaticId};
 use bluing_ty::ty::{CallableId, Substs, Ty, TyKind};
 
 mod roots;
+pub use roots::{Entry, entry};
 mod used;
 
 use super::Reachability;

@@ -1,0 +1,7 @@
+// bluing: trait-bound
+// rustc: error
+// options: bin
+// `main`'s return type implements `Termination` (E0277).
+fn main() -> u8 {
+    1
+}
