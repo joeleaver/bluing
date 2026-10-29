@@ -4,12 +4,14 @@
 use std::rc::Rc;
 
 use bluing_mir::interpret::Evaluator;
-use bluing_mir::mir::{BasicBlock, Body, Rvalue, StatementKind};
-use bluing_mir::mono::instance::Instance;
+use bluing_mir::mir::{BasicBlock, Body, Place, Rvalue, StatementKind};
+use bluing_mir::mono::instance::{self, Instance};
 use bluing_ty::layout::{BackendRepr, Layout, Scalar};
 use bluing_ty::ty::Substs;
 
-use super::analyze::{LocalKind, layout_of, local_kinds};
+use super::analyze::{LocalKind, is_operand_layout, layout_of, local_kinds};
+use super::frame::Frame;
+use super::place::PlaceRef;
 use super::{Functions, Unsupported};
 use crate::abi::{FnAbi, PassMode, ValType, fn_abi_of_instance, primitive_vals};
 use crate::stackify::{Cfg, Item, stackify};
@@ -29,6 +31,8 @@ pub(super) enum LocalRef {
         layout: Rc<Layout>,
         scalars: Vec<Vec<u32>>,
     },
+    /// In its slot of the frame.
+    Place(PlaceRef),
 }
 
 pub(super) struct FunctionCx<'a, 'e, 'cx> {
@@ -41,6 +45,8 @@ pub(super) struct FunctionCx<'a, 'e, 'cx> {
     pub substs: Substs,
     pub fn_abi: FnAbi,
     pub locals: Vec<LocalRef>,
+    /// The frame, if any local needs a place.
+    pub frame: Option<Frame>,
     /// The number of wasm parameters, the first locals.
     params: u32,
     /// The types of the wasm locals after the parameters.
@@ -72,6 +78,7 @@ pub(super) fn lower(
         substs,
         fn_abi,
         locals: Vec::new(),
+        frame: None,
         params: sig.params.len() as u32,
         wasm_locals: Vec::new(),
         code: Vec::new(),
@@ -116,53 +123,76 @@ pub(super) fn scalars_of(layout: &Layout) -> Vec<Scalar> {
 
 impl FunctionCx<'_, '_, '_> {
     /// Each local's place: an argument's value in its parameters, every
-    /// other operand in new wasm locals.
+    /// other operand in new wasm locals, a local that needs memory in the
+    /// frame (an argument stored there from its parameters).
     fn allocate_locals(&mut self, kinds: &[LocalKind]) -> Result<(), Unsupported> {
         let mut next_param = 0;
+        let mut memory = Vec::new();
+        let mut memory_args = Vec::new();
         for (index, (decl, &kind)) in self.body.local_decls.iter().zip(kinds).enumerate() {
             let layout = layout_of(self.ev, decl.ty, self.substs);
+            let is_arg = (1..=self.body.arg_count).contains(&index);
+            // An argument's parameters, whatever its kind.
+            let mut params = Vec::new();
+            if is_arg {
+                let arg = &self.fn_abi.args[index - 1];
+                if !matches!(
+                    arg.mode,
+                    PassMode::Direct { .. } | PassMode::Pair | PassMode::Ignore
+                ) {
+                    return Err(Unsupported::new("arguments passed by pointer or cast"));
+                }
+                let count = arg.vals().len() as u32;
+                params = (next_param..next_param + count).collect();
+                next_param += count;
+            }
             let local = match kind {
                 LocalKind::Zst => LocalRef::Zst,
                 LocalKind::Unused => LocalRef::Unused,
                 LocalKind::Memory => {
-                    return Err(Unsupported::new("locals that need a place in memory"));
+                    let ty = instance::monomorphize(self.ev, decl.ty, self.substs);
+                    memory.push((index, ty, layout));
+                    if is_arg {
+                        memory_args.push((index, params));
+                    }
+                    // Its place, once the frame is laid out.
+                    LocalRef::Unused
                 }
                 LocalKind::Operand => {
-                    let is_arg = (1..=self.body.arg_count).contains(&index);
+                    let mut params = params.into_iter();
                     let mut scalars = Vec::new();
                     for scalar in scalars_of(&layout) {
                         let vals = primitive_vals(scalar.primitive());
                         let indices = if is_arg {
-                            let start = next_param;
-                            next_param += vals.len() as u32;
-                            (start..next_param).collect()
+                            (params.by_ref()).take(vals.len()).collect()
                         } else {
                             vals.into_iter().map(|ty| self.new_local(ty)).collect()
                         };
                         scalars.push(indices);
                     }
-                    if is_arg {
-                        let mode = self.fn_abi.args[index - 1].mode;
-                        if !matches!(mode, PassMode::Direct { .. } | PassMode::Pair) {
-                            return Err(Unsupported::new("arguments passed by pointer or cast"));
-                        }
-                    }
                     LocalRef::Operand { layout, scalars }
                 }
             };
-            // An argument that is not an operand still takes its
-            // parameters.
-            if (1..=self.body.arg_count).contains(&index)
-                && !matches!(local, LocalRef::Operand { .. })
-            {
-                next_param += self.fn_abi.args[index - 1].vals().len() as u32;
-            }
             self.locals.push(local);
         }
         assert_eq!(
             next_param, self.params,
             "the arguments take every parameter"
         );
+        for (index, local) in self.allocate_frame(&memory) {
+            self.locals[index] = local;
+        }
+        for (index, params) in memory_args {
+            let LocalRef::Place(place) = self.locals[index].clone() else {
+                unreachable!("a local in memory has its place")
+            };
+            if !place.layout.is_zst() {
+                for param in params {
+                    self.code.push(Instr::LocalGet(param));
+                }
+                self.store(&place);
+            }
+        }
         Ok(())
     }
 
@@ -178,19 +208,7 @@ impl FunctionCx<'_, '_, '_> {
         let data = self.body.block(block);
         for statement in &data.statements {
             match &statement.kind {
-                StatementKind::Assign(place, rvalue) => {
-                    let Some(local) = place.as_local() else {
-                        return Err(Unsupported::new("assigning to a projection"));
-                    };
-                    match self.locals[local.index()].clone() {
-                        LocalRef::Zst => {}
-                        LocalRef::Operand { scalars, .. } => {
-                            self.push_rvalue(rvalue)?;
-                            self.set_scalars(&scalars);
-                        }
-                        LocalRef::Unused => unreachable!("an assigned local is defined"),
-                    }
-                }
+                StatementKind::Assign(place, rvalue) => self.lower_assign(place, rvalue)?,
                 StatementKind::FakeRead(..)
                 | StatementKind::StorageLive(_)
                 | StatementKind::StorageDead(_)
@@ -199,6 +217,38 @@ impl FunctionCx<'_, '_, '_> {
             }
         }
         self.lower_terminator(block, next)
+    }
+
+    /// `place = rvalue`.
+    fn lower_assign(&mut self, place: &Place, rvalue: &Rvalue) -> Result<(), Unsupported> {
+        if let Some(dst) = self.memory_place(place)? {
+            if dst.layout.is_zst() {
+                return Ok(());
+            }
+            if is_operand_layout(&dst.layout) {
+                self.push_rvalue(rvalue)?;
+                self.store(&dst);
+                return Ok(());
+            }
+            // A value that stays in memory: copied (step 5.2, which first
+            // makes such values), or built (step 5.3).
+            return Err(Unsupported::new("values in memory"));
+        }
+        // An operand local (the analysis gave any local written through a
+        // projection a place).
+        let local = place
+            .as_local()
+            .expect("an operand local is assigned whole");
+        match self.locals[local.index()].clone() {
+            LocalRef::Zst => {}
+            LocalRef::Operand { scalars, .. } => {
+                self.push_rvalue(rvalue)?;
+                self.set_scalars(&scalars);
+            }
+            LocalRef::Unused => unreachable!("an assigned local is defined"),
+            LocalRef::Place(_) => unreachable!("a place in memory is found above"),
+        }
+        Ok(())
     }
 
     /// Pops a value into the wasm locals of `scalars`.
@@ -215,10 +265,12 @@ impl FunctionCx<'_, '_, '_> {
             Rvalue::BinaryOp(op, operands) => self.push_binary(*op, &operands.0, &operands.1),
             Rvalue::UnaryOp(op, operand) => self.push_unary(*op, operand),
             Rvalue::Cast(kind, operand, ty) => self.push_cast(*kind, operand, *ty),
-            Rvalue::Ref(..) | Rvalue::RawPtr(..) => Err(Unsupported::new("references")),
+            Rvalue::Ref(_, place) | Rvalue::RawPtr(_, place) => self.push_reference(place),
             Rvalue::Repeat(..) | Rvalue::Aggregate(..) => Err(Unsupported::new("aggregates")),
             Rvalue::Discriminant(_) => Err(Unsupported::new("reading discriminants")),
-            Rvalue::CopyForDeref(_) => Err(Unsupported::new("dereferences")),
+            Rvalue::CopyForDeref(place) => {
+                self.push_operand(&bluing_mir::mir::Operand::Copy(place.clone()))
+            }
         }
     }
 }

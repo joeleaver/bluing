@@ -9,7 +9,7 @@ use std::path::Path;
 
 use bluing_codegen::abi::WasmSig;
 use bluing_codegen::lower::{
-    Functions, Unsupported, codegen_module, exported_functions, lower_function,
+    Functions, Unsupported, codegen_module, exported_functions, lower_function, new_module,
 };
 use bluing_codegen::wasm::instr::Instr;
 use bluing_codegen::wasm::module::{Function, Module};
@@ -32,16 +32,16 @@ fn codegen(text: &str) -> Result<Module, Unsupported> {
 fn what_is_not_lowered_yet_is_reported() {
     let cases = [
         (
-            "pub fn borrowed(x: u32) -> u32 { let r = &x; *r }",
-            "locals that need a place in memory, in `borrowed`",
+            "pub fn array() -> u8 { let a = [7u8; 16]; let r = &a; r[3] }",
+            "values in memory, in `array`",
         ),
         (
             "pub fn big() -> (u64, u64) { (1, 2) }",
             "results passed by pointer, in `big`",
         ),
         (
-            "pub fn address(f: fn()) -> usize { f as usize }",
-            "pointer casts, in `address`",
+            "pub fn first(s: &[u8]) -> u8 { s[0] }",
+            "wide pointers, in `first`",
         ),
     ];
     for (text, expected) in cases {
@@ -156,7 +156,7 @@ fn collected_functions_lower_or_are_reported() {
             let mono = collect(ev, &[(script, &reachability)]);
             assert!(mono.diagnostics.is_empty(), "{:?}", mono.diagnostics);
             let mut functions = Functions::of(&mono);
-            let mut module = Module::default();
+            let mut module = new_module();
             for index in 0..functions.instances.len() {
                 let instance = functions.instances[index];
                 let function =

@@ -14,8 +14,11 @@ mod analyze;
 mod builtins;
 mod float;
 mod fn_ptr;
+mod frame;
 mod function;
 mod operand;
+mod place;
+mod pointer;
 mod rvalue;
 mod terminator;
 mod wide;
@@ -136,22 +139,13 @@ pub fn codegen_module(
     exports: &[(String, Instance)],
 ) -> Result<Module, Unsupported> {
     let mut functions = Functions::of(mono);
-    let mut module = Module::default();
+    let mut module = new_module();
     for index in 0..functions.instances.len() {
         let instance = functions.instances[index];
         let function = lower_function(ev, mono, &mut functions, &mut module, instance)?;
         module.functions.push(function);
     }
     functions.finish(&mut module);
-    // The shadow stack: global memory is placed as code points into it,
-    // which comes with places in memory (step 5).
-    let layout = MemoryLayout::default();
-    module.memory_pages = layout.pages();
-    module.globals.push(Global {
-        ty: ValType::I32,
-        mutable: true,
-        init: Instr::I32Const(STACK_SIZE as i32),
-    });
     for (name, instance) in exports {
         module.exports.push(Export {
             name: name.clone(),
@@ -165,6 +159,22 @@ pub fn codegen_module(
         index: 0,
     });
     Ok(module)
+}
+
+/// A module with its memory and the shadow stack's pointer
+/// (`frame::STACK_POINTER`), before any function. Global memory is placed
+/// as code points into it, from step 5.4.
+pub fn new_module() -> Module {
+    let mut module = Module::default();
+    let layout = MemoryLayout::default();
+    module.memory_pages = layout.pages();
+    module.globals.push(Global {
+        ty: ValType::I32,
+        mutable: true,
+        init: Instr::I32Const(STACK_SIZE as i32),
+    });
+    assert_eq!(module.globals.len() as u32 - 1, frame::STACK_POINTER);
+    module
 }
 
 /// The wasm function of `instance`, one of `functions`, with its type

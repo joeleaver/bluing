@@ -5,14 +5,15 @@
 //! bits as its type's signedness says, so that comparing or widening it
 //! needs nothing more.
 
-use bluing_mir::interpret::{ConstOperand, Immediate, Pointer, Scalar as Value};
+use bluing_mir::interpret::{ConstOperand, Pointer, Scalar as Value};
 use bluing_mir::mir::{Constant, Operand, Place, PlaceElem};
 use bluing_ty::layout::{BackendRepr, FieldsShape, Integer, Primitive, Scalar};
 use bluing_ty::ty::FloatTy;
 
 use super::Unsupported;
-use super::analyze::{layout_of, variant_index};
+use super::analyze::{is_operand_layout, layout_of, variant_index};
 use super::function::{FunctionCx, LocalRef, scalars_of};
+use crate::abi::{ValType, primitive_vals};
 use crate::wasm::instr::Instr;
 
 impl FunctionCx<'_, '_, '_> {
@@ -20,6 +21,16 @@ impl FunctionCx<'_, '_, '_> {
     pub fn push_operand(&mut self, operand: &Operand) -> Result<(), Unsupported> {
         match operand {
             Operand::Copy(place) | Operand::Move(place) => {
+                if let Some(place) = self.memory_place(place)? {
+                    if place.layout.is_zst() {
+                        return Ok(());
+                    }
+                    if !is_operand_layout(&place.layout) {
+                        return Err(Unsupported::new("values in memory as operands"));
+                    }
+                    self.load(&place);
+                    return Ok(());
+                }
                 for index in self.place_scalars(place)?.into_iter().flatten() {
                     self.code.push(Instr::LocalGet(index));
                 }
@@ -27,6 +38,17 @@ impl FunctionCx<'_, '_, '_> {
             }
             Operand::Constant(constant) => self.push_constant(constant),
         }
+    }
+
+    /// Pushes a reference or raw pointer to `place` (`&place`,
+    /// `&raw place`): its address.
+    pub fn push_reference(&mut self, place: &Place) -> Result<(), Unsupported> {
+        let place = (self.memory_place(place)?).expect("a place borrowed is in memory");
+        if place.layout.is_unsized() {
+            return Err(Unsupported::new("wide pointers"));
+        }
+        self.push_address(&place);
+        Ok(())
     }
 
     /// The wasm locals of the scalars of `place`'s value, which is a local
@@ -37,6 +59,7 @@ impl FunctionCx<'_, '_, '_> {
             LocalRef::Zst => return Ok(Vec::new()),
             LocalRef::Operand { layout, scalars } => (layout, scalars),
             LocalRef::Unused => unreachable!("a local read is defined"),
+            LocalRef::Place(_) => unreachable!("a place in memory is read by `load`"),
         };
         for elem in &place.projection {
             match *elem {
@@ -68,7 +91,7 @@ impl FunctionCx<'_, '_, '_> {
                         "an operand is downcast to its one variant"
                     );
                 }
-                PlaceElem::Deref => return Err(Unsupported::new("dereferences")),
+                PlaceElem::Deref => unreachable!("a place through a pointer is in memory"),
                 PlaceElem::Index(_)
                 | PlaceElem::ConstantIndex { .. }
                 | PlaceElem::Subslice { .. } => {
@@ -83,16 +106,26 @@ impl FunctionCx<'_, '_, '_> {
         let layout = layout_of(self.ev, constant.ty, self.substs);
         let value = (self.ev.eval_mir_constant(constant, self.substs))
             .expect("collection evaluated the constants of the code it collected");
-        let ConstOperand::Immediate(imm) = value else {
+        let ConstOperand::Scalars(values) = value else {
             return Err(Unsupported::new("constants in memory"));
         };
-        let values = match imm {
-            Immediate::Uninit => Vec::new(),
-            Immediate::Scalar(a) => vec![a],
-            Immediate::ScalarPair(a, b) => vec![a, b],
-        };
-        for (scalar, value) in scalars_of(&layout).into_iter().zip(values) {
-            self.push_scalar(scalar, value)?;
+        let scalars = scalars_of(&layout);
+        assert_eq!(scalars.len(), values.len(), "a constant's scalars");
+        for (scalar, value) in scalars.into_iter().zip(values) {
+            match value {
+                Some(value) => self.push_scalar(scalar, value)?,
+                // Not initialized: any value (no valid program reads it).
+                None => {
+                    for ty in primitive_vals(scalar.primitive()) {
+                        self.code.push(match ty {
+                            ValType::I32 => Instr::I32Const(0),
+                            ValType::I64 => Instr::I64Const(0),
+                            ValType::F32 => Instr::F32Const(0),
+                            ValType::F64 => Instr::F64Const(0),
+                        });
+                    }
+                }
+            }
         }
         Ok(())
     }

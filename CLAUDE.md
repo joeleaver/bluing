@@ -34,9 +34,10 @@ for wasm32), step 2 (the ABI, the encoder, linear memory, in
 `bluing-codegen`), step 3 (the stackifier) and step 4 (lowering
 scalars, calls and control flow: module assembly and the run harness,
 integer operators, floats, 128-bit integers and float `%`, function
-pointers) are done. **Next is step 5, lowering memory and
-aggregates**; propose its split into commits and wait for the user
-(see "Part 4 (wasm codegen)" below). What is not supported yet is listed in
+pointers) are done. Step 5, lowering memory and aggregates, is six
+commits (DESIGN.md); 4.5.1 (the frame and places in memory) is done.
+**Next is 4.5.2, arguments and results by pointer or cast, and copies
+of values in memory** (see "Part 4 (wasm codegen)" below). What is not supported yet is listed in
 DESIGN.md and pinned by `subset_*` fixtures. Lints are diagnostics with a `bluing_base::lint::Lint`, whose levels
 `bluing_hir::lint` applies last ("Lints and attributes" in DESIGN.md);
 attribute checks are `bluing-syntax/src/attrs/`. The trait solver is `crates/bluing-typeck/src/traits/`; operators
@@ -124,7 +125,11 @@ generate impl source in
 - The split is decided (DESIGN.md, "Milestone 4", part 4): 1. the
   analyses before codegen (done, three commits); 2. ABI and the module
   writer (done); 3. the stackifier (done); 4. lowering scalars, calls and
-  control flow, with a run harness (done, seven commits);
+  control flow, with a run harness (done, seven commits); 5. memory
+  and aggregates (six commits: 5.1 frame and places, done; 5.2
+  arguments and results by pointer or cast, and copies; 5.3
+  aggregates; 5.4 global memory; 5.5 arrays, slices and `&str`; 5.6
+  the driver);
   5. lowering memory and aggregates, with the frame.
   `wasmparser` (validation, already a dev-dependency of `bluing-codegen`)
   and `wasmi` (running, for step 4) may be dev-dependencies only, agreed
@@ -194,8 +199,13 @@ generate impl source in
   operands, constants through `Evaluator::eval_mir_constant`),
   `terminator.rs` (switches, calls, assertions, returns), `fn_ptr.rs`
   (function pointers: table slots from `Functions::table_slot`,
-  `call_indirect` by `abi::fn_abi_of_fn_ptr`). `FunctionCx` holds the
-  `Module` for type indices. Narrow
+  `call_indirect` by `abi::fn_abi_of_fn_ptr`), `frame.rs` (the frame
+  on the shadow stack: `allocate_frame`, `push_epilogue` before each
+  return), `place.rs` (`PlaceRef`, `memory_place` (None for operand
+  locals), `load`, `store`, `push_address`), `pointer.rs` (pointer
+  casts and metadata). `LocalRef::Place` is a local in the frame.
+  `FunctionCx` holds the `Module` for type indices; `new_module` starts
+  one (memory, `__stack_pointer`). Narrow
   integers are kept extended to 32 bits in their `i32`.
 - `rvalue.rs` has the integer operators and casts (`Int`, `int_of`,
   `extend_narrow`) and sends floats to `float.rs` and 128-bit integers

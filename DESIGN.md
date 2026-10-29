@@ -1488,16 +1488,51 @@ In parts, each complete for what it covers:
       `wasm32-unknown-unknown`, with wasm's `unreachable` trap. The run
       harness was brought forward from part 5 on 2026-10-27, so that
       lowering is checked by running from the start.
-   5. **Lowering bodies: memory and aggregates**: each function's frame
-      on the shadow stack for the locals that need a place (moved from
-      step 4 on 2026-10-28: no local needs one before this step's
-      places), arguments and results passed by pointer or cast, places
-      and projections in linear memory, global memory placed as code
-      points into it, references and raw pointers, structs, tuples,
-      arrays, enums (reading and writing tags directly or in niches, as
-      rustc's `codegen_get_discr` and `codegen_set_discr`), slices and
-      `&str` (pointer and length), `Len`, aggregates and copies, statics.
-      Runs under step 4's harness.
+   5. **Lowering bodies: memory and aggregates**, in six commits
+      (agreed 2026-10-28), each running under step 4's harness:
+      1. *(done)* **The frame and places in memory**: each function's
+         frame on the shadow stack for the locals that need a place
+         (moved from step 4 on 2026-10-28: no local needs one before
+         this step's places; `lower/frame.rs`: slots in local order,
+         `__stack_pointer` moved down on entry and back at each return,
+         16-aligned; an argument in memory stored from its parameters),
+         places in linear memory (`lower/place.rs`: an address in a
+         wasm local plus an offset and the alignment known there; loads
+         and stores of a scalar or pair by layout, narrow integers
+         loaded extended; fields; dereferences of thin pointers in
+         operand locals or in memory), references and raw pointers to
+         sized data (a place's address), thin pointer comparisons
+         (unsigned) and casts (`lower/pointer.rs`: the same address).
+         A constant's scalars are read one by one, an uninitialized one
+         as rustc's poison (`ConstOperand::Scalars`). Runs:
+         `tests/run/memory.blu`; addresses are each compiler's own, so
+         what is read through pointers, their equality, alignment and
+         the order of a value's fields are run, and enough calls of a
+         function with a big frame that a frame not popped would
+         overflow the stack. The front end does not take `&raw` yet;
+         `&x as *const T` makes the same pointer.
+      2. **Arguments and results by pointer or cast**: the caller's
+         copy for an argument, the return pointer, small aggregates as
+         an integer; copies of values in memory (moved from 5.1 on
+         2026-10-28: these are the first values that live in memory, so
+         the first a copy can be tested on); the harness compares 128-bit integers and pairs
+         returned.
+      3. **Aggregates**: structs, tuples, arrays (and `[x; N]`) and
+         enums built into places or operands; tags written and read
+         directly or in niches, as rustc's `codegen_set_discr` and
+         `codegen_get_discr`, `Discriminant`, downcasts to one of
+         several variants.
+      4. **Global memory**: constants in memory and statics as data
+         segments (`MemoryLayout`), their pointers relocated (to
+         allocations' addresses, to functions' table slots), static
+         places, mutable statics.
+      5. **Arrays, slices and `&str`**: wide pointers, unsizing an
+         array to a slice, lengths (`PtrMetadata`), indexing, constant
+         indexing and subslices, string literals, `std`'s slice and
+         `str` comparisons.
+      6. **The driver**: code generation for a crate without errors,
+         the module written out; what is still not lowered reported as
+         not supported; `subset_*` fixtures pinning codegen move.
 
    Drop glue (rustc's drop shims) is not part of this: no type needs
    dropping until `std` has `Drop` (milestone 6), so the collector's

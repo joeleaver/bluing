@@ -9,7 +9,7 @@
 //! `operand.rs`); an operation that can leave its width extends the
 //! result again.
 
-use bluing_mir::mir::{BinOp, CastKind, Operand, PointerCoercion, UnOp};
+use bluing_mir::mir::{BinOp, CastKind, Operand, UnOp};
 use bluing_ty::layout::Primitive;
 use bluing_ty::ty::{Ty, TyKind};
 
@@ -54,7 +54,8 @@ impl FunctionCx<'_, '_, '_> {
     pub(super) fn int_of(&mut self, ty: Ty) -> Result<Int, Unsupported> {
         let layout = layout_of(self.ev, ty, self.substs);
         let [scalar] = scalars_of(&layout)[..] else {
-            unreachable!("an operator's operands are scalars")
+            // A wide pointer, compared (step 5.5).
+            return Err(Unsupported::new("wide pointers"));
         };
         match scalar.primitive() {
             Primitive::Int(integer, signed) => Ok(Int {
@@ -62,15 +63,12 @@ impl FunctionCx<'_, '_, '_> {
                 signed,
             }),
             Primitive::Float(_) => unreachable!("floats are `float.rs`'s"),
-            // A function pointer is a table slot (`fn_ptr.rs`); other
-            // pointers are addresses in memory, from step 5.
-            Primitive::Pointer if matches!(self.ev.cx.interner.kind(ty), TyKind::FnPtr(_)) => {
-                Ok(Int {
-                    size: 4,
-                    signed: false,
-                })
-            }
-            Primitive::Pointer => Err(Unsupported::new("pointer operators")),
+            // A thin pointer is an address, or a function pointer a table
+            // slot (`fn_ptr.rs`): they compare unsigned.
+            Primitive::Pointer => Ok(Int {
+                size: 4,
+                signed: false,
+            }),
         }
     }
 
@@ -324,7 +322,7 @@ impl FunctionCx<'_, '_, '_> {
     pub fn push_unary(&mut self, op: UnOp, operand: &Operand) -> Result<(), Unsupported> {
         let ty = self.operand_ty(operand);
         if op == UnOp::PtrMetadata {
-            return Err(Unsupported::new("pointer metadata"));
+            return self.push_ptr_metadata(operand);
         }
         if let Some(float) = self.float_of(ty) {
             assert_eq!(op, UnOp::Neg, "`!` is not an operator on floats");
@@ -369,18 +367,14 @@ impl FunctionCx<'_, '_, '_> {
                 let target = bluing_mir::mono::instance::monomorphize(self.ev, target, self.substs);
                 return self.push_float_cast(kind, operand, target);
             }
-            CastKind::PointerCoercion(PointerCoercion::ReifyFnPointer(_), _) => {
-                return self.push_reified(operand);
-            }
-            // The same function, `unsafe` to call.
-            CastKind::PointerCoercion(PointerCoercion::UnsafeFnPointer, _) => {
-                return self.push_operand(operand);
-            }
             CastKind::PtrToPtr
             | CastKind::FnPtrToPtr
             | CastKind::PointerExposeProvenance
             | CastKind::PointerWithExposedProvenance
-            | CastKind::PointerCoercion(..) => return Err(Unsupported::new("pointer casts")),
+            | CastKind::PointerCoercion(..) => {
+                let target = bluing_mir::mono::instance::monomorphize(self.ev, target, self.substs);
+                return self.push_pointer_cast(kind, operand, target);
+            }
         }
         let source_ty = self.operand_ty(operand);
         let source = self.int_of(source_ty)?;

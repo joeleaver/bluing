@@ -45,14 +45,19 @@ impl FunctionCx<'_, '_, '_> {
             },
             TerminatorKind::Return => {
                 if self.fn_abi.ret.mode != PassMode::Ignore {
-                    let LocalRef::Operand { scalars, .. } = &self.locals[RETURN_PLACE.index()]
-                    else {
-                        unreachable!("a result passed directly is an operand");
-                    };
-                    for &index in scalars.iter().flatten() {
-                        self.code.push(Instr::LocalGet(index));
+                    match self.locals[RETURN_PLACE.index()].clone() {
+                        LocalRef::Operand { scalars, .. } => {
+                            for &index in scalars.iter().flatten() {
+                                self.code.push(Instr::LocalGet(index));
+                            }
+                        }
+                        LocalRef::Place(place) => self.load(&place),
+                        LocalRef::Zst | LocalRef::Unused => {
+                            unreachable!("a result passed directly has a value")
+                        }
                     }
                 }
+                self.push_epilogue();
                 self.code.push(Instr::Return);
             }
             TerminatorKind::Unreachable => self.code.push(Instr::Unreachable),
@@ -64,12 +69,15 @@ impl FunctionCx<'_, '_, '_> {
                 ..
             } => {
                 self.lower_call(func, args)?;
-                if let Some(local) = destination.as_local() {
-                    if let LocalRef::Operand { scalars, .. } = self.locals[local.index()].clone() {
-                        self.set_scalars(&scalars);
+                // The result's values, popped into the destination.
+                if let Some(place) = self.memory_place(destination)? {
+                    if !place.layout.is_zst() {
+                        self.store(&place);
                     }
-                } else {
-                    return Err(Unsupported::new("call results written to a projection"));
+                } else if let Some(local) = destination.as_local()
+                    && let LocalRef::Operand { scalars, .. } = self.locals[local.index()].clone()
+                {
+                    self.set_scalars(&scalars);
                 }
                 if target.is_none() {
                     self.code.push(Instr::Unreachable);
