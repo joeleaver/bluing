@@ -40,10 +40,8 @@ fn what_is_not_lowered_yet_is_reported() {
             "results passed by pointer, in `big`",
         ),
         (
-            "fn id(f: fn() -> u8) -> u8 { f() }
-             fn one() -> u8 { 1 }
-             pub fn through_pointer() -> u8 { id(one) }",
-            "calls through function pointers, in `id`",
+            "pub fn address(f: fn()) -> usize { f as usize }",
+            "pointer casts, in `address`",
         ),
     ];
     for (text, expected) in cases {
@@ -111,6 +109,28 @@ fn builtins_are_added_once_when_called() {
     );
 }
 
+#[test]
+fn functions_made_pointers_have_one_slot_each() {
+    let module = codegen(
+        "fn one() -> u8 { 1 }
+         fn two() -> u8 { 2 }
+         const ONE: fn() -> u8 = one;
+         pub fn both(first: bool) -> u8 {
+             let f: fn() -> u8 = if first { one } else { two };
+             let g: fn() -> u8 = one;
+             f() + g() + ONE()
+         }",
+    )
+    .expect("lowered");
+    wasmparser::validate(&module.encode()).expect("the module is valid");
+    // In the order lowering reached them.
+    let mut names: Vec<&str> = (module.table.iter())
+        .map(|&index| module.functions[index as usize].name.as_str())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["one", "two"]);
+}
+
 /// Every function collected from each program of `bluing-mir`'s tests:
 /// lowered, it is valid wasm (with the functions that are not in place
 /// as `unreachable`, so calls keep their indices).
@@ -166,7 +186,7 @@ fn collected_functions_lower_or_are_reported() {
                     };
                 module.functions.push(function);
             }
-            functions.push_builtins(&mut module);
+            functions.finish(&mut module);
             if let Err(error) = wasmparser::validate(&module.encode()) {
                 panic!("{}: {error}", program.display());
             }

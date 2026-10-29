@@ -5,7 +5,7 @@
 //! bits as its type's signedness says, so that comparing or widening it
 //! needs nothing more.
 
-use bluing_mir::interpret::{ConstOperand, Immediate, Scalar as Value};
+use bluing_mir::interpret::{ConstOperand, Immediate, Pointer, Scalar as Value};
 use bluing_mir::mir::{Constant, Operand, Place, PlaceElem};
 use bluing_ty::layout::{BackendRepr, FieldsShape, Integer, Primitive, Scalar};
 use bluing_ty::ty::FloatTy;
@@ -99,8 +99,14 @@ impl FunctionCx<'_, '_, '_> {
 
     /// Pushes `value`, a scalar of layout `scalar`.
     fn push_scalar(&mut self, scalar: Scalar, value: Value) -> Result<(), Unsupported> {
-        let Value::Int { bits, .. } = value else {
-            return Err(Unsupported::new("pointers into memory"));
+        let bits = match value {
+            Value::Int { bits, .. } => bits,
+            // A pointer to a function is its table slot.
+            Value::Ptr(Pointer {
+                provenance: Some(provenance),
+                offset: 0,
+            }) if let Some(slot) = self.function_slot(provenance.alloc) => u128::from(slot),
+            Value::Ptr(_) => return Err(Unsupported::new("pointers into memory")),
         };
         match scalar.primitive() {
             Primitive::Int(Integer::I8 | Integer::I16 | Integer::I32, _) | Primitive::Pointer => {

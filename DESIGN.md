@@ -1321,7 +1321,7 @@ In parts, each complete for what it covers:
         code once, every edge a branch out of an enclosing `block` or
         back to an enclosing `loop` landing on its target, or straight
         into it) and to validate with `wasmparser`.
-   4. **Lowering bodies: scalars, calls and control flow**, in five
+   4. *(done)* **Lowering bodies: scalars, calls and control flow**, in five
       commits (agreed 2026-10-28), in `bluing-codegen/src/lower/`:
       1. *(done)* **Module assembly, locals and the run harness.**
          - The module: each collected function instance a wasm function,
@@ -1469,9 +1469,20 @@ In parts, each complete for what it covers:
             `U::BITS` (`fmod` reaches it only where it gives 0), and
             `shift_reduce`'s mask (a model of the algorithm finds no
             input `fmod` gives where it matters).
-      5. **Function pointers**: a function reified to a pointer is its
-         table index; calls through pointers (`call_indirect`), and
-         comparing them.
+      5. *(done)* **Function pointers** (`lower/fn_ptr.rs`): a function
+         made a pointer (`ReifyFnPointer`, or a constant pointing to a
+         function's allocation) is its slot in the table, which
+         `Functions::table_slot` gives from 1 in the order lowering
+         reaches them (slot 0 empty, so no pointer is null), the
+         instance the collector resolved; a safe pointer made `unsafe`
+         is the same value. A call through one is `call_indirect` with
+         rustc's `fn_abi_of_fn_ptr` (`abi.rs`; for the Rust ABI the
+         same as an instance's of that signature). Comparing them
+         compares slots, unsigned; raw pointers, addresses in memory,
+         stay `Unsupported` until step 5, as do function pointers cast
+         to integers or raw pointers. Runs: `tests/run/fn_ptrs.blu`;
+         which of two functions orders first is each compiler's own,
+         so ordering is run only against itself.
 
       A panic aborts, as rustc's under `panic=abort` on
       `wasm32-unknown-unknown`, with wasm's `unreachable` trap. The run

@@ -9,7 +9,7 @@ use std::rc::Rc;
 use bluing_mir::interpret::Evaluator;
 use bluing_mir::mono::instance::{self, Instance, InstanceDef};
 use bluing_ty::layout::{BackendRepr, Integer, Layout, LayoutError, Primitive, Scalar};
-use bluing_ty::ty::{FloatTy, Mutability, Region, Ty, TyKind};
+use bluing_ty::ty::{FloatTy, FnSig, Mutability, Region, Ty, TyKind};
 
 /// How one argument or the result is passed (rustc's `PassMode`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,18 +63,40 @@ pub fn fn_abi_of_instance(
             ev.env.callable_sig(ev.cx, ev.q, callable, instance.substs)
         }
     };
+    let output = instance::monomorphize(ev, output, instance.substs);
+    let inputs: Vec<Ty> = (inputs.into_iter())
+        .map(|ty| instance::monomorphize(ev, ty, instance.substs))
+        .collect();
+    fn_abi_of_sig(ev, &inputs, output)
+}
+
+/// The ABI of calls through a function pointer of signature `sig`, whose
+/// types are monomorphic (rustc's `fn_abi_of_fn_ptr`; for the Rust ABI,
+/// an instance of that signature has the same).
+pub fn fn_abi_of_fn_ptr(ev: &mut Evaluator<'_, '_>, sig: FnSig) -> Result<FnAbi, LayoutError> {
+    let (inputs, output) = ev.cx.interner.sig_parts(sig);
+    let inputs = inputs.to_vec();
+    fn_abi_of_sig(ev, &inputs, output)
+}
+
+/// The ABI of a signature's monomorphic types: laid out, then adjusted
+/// for the Rust ABI.
+fn fn_abi_of_sig(
+    ev: &mut Evaluator<'_, '_>,
+    inputs: &[Ty],
+    output: Ty,
+) -> Result<FnAbi, LayoutError> {
     // The result first, as rustc lays them out.
-    let ret = arg_of(ev, output, instance)?;
-    let args = (inputs.into_iter())
-        .map(|ty| arg_of(ev, ty, instance))
+    let ret = arg_of(ev, output)?;
+    let args = (inputs.iter())
+        .map(|&ty| arg_of(ev, ty))
         .collect::<Result<_, _>>()?;
     let mut fn_abi = FnAbi { args, ret };
     adjust_for_rust_abi(&mut fn_abi);
     Ok(fn_abi)
 }
 
-fn arg_of(ev: &mut Evaluator<'_, '_>, ty: Ty, instance: Instance) -> Result<ArgAbi, LayoutError> {
-    let ty = instance::monomorphize(ev, ty, instance.substs);
+fn arg_of(ev: &mut Evaluator<'_, '_>, ty: Ty) -> Result<ArgAbi, LayoutError> {
     let layout = ev.env.layout_of(ev.cx, ev.q, ty)?;
     Ok(ArgAbi::new(layout))
 }

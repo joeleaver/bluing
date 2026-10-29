@@ -4,15 +4,16 @@
 //! stackifier structures it, its locals as wasm locals where they can be
 //! (`analyze.rs`), its statements and terminators as instructions.
 //!
-//! What step 4 of DESIGN.md's part 4 does not lower yet is [`Unsupported`]:
+//! What step 5 of DESIGN.md's part 4 lowers is still [`Unsupported`]:
 //! places in memory (a local that needs one, a projection through a
-//! pointer), results and arguments passed by pointer, aggregates, and the
-//! operators, casts and calls through pointers its later commits bring.
-//! The driver does not call code generation until all of it is lowered.
+//! pointer), results and arguments passed by pointer or cast, references
+//! and raw pointers, aggregates, and constants in memory. The driver does
+//! not call code generation until all of it is lowered.
 
 mod analyze;
 mod builtins;
 mod float;
+mod fn_ptr;
 mod function;
 mod operand;
 mod rvalue;
@@ -53,11 +54,13 @@ impl Unsupported {
 /// The functions of the module: each collected instance's index, in the
 /// order collection found them, then the builtins code calls, in the order
 /// first called. Intrinsics have none: they are lowered where they are
-/// called.
+/// called. The instances made function pointers have slots in the table,
+/// from 1 in the order first made one: a function pointer is its slot.
 pub struct Functions {
     pub instances: Vec<Instance>,
     indices: BTreeMap<Instance, u32>,
     builtins: Vec<Builtin>,
+    table: Vec<Instance>,
 }
 
 impl Functions {
@@ -77,7 +80,21 @@ impl Functions {
             instances,
             indices,
             builtins: Vec::new(),
+            table: Vec::new(),
         }
+    }
+
+    /// The table slot of `instance`, a function pointer to it.
+    pub fn table_slot(&mut self, instance: Instance) -> u32 {
+        let position = match self.table.iter().position(|&i| i == instance) {
+            Some(position) => position,
+            None => {
+                self.table.push(instance);
+                self.table.len() - 1
+            }
+        };
+        // Slot 0 stays empty: no function pointer is null.
+        position as u32 + 1
     }
 
     /// The index of `instance`, which collection found.
@@ -97,9 +114,9 @@ impl Functions {
         (self.instances.len() + position) as u32
     }
 
-    /// The builtins called so far, which follow the instances' functions in
-    /// `module`.
-    pub fn push_builtins(&mut self, module: &mut Module) {
+    /// Completes `module`, which has the instances' functions: the
+    /// builtins called, after them, and the table.
+    pub fn finish(&mut self, module: &mut Module) {
         let mut next = 0;
         // Writing one may call others.
         while let Some(&builtin) = self.builtins.get(next) {
@@ -107,6 +124,7 @@ impl Functions {
             module.functions.push(function);
             next += 1;
         }
+        module.table = self.table.iter().map(|&i| self.index(i)).collect();
     }
 }
 
@@ -124,7 +142,7 @@ pub fn codegen_module(
         let function = lower_function(ev, mono, &mut functions, &mut module, instance)?;
         module.functions.push(function);
     }
-    functions.push_builtins(&mut module);
+    functions.finish(&mut module);
     // The shadow stack: global memory is placed as code points into it,
     // which comes with places in memory (step 5).
     let layout = MemoryLayout::default();

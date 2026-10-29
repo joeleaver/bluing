@@ -34,6 +34,8 @@ pub(super) enum LocalRef {
 pub(super) struct FunctionCx<'a, 'e, 'cx> {
     pub ev: &'a mut Evaluator<'e, 'cx>,
     pub functions: &'a mut Functions,
+    /// The module the function is for: its types.
+    pub module: &'a mut Module,
     pub body: &'a Body,
     /// The instance's generic arguments.
     pub substs: Substs,
@@ -65,6 +67,7 @@ pub(super) fn lower(
     let mut fx = FunctionCx {
         ev,
         functions,
+        module,
         body,
         substs,
         fn_abi,
@@ -95,7 +98,7 @@ pub(super) fn lower(
         fx.code.push(Instr::Unreachable);
     }
     Ok(Function {
-        ty: module.type_index(sig),
+        ty: fx.module.type_index(sig),
         locals: fx.wasm_locals,
         body: fx.code,
         name: bluing_mir::mono::print::instance(fx.ev.cx, instance),

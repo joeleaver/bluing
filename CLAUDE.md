@@ -31,12 +31,12 @@ step 7, constants evaluated where types, discriminants and patterns need
 them. Part 4, wasm codegen, is split into five steps in DESIGN.md; step 1
 (effective visibilities, the reachable set, the collector, types too big
 for wasm32), step 2 (the ABI, the encoder, linear memory, in
-`bluing-codegen`) and step 3 (the stackifier) are done. Step 4,
-lowering scalars, calls and control flow, is five commits (DESIGN.md);
-4.4.1 (module assembly, locals, the run harness), 4.4.2 (integer
-operators and casts), 4.4.3 (floats) and 4.4.4 (128-bit integers and
-float `%`, three commits) are done. **Next is 4.4.5, function
-pointers** (see "Part 4 (wasm codegen)" below). What is not supported yet is listed in
+`bluing-codegen`), step 3 (the stackifier) and step 4 (lowering
+scalars, calls and control flow: module assembly and the run harness,
+integer operators, floats, 128-bit integers and float `%`, function
+pointers) are done. **Next is step 5, lowering memory and
+aggregates**; propose its split into commits and wait for the user
+(see "Part 4 (wasm codegen)" below). What is not supported yet is listed in
 DESIGN.md and pinned by `subset_*` fixtures. Lints are diagnostics with a `bluing_base::lint::Lint`, whose levels
 `bluing_hir::lint` applies last ("Lints and attributes" in DESIGN.md);
 attribute checks are `bluing-syntax/src/attrs/`. The trait solver is `crates/bluing-typeck/src/traits/`; operators
@@ -124,9 +124,7 @@ generate impl source in
 - The split is decided (DESIGN.md, "Milestone 4", part 4): 1. the
   analyses before codegen (done, three commits); 2. ABI and the module
   writer (done); 3. the stackifier (done); 4. lowering scalars, calls and
-  control flow, with a run harness (4.4.1, 4.4.2 integer operators
-  and casts, 4.4.3 floats, 4.4.4 128-bit integers and float `%`, done;
-  4.4.5 function pointers);
+  control flow, with a run harness (done, seven commits);
   5. lowering memory and aggregates, with the frame.
   `wasmparser` (validation, already a dev-dependency of `bluing-codegen`)
   and `wasmi` (running, for step 4) may be dev-dependencies only, agreed
@@ -194,7 +192,10 @@ generate impl source in
   `function.rs` (locals, the walk over the stackifier's items,
   statements, `push_rvalue`), `operand.rs` (operands, fields of
   operands, constants through `Evaluator::eval_mir_constant`),
-  `terminator.rs` (switches, calls, assertions, returns). Narrow
+  `terminator.rs` (switches, calls, assertions, returns), `fn_ptr.rs`
+  (function pointers: table slots from `Functions::table_slot`,
+  `call_indirect` by `abi::fn_abi_of_fn_ptr`). `FunctionCx` holds the
+  `Module` for type indices. Narrow
   integers are kept extended to 32 bits in their `i32`.
 - `rvalue.rs` has the integer operators and casts (`Int`, `int_of`,
   `extend_narrow`) and sends floats to `float.rs` and 128-bit integers

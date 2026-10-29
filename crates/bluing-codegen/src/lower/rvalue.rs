@@ -9,7 +9,7 @@
 //! `operand.rs`); an operation that can leave its width extends the
 //! result again.
 
-use bluing_mir::mir::{BinOp, CastKind, Operand, UnOp};
+use bluing_mir::mir::{BinOp, CastKind, Operand, PointerCoercion, UnOp};
 use bluing_ty::layout::Primitive;
 use bluing_ty::ty::{Ty, TyKind};
 
@@ -62,6 +62,14 @@ impl FunctionCx<'_, '_, '_> {
                 signed,
             }),
             Primitive::Float(_) => unreachable!("floats are `float.rs`'s"),
+            // A function pointer is a table slot (`fn_ptr.rs`); other
+            // pointers are addresses in memory, from step 5.
+            Primitive::Pointer if matches!(self.ev.cx.interner.kind(ty), TyKind::FnPtr(_)) => {
+                Ok(Int {
+                    size: 4,
+                    signed: false,
+                })
+            }
             Primitive::Pointer => Err(Unsupported::new("pointer operators")),
         }
     }
@@ -360,6 +368,13 @@ impl FunctionCx<'_, '_, '_> {
             CastKind::IntToFloat | CastKind::FloatToInt | CastKind::FloatToFloat => {
                 let target = bluing_mir::mono::instance::monomorphize(self.ev, target, self.substs);
                 return self.push_float_cast(kind, operand, target);
+            }
+            CastKind::PointerCoercion(PointerCoercion::ReifyFnPointer(_), _) => {
+                return self.push_reified(operand);
+            }
+            // The same function, `unsafe` to call.
+            CastKind::PointerCoercion(PointerCoercion::UnsafeFnPointer, _) => {
+                return self.push_operand(operand);
             }
             CastKind::PtrToPtr
             | CastKind::FnPtrToPtr

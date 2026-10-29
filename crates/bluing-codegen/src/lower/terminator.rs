@@ -111,8 +111,10 @@ impl FunctionCx<'_, '_, '_> {
     fn lower_call(&mut self, func: &Operand, args: &[Operand]) -> Result<(), Unsupported> {
         let ty = func.ty(&self.body.local_decls, &mut self.ev.cx.interner);
         let ty = instance::monomorphize(self.ev, ty, self.substs);
-        let &TyKind::FnDef(callable, substs) = self.ev.cx.interner.kind(ty) else {
-            return Err(Unsupported::new("calls through function pointers"));
+        let (callable, substs) = match *self.ev.cx.interner.kind(ty) {
+            TyKind::FnDef(callable, substs) => (callable, substs),
+            TyKind::FnPtr(sig) => return self.lower_indirect_call(func, sig, args),
+            _ => unreachable!("a call of what is not a function"),
         };
         let Ok(callee) = instance::resolve(self.ev, callable, substs) else {
             unreachable!("collection resolved the calls of the code it collected")
@@ -126,18 +128,7 @@ impl FunctionCx<'_, '_, '_> {
             return Err(Unsupported(format!("the intrinsic `{name}`")));
         }
         let abi = fn_abi_of_instance(self.ev, callee).expect("collected functions' ABIs lay out");
-        if abi.ret.mode == PassMode::Indirect {
-            return Err(Unsupported::new("results passed by pointer"));
-        }
-        for (arg, arg_abi) in args.iter().zip(&abi.args) {
-            match arg_abi.mode {
-                PassMode::Ignore => {}
-                PassMode::Direct { .. } | PassMode::Pair => self.push_operand(arg)?,
-                PassMode::Cast { .. } | PassMode::Indirect => {
-                    return Err(Unsupported::new("arguments passed by pointer or cast"));
-                }
-            }
-        }
+        self.push_args(&abi, args)?;
         self.code.push(Instr::Call(self.functions.index(callee)));
         Ok(())
     }
