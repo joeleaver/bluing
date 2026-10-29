@@ -33,11 +33,12 @@ fn what_is_not_lowered_yet_is_reported() {
     let cases = [
         (
             "pub fn array() -> u8 { let a = [7u8; 16]; let r = &a; r[3] }",
-            "values in memory, in `array`",
+            "aggregates, in `array`",
         ),
         (
-            "pub fn big() -> (u64, u64) { (1, 2) }",
-            "results passed by pointer, in `big`",
+            "const T: [u8; 4] = [1, 2, 3, 4];\n\
+             pub fn t() -> u32 { let a = T; let p = &a as *const [u8; 4] as *const u32; unsafe { *p } }",
+            "constants in memory, in `t`",
         ),
         (
             "pub fn first(s: &[u8]) -> u8 { s[0] }",

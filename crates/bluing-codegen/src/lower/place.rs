@@ -189,6 +189,68 @@ impl FunctionCx<'_, '_, '_> {
             }
         }
     }
+
+    /// Copies the value at `src` to `dst`, of the same layout (rustc's
+    /// `memcpy_ty` for a value in memory).
+    pub fn copy(&mut self, dst: &PlaceRef, src: &PlaceRef) {
+        let size = dst.layout.size;
+        if size == 0 {
+            return;
+        }
+        self.push_address(dst);
+        self.push_address(src);
+        let size = i32::try_from(size).expect("a value fits wasm32");
+        self.code.push(Instr::I32Const(size));
+        self.code.push(Instr::MemoryCopy);
+    }
+
+    /// Pushes the value at `place`, of `size` bytes (at most 4), as the
+    /// integer it is passed as (`PassMode::Cast`): its bytes, little
+    /// end first, and zeros above them.
+    pub fn load_cast(&mut self, place: &PlaceRef, size: u64) {
+        for (load, _, at, bytes) in cast_parts(size) {
+            self.code.push(Instr::LocalGet(place.base));
+            self.code
+                .push(Instr::Load(load, Self::mem_arg(place, at, bytes)));
+            if at != 0 {
+                self.code.push(Instr::I32Const(at as i32 * 8));
+                self.code.push(Instr::Num(Num::I32Shl));
+                self.code.push(Instr::Num(Num::I32Or));
+            }
+        }
+    }
+
+    /// Pops an integer a value of `size` bytes is passed as
+    /// (`PassMode::Cast`) into `place`.
+    pub fn store_cast(&mut self, place: &PlaceRef, size: u64) {
+        let value = self.new_local(ValType::I32);
+        self.code.push(Instr::LocalSet(value));
+        for (_, store, at, bytes) in cast_parts(size) {
+            self.code.push(Instr::LocalGet(place.base));
+            self.code.push(Instr::LocalGet(value));
+            if at != 0 {
+                self.code.push(Instr::I32Const(at as i32 * 8));
+                self.code.push(Instr::Num(Num::I32ShrU));
+            }
+            self.code
+                .push(Instr::Store(store, Self::mem_arg(place, at, bytes)));
+        }
+    }
+}
+
+/// The parts a value of `size` bytes passed as an integer is loaded in:
+/// each part's load and store, offset and size, none past the value.
+fn cast_parts(size: u64) -> Vec<(Load, Store, u64, u64)> {
+    match size {
+        1 => vec![(Load::I32U8U, Store::I32U8, 0, 1)],
+        2 => vec![(Load::I32U16U, Store::I32U16, 0, 2)],
+        3 => vec![
+            (Load::I32U16U, Store::I32U16, 0, 2),
+            (Load::I32U8U, Store::I32U8, 2, 1),
+        ],
+        4 => vec![(Load::I32, Store::I32, 0, 4)],
+        _ => unreachable!("a value passed as an integer has 1 to 4 bytes"),
+    }
 }
 
 /// The loads of a primitive: each load, its size, and its offset in the

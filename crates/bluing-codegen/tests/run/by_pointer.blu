@@ -1,0 +1,294 @@
+// Arguments and results passed by pointer or as an integer, and copies of
+// values in memory. Aggregates are built from step 5.3 on, so these values
+// are read from integers through pointers. 128-bit results (passed by
+// pointer) are run throughout `wide*.blu`.
+
+#[derive(Clone, Copy)]
+struct Three {
+    a: u32,
+    b: u32,
+    c: u32,
+}
+
+// A value in memory read through a pointer, returned through the return
+// pointer.
+fn three(x: u128) -> Three {
+    let p = &x as *const u128 as *const Three;
+    unsafe { *p }
+}
+
+fn weigh(t: Three) -> u32 {
+    t.a + t.b * 3 + t.c * 7
+}
+
+// The callee's copy is its own.
+fn bump(mut t: Three) -> u32 {
+    t.a += 100;
+    t.b = 0;
+    t.a + t.c
+}
+
+// Writes its result to the return pointer it was given.
+fn three_again(x: u128) -> Three {
+    three(x)
+}
+
+// A temporary is moved: its place is passed.
+pub fn by_pointer(x: u128) -> u32 {
+    weigh(three(x))
+}
+
+pub fn copied_before_passed(x: u128) -> u32 {
+    let t = three(x);
+    bump(t) * 1000 + t.a + t.b
+}
+
+pub fn passed_twice(x: u128) -> u32 {
+    let t = three_again(x);
+    weigh(t) + weigh(t)
+}
+
+pub fn copies(x: u128) -> u32 {
+    let t = three(x);
+    let mut u = t;
+    u.b = 5;
+    t.b * 10 + u.b + u.a
+}
+
+pub fn through_pointers(x: u128, y: u128) -> u32 {
+    let a = three(x);
+    let mut b = three(y);
+    let p = &a;
+    let q = &mut b;
+    *q = *p;
+    q.a = 1;
+    b.a + b.c + a.a
+}
+
+#[derive(Clone, Copy)]
+struct Outer {
+    k: u32,
+    t: Three,
+}
+
+pub fn field_copied(x: u128) -> u32 {
+    let o = unsafe { *(&x as *const u128 as *const Outer) };
+    let mut t = o.t;
+    t.c = 9;
+    weigh(t) + o.k
+}
+
+fn with_units(u: (), t: Three, v: ()) -> u32 {
+    let _ = u;
+    let _ = v;
+    t.c
+}
+
+pub fn between_units(x: u128) -> u32 {
+    with_units((), three(x), ())
+}
+
+pub fn through_fn_pointer(x: u128) -> u32 {
+    let f: fn(Three) -> u32 = weigh;
+    let g: fn(u128) -> Three = three;
+    f(g(x))
+}
+
+// run: by_pointer(0x00000003_00000002_00000001)
+// run: by_pointer(340282366920938463463374607431768211455)
+// run: copied_before_passed(0x00000003_00000002_00000001)
+// run: passed_twice(0x00000007_00000005_00000003)
+// run: copies(0x00000003_00000002_00000001)
+// run: through_pointers(0x00000003_00000002_00000001, 0x00000060_00000050_00000040)
+// run: field_copied(0x00000004_00000003_00000002_00000001)
+// run: between_units(0x00000003_00000002_00000001)
+// run: through_fn_pointer(0x00000003_00000002_00000001)
+
+// Results by pointer into operand locals, into places, through function
+// pointers, with several returns, and in a loop (each call's slot is in
+// the frame, which only calls need).
+fn wide_id(x: u128) -> u128 {
+    x
+}
+
+pub fn into_place(x: u128) -> u64 {
+    let mut y = 0u128;
+    let r = &mut y;
+    *r = wide_id(x);
+    let z = wide_id(x + 1);
+    let s = &z;
+    (y >> 64) as u64 + *s as u64
+}
+
+pub fn through_pointer_result(x: u128) -> u128 {
+    let f: fn(u128) -> u128 = wide_id;
+    f(f(x) + 1)
+}
+
+pub fn early(x: u128, first: bool) -> u128 {
+    let y = x;
+    let r = &y;
+    if first {
+        return *r + 1;
+    }
+    *r * 2
+}
+
+pub fn loop_of_calls(n: u32) -> u128 {
+    let mut sum = 0u128;
+    let mut i = 0;
+    while i < n {
+        sum += wide_id((i as u128) << 70);
+        i += 1;
+    }
+    sum
+}
+
+fn split(x: u128) -> (u64, u64) {
+    unsafe { *(&x as *const u128 as *const (u64, u64)) }
+}
+
+pub fn halves(x: u128) -> (u64, u64) {
+    split(x)
+}
+
+pub fn swapped_halves(x: u128) -> u64 {
+    let h = split(x);
+    h.1 ^ (h.0 << 1)
+}
+
+pub fn small_pair(x: u64) -> (u32, u32) {
+    unsafe { *(&x as *const u64 as *const (u32, u32)) }
+}
+
+// Results passed directly, into places.
+fn low(x: u64) -> u32 {
+    x as u32
+}
+
+pub fn direct_into_place(x: u64) -> u32 {
+    let v = low(x >> 3);
+    let w = small_pair(x);
+    let r = &v;
+    let s = &w;
+    *r + s.0 * 3 + s.1
+}
+
+// run: direct_into_place(0x11111111_22222222)
+// run: into_place(0x1_0000000000000002)
+// run: through_pointer_result(18446744073709551615)
+// run: early(170141183460469231731687303715884105728, true)
+// run: early(170141183460469231731687303715884105728, false)
+// run: loop_of_calls(20000)
+// run: halves(0x11111111_22222222_33333333_44444444)
+// run: swapped_halves(0x11111111_22222222_33333333_44444444)
+// run: small_pair(0x11111111_22222222)
+
+// Values of at most 4 bytes in memory, passed as an integer: their bytes,
+// none past them.
+#[derive(Clone, Copy)]
+struct Rgb {
+    r: u8,
+    g: u8,
+    b: u8,
+}
+
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct Pixel {
+    c: Rgb,
+    alpha: u8,
+}
+
+fn rgb(x: u32) -> Rgb {
+    unsafe { *(&x as *const u32 as *const Rgb) }
+}
+
+fn pixel(x: u32) -> Pixel {
+    unsafe { *(&x as *const u32 as *const Pixel) }
+}
+
+fn reversed(c: Rgb) -> u32 {
+    (c.r as u32) << 16 | (c.g as u32) << 8 | c.b as u32
+}
+
+pub fn three_bytes(x: u32) -> u32 {
+    reversed(rgb(x))
+}
+
+// A result of 3 bytes written into a field leaves the next byte be.
+pub fn next_byte_kept(x: u32, y: u32) -> u32 {
+    let mut p = pixel(x);
+    p.c = rgb(y);
+    reversed(p.c) | (p.alpha as u32) << 24
+}
+
+// The bytes the slot had (the last call's frame) are not the argument's.
+pub fn changed_before_passed(x: u32) -> u32 {
+    let mut c = rgb(x);
+    c.g = 0x77;
+    reversed(c)
+}
+
+// `d` is the last slot of a frame of 16 bytes: the byte after it is the
+// caller's frame, where `k` is.
+fn last_in_frame(a: u64, b: u32, c: u8, d: Rgb) -> u32 {
+    let pa = &a;
+    let pb = &b;
+    let pc = &c;
+    *pa as u32 + *pb + *pc as u32 + d.r as u32 + d.g as u32 + d.b as u32
+}
+
+pub fn callers_frame_kept(x: u32) -> u32 {
+    let k = x;
+    let r = &k;
+    let v = last_in_frame(1, 2, 3, rgb(x));
+    *r + v
+}
+
+fn alpha_of(p: Pixel) -> u8 {
+    p.alpha
+}
+
+pub fn four_bytes(x: u32) -> u8 {
+    alpha_of(pixel(x))
+}
+
+fn byte(p: *const u8, i: usize) -> u8 {
+    unsafe { *((p as usize + i) as *const u8) }
+}
+
+fn two(x: u16) -> [u8; 2] {
+    unsafe { *(&x as *const u16 as *const [u8; 2]) }
+}
+
+fn one(x: u8) -> [u8; 1] {
+    unsafe { *(&x as *const u8 as *const [u8; 1]) }
+}
+
+fn big_endian(a: [u8; 2]) -> u16 {
+    let p = &a as *const [u8; 2] as *const u8;
+    (byte(p, 0) as u16) << 8 | byte(p, 1) as u16
+}
+
+fn only(a: [u8; 1]) -> u8 {
+    let p = &a as *const [u8; 1] as *const u8;
+    byte(p, 0)
+}
+
+pub fn two_bytes(x: u16) -> u16 {
+    big_endian(two(x))
+}
+
+pub fn one_byte(x: u8) -> u8 {
+    only(one(x))
+}
+
+// run: three_bytes(0x00332211)
+// run: three_bytes(0xff332211)
+// run: next_byte_kept(0x44332211, 0x00ccbbaa)
+// run: changed_before_passed(0x00332211)
+// run: callers_frame_kept(0x00332211)
+// run: four_bytes(0x44332211)
+// run: two_bytes(0x1122)
+// run: one_byte(201)

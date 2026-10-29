@@ -4,14 +4,14 @@
 //! stackifier structures it, its locals as wasm locals where they can be
 //! (`analyze.rs`), its statements and terminators as instructions.
 //!
-//! What step 5 of DESIGN.md's part 4 lowers is still [`Unsupported`]:
-//! places in memory (a local that needs one, a projection through a
-//! pointer), results and arguments passed by pointer or cast, references
-//! and raw pointers, aggregates, and constants in memory. The driver does
-//! not call code generation until all of it is lowered.
+//! What the rest of step 5 of DESIGN.md's part 4 lowers is still
+//! [`Unsupported`]: aggregates and discriminants, constants in memory and
+//! statics, wide pointers and indexing. The driver does not call code
+//! generation until all of it is lowered.
 
 mod analyze;
 mod builtins;
+mod call;
 mod float;
 mod fn_ptr;
 mod frame;

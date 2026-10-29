@@ -3,18 +3,15 @@
 //! before its `if` or as its table's branches; a call, an assertion, a
 //! drop or a return is code of its own.
 
-use bluing_hir::DefId;
-use bluing_hir::Name;
 use bluing_mir::mir::{BasicBlock, Operand, RETURN_PLACE, SwitchTargets, TerminatorKind};
-use bluing_mir::mono::instance::{self, InstanceDef};
+use bluing_mir::mono::instance;
 use bluing_ty::layout::{Integer, Primitive};
-use bluing_ty::ty::TyKind;
 
 use super::Unsupported;
 use super::analyze::layout_of;
 use super::function::{FunctionCx, LocalRef, scalars_of};
 use super::operand::extend;
-use crate::abi::{PassMode, ValType, fn_abi_of_instance};
+use crate::abi::{PassMode, ValType};
 use crate::stackify::Item;
 use crate::wasm::instr::{BlockType, Instr};
 use crate::wasm::num::Num;
@@ -44,21 +41,31 @@ impl FunctionCx<'_, '_, '_> {
                 _ => {}
             },
             TerminatorKind::Return => {
-                if self.fn_abi.ret.mode != PassMode::Ignore {
-                    match self.locals[RETURN_PLACE.index()].clone() {
-                        LocalRef::Operand { scalars, .. } => {
-                            for &index in scalars.iter().flatten() {
-                                self.code.push(Instr::LocalGet(index));
+                match self.fn_abi.ret.mode {
+                    // Written through the return pointer, or nothing.
+                    PassMode::Indirect | PassMode::Ignore => {}
+                    PassMode::Direct { .. } | PassMode::Pair => {
+                        match self.locals[RETURN_PLACE.index()].clone() {
+                            LocalRef::Operand { scalars, .. } => {
+                                for &index in scalars.iter().flatten() {
+                                    self.code.push(Instr::LocalGet(index));
+                                }
+                            }
+                            LocalRef::Place(place) => self.load(&place),
+                            LocalRef::Zst | LocalRef::Unused => {
+                                unreachable!("a result passed directly has a value")
                             }
                         }
-                        LocalRef::Place(place) => self.load(&place),
-                        LocalRef::Zst | LocalRef::Unused => {
-                            unreachable!("a result passed directly has a value")
-                        }
+                    }
+                    PassMode::Cast { size } => {
+                        let LocalRef::Place(place) = self.locals[RETURN_PLACE.index()].clone()
+                        else {
+                            unreachable!("a result passed as an integer is in memory")
+                        };
+                        self.load_cast(&place, size);
                     }
                 }
-                self.push_epilogue();
-                self.code.push(Instr::Return);
+                self.push_return();
             }
             TerminatorKind::Unreachable => self.code.push(Instr::Unreachable),
             TerminatorKind::Call {
@@ -68,17 +75,7 @@ impl FunctionCx<'_, '_, '_> {
                 target,
                 ..
             } => {
-                self.lower_call(func, args)?;
-                // The result's values, popped into the destination.
-                if let Some(place) = self.memory_place(destination)? {
-                    if !place.layout.is_zst() {
-                        self.store(&place);
-                    }
-                } else if let Some(local) = destination.as_local()
-                    && let LocalRef::Operand { scalars, .. } = self.locals[local.index()].clone()
-                {
-                    self.set_scalars(&scalars);
-                }
+                self.lower_call(func, args, destination)?;
                 if target.is_none() {
                     self.code.push(Instr::Unreachable);
                 }
@@ -112,32 +109,6 @@ impl FunctionCx<'_, '_, '_> {
                 )
             }
         }
-        Ok(())
-    }
-
-    /// Calls `func` with `args`, leaving its result's values.
-    fn lower_call(&mut self, func: &Operand, args: &[Operand]) -> Result<(), Unsupported> {
-        let ty = func.ty(&self.body.local_decls, &mut self.ev.cx.interner);
-        let ty = instance::monomorphize(self.ev, ty, self.substs);
-        let (callable, substs) = match *self.ev.cx.interner.kind(ty) {
-            TyKind::FnDef(callable, substs) => (callable, substs),
-            TyKind::FnPtr(sig) => return self.lower_indirect_call(func, sig, args),
-            _ => unreachable!("a call of what is not a function"),
-        };
-        let Ok(callee) = instance::resolve(self.ev, callable, substs) else {
-            unreachable!("collection resolved the calls of the code it collected")
-        };
-        if let InstanceDef::Intrinsic(id) = callee.def {
-            if self.ev.cx.hir.lang_items.get(&Name::new("panic")) == Some(&DefId::Fn(id)) {
-                // It cannot return: what follows is `unreachable`.
-                return Ok(());
-            }
-            let name = self.ev.cx.hir.functions[id].name.to_string();
-            return Err(Unsupported(format!("the intrinsic `{name}`")));
-        }
-        let abi = fn_abi_of_instance(self.ev, callee).expect("collected functions' ABIs lay out");
-        self.push_args(&abi, args)?;
-        self.code.push(Instr::Call(self.functions.index(callee)));
         Ok(())
     }
 

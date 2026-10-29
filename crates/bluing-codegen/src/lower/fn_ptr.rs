@@ -5,13 +5,13 @@
 //! Comparing them compares slots (`rvalue.rs`).
 
 use bluing_mir::interpret::{AllocId, GlobalAlloc};
-use bluing_mir::mir::Operand;
+use bluing_mir::mir::{Operand, Place};
 use bluing_mir::mono::instance::{self, InstanceDef};
 use bluing_ty::ty::{CallableId, FnSig, Substs, TyKind};
 
 use super::Unsupported;
 use super::function::FunctionCx;
-use crate::abi::{FnAbi, PassMode, fn_abi_of_fn_ptr};
+use crate::abi::fn_abi_of_fn_ptr;
 use crate::wasm::instr::Instr;
 
 impl FunctionCx<'_, '_, '_> {
@@ -52,35 +52,20 @@ impl FunctionCx<'_, '_, '_> {
     }
 
     /// Calls the function pointer `func`, of signature `sig`, with `args`,
-    /// leaving its result's values.
+    /// its result going to `destination`.
     pub(super) fn lower_indirect_call(
         &mut self,
         func: &Operand,
         sig: FnSig,
         args: &[Operand],
+        destination: &Place,
     ) -> Result<(), Unsupported> {
         let abi = fn_abi_of_fn_ptr(self.ev, sig).expect("collected functions' ABIs lay out");
-        self.push_args(&abi, args)?;
-        self.push_operand(func)?;
         let ty = self.module.type_index(abi.wasm_sig());
-        self.code.push(Instr::CallIndirect(ty));
-        Ok(())
-    }
-
-    /// Pushes `args` as `abi` passes them.
-    pub(super) fn push_args(&mut self, abi: &FnAbi, args: &[Operand]) -> Result<(), Unsupported> {
-        if abi.ret.mode == PassMode::Indirect {
-            return Err(Unsupported::new("results passed by pointer"));
-        }
-        for (arg, arg_abi) in args.iter().zip(&abi.args) {
-            match arg_abi.mode {
-                PassMode::Ignore => {}
-                PassMode::Direct { .. } | PassMode::Pair => self.push_operand(arg)?,
-                PassMode::Cast { .. } | PassMode::Indirect => {
-                    return Err(Unsupported::new("arguments passed by pointer or cast"));
-                }
-            }
-        }
-        Ok(())
+        self.lower_call_with(&abi, args, destination, |fx| {
+            fx.push_operand(func)?;
+            fx.code.push(Instr::CallIndirect(ty));
+            Ok(())
+        })
     }
 }

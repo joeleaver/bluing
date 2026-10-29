@@ -45,8 +45,10 @@ pub(super) struct FunctionCx<'a, 'e, 'cx> {
     pub substs: Substs,
     pub fn_abi: FnAbi,
     pub locals: Vec<LocalRef>,
-    /// The frame, if any local needs a place.
+    /// The frame, once a local or a call needs a slot.
     pub frame: Option<Frame>,
+    /// Where in `code` each return is.
+    pub returns: Vec<usize>,
     /// The number of wasm parameters, the first locals.
     params: u32,
     /// The types of the wasm locals after the parameters.
@@ -66,9 +68,6 @@ pub(super) fn lower(
     let cfg = Cfg::of_body(ev, body, substs);
     let kinds = local_kinds(ev, body, substs, &cfg);
     let fn_abi = fn_abi_of_instance(ev, instance).expect("collected functions' ABIs lay out");
-    if fn_abi.ret.mode == PassMode::Indirect {
-        return Err(Unsupported::new("results passed by pointer"));
-    }
     let sig = fn_abi.wasm_sig();
     let mut fx = FunctionCx {
         ev,
@@ -79,11 +78,12 @@ pub(super) fn lower(
         fn_abi,
         locals: Vec::new(),
         frame: None,
+        returns: Vec::new(),
         params: sig.params.len() as u32,
         wasm_locals: Vec::new(),
         code: Vec::new(),
     };
-    fx.allocate_locals(&kinds)?;
+    fx.allocate_locals(&kinds);
     let structured = stackify(&cfg);
     let items = &structured.items;
     for (index, item) in items.iter().enumerate() {
@@ -104,6 +104,7 @@ pub(super) fn lower(
     if matches!(items.last(), Some(Item::End)) {
         fx.code.push(Instr::Unreachable);
     }
+    fx.place_frame();
     Ok(Function {
         ty: fx.module.type_index(sig),
         locals: fx.wasm_locals,
@@ -124,24 +125,34 @@ pub(super) fn scalars_of(layout: &Layout) -> Vec<Scalar> {
 impl FunctionCx<'_, '_, '_> {
     /// Each local's place: an argument's value in its parameters, every
     /// other operand in new wasm locals, a local that needs memory in the
-    /// frame (an argument stored there from its parameters).
-    fn allocate_locals(&mut self, kinds: &[LocalKind]) -> Result<(), Unsupported> {
-        let mut next_param = 0;
-        let mut memory = Vec::new();
-        let mut memory_args = Vec::new();
+    /// frame (an argument stored there from its parameters), except an
+    /// argument passed by pointer, at that pointer, and the result passed
+    /// by pointer, at the return pointer (rustc's `allocate_local` and
+    /// `arg_local_refs`).
+    fn allocate_locals(&mut self, kinds: &[LocalKind]) {
+        let indirect_ret = self.fn_abi.ret.mode == PassMode::Indirect;
+        // The return pointer is the first parameter.
+        let mut next_param = u32::from(indirect_ret);
         for (index, (decl, &kind)) in self.body.local_decls.iter().zip(kinds).enumerate() {
             let layout = layout_of(self.ev, decl.ty, self.substs);
+            let ty = instance::monomorphize(self.ev, decl.ty, self.substs);
+            if index == 0 && indirect_ret {
+                self.locals.push(LocalRef::Place(PlaceRef {
+                    base: 0,
+                    offset: 0,
+                    ty,
+                    align: layout.align,
+                    layout,
+                }));
+                continue;
+            }
             let is_arg = (1..=self.body.arg_count).contains(&index);
-            // An argument's parameters, whatever its kind.
+            // An argument's pass mode and parameters, whatever its kind.
             let mut params = Vec::new();
+            let mut mode = None;
             if is_arg {
                 let arg = &self.fn_abi.args[index - 1];
-                if !matches!(
-                    arg.mode,
-                    PassMode::Direct { .. } | PassMode::Pair | PassMode::Ignore
-                ) {
-                    return Err(Unsupported::new("arguments passed by pointer or cast"));
-                }
+                mode = Some(arg.mode);
                 let count = arg.vals().len() as u32;
                 params = (next_param..next_param + count).collect();
                 next_param += count;
@@ -149,14 +160,35 @@ impl FunctionCx<'_, '_, '_> {
             let local = match kind {
                 LocalKind::Zst => LocalRef::Zst,
                 LocalKind::Unused => LocalRef::Unused,
+                LocalKind::Memory if mode == Some(PassMode::Indirect) => {
+                    LocalRef::Place(PlaceRef {
+                        base: params[0],
+                        offset: 0,
+                        ty,
+                        align: layout.align,
+                        layout,
+                    })
+                }
                 LocalKind::Memory => {
-                    let ty = instance::monomorphize(self.ev, decl.ty, self.substs);
-                    memory.push((index, ty, layout));
-                    if is_arg {
-                        memory_args.push((index, params));
+                    let place = self.slot(ty, layout);
+                    match mode {
+                        None => {}
+                        Some(PassMode::Direct { .. } | PassMode::Pair) => {
+                            for &param in &params {
+                                self.code.push(Instr::LocalGet(param));
+                            }
+                            self.store(&place);
+                        }
+                        Some(PassMode::Cast { size }) => {
+                            self.code.push(Instr::LocalGet(params[0]));
+                            self.store_cast(&place, size);
+                        }
+                        // Zero-sized, or at its pointer (above).
+                        Some(PassMode::Ignore | PassMode::Indirect) => {
+                            unreachable!("an argument in memory has data and a copy here")
+                        }
                     }
-                    // Its place, once the frame is laid out.
-                    LocalRef::Unused
+                    LocalRef::Place(place)
                 }
                 LocalKind::Operand => {
                     let mut params = params.into_iter();
@@ -179,21 +211,6 @@ impl FunctionCx<'_, '_, '_> {
             next_param, self.params,
             "the arguments take every parameter"
         );
-        for (index, local) in self.allocate_frame(&memory) {
-            self.locals[index] = local;
-        }
-        for (index, params) in memory_args {
-            let LocalRef::Place(place) = self.locals[index].clone() else {
-                unreachable!("a local in memory has its place")
-            };
-            if !place.layout.is_zst() {
-                for param in params {
-                    self.code.push(Instr::LocalGet(param));
-                }
-                self.store(&place);
-            }
-        }
-        Ok(())
     }
 
     /// A new wasm local of type `ty`.
@@ -230,9 +247,16 @@ impl FunctionCx<'_, '_, '_> {
                 self.store(&dst);
                 return Ok(());
             }
-            // A value that stays in memory: copied (step 5.2, which first
-            // makes such values), or built (step 5.3).
-            return Err(Unsupported::new("values in memory"));
+            // A value that stays in memory: copied, or built.
+            return match rvalue {
+                Rvalue::Use(operand, _) => {
+                    let src = self.memory_operand(operand)?;
+                    self.copy(&dst, &src);
+                    Ok(())
+                }
+                Rvalue::Repeat(..) | Rvalue::Aggregate(..) => Err(Unsupported::new("aggregates")),
+                _ => unreachable!("a value in memory is copied or built"),
+            };
         }
         // An operand local (the analysis gave any local written through a
         // projection a place).

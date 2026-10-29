@@ -25,9 +25,10 @@ impl FunctionCx<'_, '_, '_> {
                     if place.layout.is_zst() {
                         return Ok(());
                     }
-                    if !is_operand_layout(&place.layout) {
-                        return Err(Unsupported::new("values in memory as operands"));
-                    }
+                    assert!(
+                        is_operand_layout(&place.layout),
+                        "a value in memory is copied, not pushed"
+                    );
                     self.load(&place);
                     return Ok(());
                 }

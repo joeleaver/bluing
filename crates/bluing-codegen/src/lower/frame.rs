@@ -1,8 +1,12 @@
 //! A function's frame on the shadow stack: a slot for each local that
-//! needs a place in memory, in the order of the locals, each aligned. The
-//! prologue moves `__stack_pointer` down past the frame, which starts at
-//! the new stack pointer; every return moves it back. The stack pointer
-//! stays aligned to 16, as rustc keeps it on wasm32.
+//! needs a place in memory, in the order of the locals, then the slots
+//! calls need (an argument's copy, a result written through a pointer
+//! for an operand local), as rustc's allocas, each aligned. The prologue
+//! moves `__stack_pointer` down past the frame, which starts at the new
+//! stack pointer; every return moves it back. The frame's size is known
+//! once the body is lowered, so the prologue and the epilogues are placed
+//! then. The stack pointer stays aligned to 16, as rustc keeps it on
+//! wasm32.
 
 use std::rc::Rc;
 
@@ -10,7 +14,7 @@ use bluing_ty::layout::Layout;
 use bluing_ty::layout::abi::align_to;
 use bluing_ty::ty::Ty;
 
-use super::function::{FunctionCx, LocalRef};
+use super::function::FunctionCx;
 use super::place::PlaceRef;
 use crate::abi::ValType;
 use crate::wasm::instr::Instr;
@@ -22,66 +26,78 @@ pub const STACK_POINTER: u32 = 0;
 /// The stack pointer's alignment.
 const STACK_ALIGN: u64 = 16;
 
-/// The frame of a function with locals in memory.
+/// The frame of a function with values in memory.
 pub(super) struct Frame {
     /// The wasm local holding the stack pointer on entry, to restore.
     saved: u32,
+    /// The wasm local holding the frame's address.
+    base: u32,
+    /// The bytes its slots take so far.
+    size: u64,
 }
 
 impl FunctionCx<'_, '_, '_> {
-    /// Places the locals that need memory (`memory`: each one's index,
-    /// type and layout) in a frame, writing the prologue, and gives their
-    /// places.
-    pub fn allocate_frame(&mut self, memory: &[(usize, Ty, Rc<Layout>)]) -> Vec<(usize, LocalRef)> {
-        if memory.is_empty() {
-            return Vec::new();
-        }
-        let mut size = 0;
-        let mut offsets = Vec::new();
-        for (_, _, layout) in memory {
-            let offset = align_to(size, layout.align);
-            offsets.push(offset);
-            size = offset + layout.size;
-        }
+    /// A new slot of the frame, for a value of `ty` (monomorphic) and
+    /// `layout`.
+    pub fn slot(&mut self, ty: Ty, layout: Rc<Layout>) -> PlaceRef {
         assert!(
-            memory
-                .iter()
-                .all(|(_, _, layout)| layout.align <= STACK_ALIGN),
+            layout.align <= STACK_ALIGN,
             "no type is aligned past the stack"
         );
-        let size = align_to(size, STACK_ALIGN);
-        let saved = self.new_local(ValType::I32);
-        let base = self.new_local(ValType::I32);
-        self.code.extend([
-            Instr::GlobalGet(STACK_POINTER),
-            Instr::LocalTee(saved),
-            Instr::I32Const(i32::try_from(size).expect("a frame fits wasm32")),
-            Instr::Num(Num::I32Sub),
-            Instr::LocalTee(base),
-            Instr::GlobalSet(STACK_POINTER),
-        ]);
-        self.frame = Some(Frame { saved });
-        (memory.iter().zip(offsets))
-            .map(|((index, ty, layout), offset)| {
-                let place = PlaceRef {
-                    base,
-                    offset,
-                    ty: *ty,
-                    align: layout.align,
-                    layout: layout.clone(),
-                };
-                (*index, LocalRef::Place(place))
-            })
-            .collect()
+        if self.frame.is_none() {
+            let saved = self.new_local(ValType::I32);
+            let base = self.new_local(ValType::I32);
+            self.frame = Some(Frame {
+                saved,
+                base,
+                size: 0,
+            });
+        }
+        let frame = self.frame.as_mut().expect("the frame is made above");
+        let offset = align_to(frame.size, layout.align);
+        frame.size = offset + layout.size;
+        PlaceRef {
+            base: frame.base,
+            offset,
+            ty,
+            align: layout.align,
+            layout,
+        }
     }
 
-    /// Restores the stack pointer, before a return.
-    pub fn push_epilogue(&mut self) {
-        if let Some(frame) = &self.frame {
-            self.code.extend([
-                Instr::LocalGet(frame.saved),
-                Instr::GlobalSet(STACK_POINTER),
-            ]);
+    /// Returns, restoring the stack pointer first if there is a frame
+    /// (known at the end: [`Self::place_frame`]).
+    pub fn push_return(&mut self) {
+        self.returns.push(self.code.len());
+        self.code.push(Instr::Return);
+    }
+
+    /// Writes the frame's prologue first and its epilogue before each
+    /// return, if the function has a frame.
+    pub fn place_frame(&mut self) {
+        let Some(frame) = &self.frame else {
+            return;
+        };
+        let size = align_to(frame.size, STACK_ALIGN);
+        let mut code = vec![
+            Instr::GlobalGet(STACK_POINTER),
+            Instr::LocalTee(frame.saved),
+            Instr::I32Const(i32::try_from(size).expect("a frame fits wasm32")),
+            Instr::Num(Num::I32Sub),
+            Instr::LocalTee(frame.base),
+            Instr::GlobalSet(STACK_POINTER),
+        ];
+        let mut returns = self.returns.iter().copied().peekable();
+        for (index, instr) in std::mem::take(&mut self.code).into_iter().enumerate() {
+            if returns.next_if_eq(&index).is_some() {
+                code.extend([
+                    Instr::LocalGet(frame.saved),
+                    Instr::GlobalSet(STACK_POINTER),
+                ]);
+            }
+            code.push(instr);
         }
+        assert!(returns.next().is_none(), "every return is in the code");
+        self.code = code;
     }
 }

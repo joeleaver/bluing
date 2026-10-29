@@ -35,9 +35,9 @@ for wasm32), step 2 (the ABI, the encoder, linear memory, in
 scalars, calls and control flow: module assembly and the run harness,
 integer operators, floats, 128-bit integers and float `%`, function
 pointers) are done. Step 5, lowering memory and aggregates, is six
-commits (DESIGN.md); 4.5.1 (the frame and places in memory) is done.
-**Next is 4.5.2, arguments and results by pointer or cast, and copies
-of values in memory** (see "Part 4 (wasm codegen)" below). What is not supported yet is listed in
+commits (DESIGN.md); 4.5.1 (the frame and places in memory) and 4.5.2
+(arguments and results by pointer or cast, copies of values in memory)
+are done. **Next is 4.5.3, aggregates** (see "Part 4 (wasm codegen)" below). What is not supported yet is listed in
 DESIGN.md and pinned by `subset_*` fixtures. Lints are diagnostics with a `bluing_base::lint::Lint`, whose levels
 `bluing_hir::lint` applies last ("Lints and attributes" in DESIGN.md);
 attribute checks are `bluing-syntax/src/attrs/`. The trait solver is `crates/bluing-typeck/src/traits/`; operators
@@ -127,7 +127,7 @@ generate impl source in
   writer (done); 3. the stackifier (done); 4. lowering scalars, calls and
   control flow, with a run harness (done, seven commits); 5. memory
   and aggregates (six commits: 5.1 frame and places, done; 5.2
-  arguments and results by pointer or cast, and copies; 5.3
+  arguments and results by pointer or cast, and copies, done; 5.3
   aggregates; 5.4 global memory; 5.5 arrays, slices and `&str`; 5.6
   the driver);
   5. lowering memory and aggregates, with the frame.
@@ -197,13 +197,18 @@ generate impl source in
   `function.rs` (locals, the walk over the stackifier's items,
   statements, `push_rvalue`), `operand.rs` (operands, fields of
   operands, constants through `Evaluator::eval_mir_constant`),
-  `terminator.rs` (switches, calls, assertions, returns), `fn_ptr.rs`
+  `terminator.rs` (switches, assertions, returns), `call.rs` (calls
+  by the callee's ABI: `lower_call_with`, the return destination,
+  arguments by pointer or cast), `fn_ptr.rs`
   (function pointers: table slots from `Functions::table_slot`,
   `call_indirect` by `abi::fn_abi_of_fn_ptr`), `frame.rs` (the frame
-  on the shadow stack: `allocate_frame`, `push_epilogue` before each
-  return), `place.rs` (`PlaceRef`, `memory_place` (None for operand
-  locals), `load`, `store`, `push_address`), `pointer.rs` (pointer
-  casts and metadata). `LocalRef::Place` is a local in the frame.
+  on the shadow stack: `slot` as locals and calls need one,
+  `push_return`, and `place_frame` writing the prologue and the
+  epilogues once the body is lowered), `place.rs` (`PlaceRef`,
+  `memory_place` (None for operand locals), `load`, `store`, `copy`,
+  `load_cast`/`store_cast`, `push_address`), `pointer.rs` (pointer
+  casts and metadata). `LocalRef::Place` is a local in the frame, or
+  at the pointer an argument or the result is passed by.
   `FunctionCx` holds the `Module` for type indices; `new_module` starts
   one (memory, `__stack_pointer`). Narrow
   integers are kept extended to 32 bits in their `i32`.
@@ -222,11 +227,9 @@ generate impl source in
   width). A builtin may call others (`__divti3` calls
   `__udivti3`, which calls `u128_div_rem`).
   `Functions::builtin` gives one's index (after the instances) and
-  `push_builtins` writes those called. A port follows the source at
+  `Functions::finish` writes those called. A port follows the source at
   the pinned commit case by case.
-- A function cannot return a 128-bit integer (or anything over 8
-  bytes) until step 5: the ABI returns it through a pointer. Run
-  fixtures give one half (`tests/run/wide.blu`'s `half`). Mutate a
+- Mutate a
   port (break one branch) to check the fixture reaches it: the first
   division fixture missed the trifecta's correction branch, and the
   first conversion fixture the sticky bits. A Python model of a port
@@ -238,7 +241,12 @@ generate impl source in
   `tests/run/*.blu`, run on Bluing's module and rustc's (`rustc` on the
   path) under `wasmi` (`portable-dispatch`: its tail-call dispatch grows
   the native stack in unoptimized builds). Only scalars cross the
-  boundary; floats compare by bits, all NaNs alike. Every behavior a commit lowers gets run cases, traps
+  boundary, but a 128-bit or tuple result is given part by part by
+  wrappers added to both modules; floats compare by bits, all NaNs
+  alike. Until 5.3 builds aggregates, fixtures read values in memory
+  from integers through pointers (types read so must be `Copy`: rustc
+  rejects moving out of a raw pointer, which Bluing's missing borrow
+  checker lets by). Every behavior a commit lowers gets run cases, traps
   included (a failing assertion traps in both).
 - `tests/lower.rs` pins `Unsupported` messages and sweeps every function
   collected from `bluing-mir`'s test programs (lowered or reported,

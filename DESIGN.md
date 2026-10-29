@@ -1369,7 +1369,9 @@ In parts, each complete for what it covers:
            call): a function called from the host takes and gives
            integers, `bool`s, `char`s or `()`, since rustc's Rust ABI on
            wasm32 returns a pair through a pointer where Bluing's returns
-           two values; programs reduce other values to those. rustc is
+           two values; programs reduce other values to those (from step
+           5.2, 128-bit integers and tuples of scalars are also given,
+           each part by a wrapper of its own). rustc is
            the `rustc` on the path, the fixture oracle's. Results compare
            as values of their types, after Bluing's are checked to be
            extended. `tests/lower.rs` checks what is reported and that
@@ -1423,8 +1425,9 @@ In parts, each complete for what it covers:
             A function cannot return a 128-bit integer before step 5:
             rustc's ABI returns one through a pointer, as Bluing's does;
             arguments are passed directly. Runs:
-            `tests/run/wide.blu`, whose functions give one half of a
-            result. The fixture found the evaluator computing `i128`'s
+            `tests/run/wide.blu`, whose functions gave one half of a
+            result until step 5.2 (they return 128-bit integers since).
+            The fixture found the evaluator computing `i128`'s
             bounds with overflowing shifts (signed arithmetic, the
             known-panics lint's values and MIR printing), fixed and
             tested (`tests/mir/wide_constants.blu`,
@@ -1511,12 +1514,32 @@ In parts, each complete for what it covers:
          function with a big frame that a frame not popped would
          overflow the stack. The front end does not take `&raw` yet;
          `&x as *const T` makes the same pointer.
-      2. **Arguments and results by pointer or cast**: the caller's
-         copy for an argument, the return pointer, small aggregates as
-         an integer; copies of values in memory (moved from 5.1 on
-         2026-10-28: these are the first values that live in memory, so
-         the first a copy can be tested on); the harness compares 128-bit integers and pairs
-         returned.
+      2. *(done)* **Arguments and results by pointer or cast**
+         (`lower/call.rs`, rustc's `codegen_call_terminator`,
+         `make_return_dest` and `codegen_argument`): a result passed by
+         pointer is written to the destination's place, or to a slot of
+         the frame an operand destination is loaded from; in the callee
+         `_0` is the return pointer's place. An argument passed by pointer
+         is a moved place's address, or a copy's in a slot; in the callee
+         its place is the pointer. A value of at most 4 bytes in memory
+         passed as an integer (`PassMode::Cast`) is its bytes, loaded and
+         stored by parts so that none past it is touched
+         (`place.rs`). Copies of values in memory are `memory.copy`
+         (moved from 5.1 on 2026-10-28: these are the first values that
+         live in memory). The frame (`frame.rs`) now grows as calls need
+         slots, and its prologue and epilogues are placed once the body
+         is lowered. MIR building moves a temporary into every argument
+         and Bluing runs none of rustc's optimizations that make one a
+         `copy`, so the copy of a place passed by pointer, which rustc's
+         code makes for `copy` operands and constants alike, is first
+         reached by constants in memory (5.4), whose runs test it. Runs:
+         `tests/run/by_pointer.blu`; values in memory are read from
+         integers through pointers until 5.3 builds aggregates; one case
+         puts a value passed as an integer last in a frame, so that a
+         byte written past it would change the caller's frame. The
+         harness compares 128-bit integers and tuples of scalars
+         returned, each part through a wrapper of its own in both
+         modules; `wide*.blu` return 128-bit integers.
       3. **Aggregates**: structs, tuples, arrays (and `[x; N]`) and
          enums built into places or operands; tags written and read
          directly or in niches, as rustc's `codegen_set_discr` and

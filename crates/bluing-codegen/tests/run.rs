@@ -1,18 +1,20 @@
 //! Runs functions as Bluing and rustc compile them, and compares what they
 //! give. Each program in `tests/run` has lines `// run: f(1, true)`
 //! naming an exported function and its arguments (literals of its
-//! parameters' types). Bluing's module exports the function by its path;
+//! parameters' types, integers in decimal or `0x` hexadecimal). Bluing's module exports the function by its path;
 //! rustc compiles the same file as a `cdylib` for wasm32 with a generated
 //! `#[no_mangle]` wrapper that calls it. Both run on `wasmi`, and the
 //! results (or traps) must agree.
 //!
-//! The two modules' ABIs agree only for scalars (rustc returns a pair
-//! through a pointer, Bluing as two results), so a function called from
-//! here takes and gives integers, floats, `bool`s, `char`s or `()`; a
-//! program reduces anything else to those itself. A float argument is
-//! anything `str::parse` reads (`inf` and `NaN` among them); float results
-//! compare by their bits, but NaNs, whose sign and payload Rust leaves
-//! unspecified, are all alike.
+//! The two modules' ABIs agree only for scalars (rustc returns a pair or
+//! a 128-bit integer through a pointer, Bluing a pair as two results), so
+//! a function called from here takes integers, floats, `bool`s, `char`s
+//! or `()`, and gives one of those, a 128-bit integer, or a tuple of
+//! scalars. Each part of a 128-bit integer (its halves) or a tuple (its
+//! fields) is given by a wrapper of its own, added to the program for
+//! both compilers. A float argument is anything `str::parse` reads (`inf`
+//! and `NaN` among them); float results compare by their bits, but NaNs,
+//! whose sign and payload Rust leaves unspecified, are all alike.
 
 mod support;
 
@@ -65,18 +67,14 @@ fn functions_run_as_rustcs() {
         let text = fs::read_to_string(&program).expect("read the program");
         let runs = runs_of(&text);
         assert!(!runs.is_empty(), "{name} names functions to run");
-        let (bluing, signatures) = compile_with_bluing(&text);
-        let rustc = compile_with_rustc(&name, &text, &runs, &signatures);
+        let signatures = signatures_of(&text);
+        let (bluing_wrappers, rustc_wrappers) = wrappers(&name, &runs, &signatures);
+        let bluing = compile_with_bluing(&format!("{text}{bluing_wrappers}"));
+        let rustc = compile_with_rustc(&name, &format!("{text}{rustc_wrappers}"));
         for run in &runs {
             let signature = &signatures[&run.path];
-            let ours = call(&bluing, &run.path, &run.args, signature, true);
-            let theirs = call(
-                &rustc,
-                &wrapper_name(&run.path),
-                &run.args,
-                signature,
-                false,
-            );
+            let ours = run_on(&bluing, run, signature, true);
+            let theirs = run_on(&rustc, run, signature, false);
             if ours != theirs {
                 failures.push(format!(
                     "{name}: {}({}): Bluing gives {ours}, rustc {theirs}",
@@ -107,9 +105,80 @@ fn runs_of(text: &str) -> Vec<Run> {
         .collect()
 }
 
-/// Bluing's module of the program, and the signatures of the functions it
-/// exports.
-fn compile_with_bluing(text: &str) -> (Vec<u8>, BTreeMap<String, Signature>) {
+/// A part of a result given by a wrapper of its own: the wrapper's name's
+/// suffix, the part's type, and its expression, of the call (`{}`).
+struct Part {
+    suffix: String,
+    ty: String,
+    expr: String,
+}
+
+/// The parts of a result of type `ty` given by wrappers of their own, or
+/// `None` for a scalar, given whole.
+fn parts_of(ty: &str) -> Option<Vec<Part>> {
+    let part = |suffix: &str, ty: &str, expr: &str| Part {
+        suffix: suffix.to_owned(),
+        ty: ty.to_owned(),
+        expr: expr.to_owned(),
+    };
+    match ty {
+        "u128" | "i128" => Some(vec![
+            part("lo", "u64", "{} as u64"),
+            part("hi", "u64", "({} >> 64) as u64"),
+        ]),
+        "()" => None,
+        _ => {
+            let fields = ty.strip_prefix('(')?.strip_suffix(')')?;
+            let fields = (fields.split(',').map(str::trim)).filter(|field| !field.is_empty());
+            let parts = (fields.enumerate())
+                .map(|(index, field)| {
+                    assert!(
+                        parts_of(field).is_none(),
+                        "a tuple result's fields are scalars"
+                    );
+                    part(&index.to_string(), field, &format!("{{}}.{index}"))
+                })
+                .collect();
+            Some(parts)
+        }
+    }
+}
+
+/// The signatures of the functions the program exports that take scalars
+/// and give a scalar, a 128-bit integer or a tuple of scalars.
+fn signatures_of(text: &str) -> BTreeMap<String, Signature> {
+    support::with_evaluator(text, |ev, _, script| {
+        let reachability = Reachability::compute(ev, script);
+        ev.q.build_other_crates();
+        let mono = collect(ev, &[(script, &reachability)]);
+        assert!(mono.diagnostics.is_empty(), "{:?}", mono.diagnostics);
+        let mut signatures = BTreeMap::new();
+        for (name, instance) in exported_functions(ev, &mono, script, &reachability) {
+            let InstanceDef::Item(callable) = instance.def else {
+                unreachable!("exports are functions")
+            };
+            let abi = fn_abi_of_instance(ev, instance).expect("the ABI lays out");
+            let scalar =
+                |mode: PassMode| matches!(mode, PassMode::Direct { .. } | PassMode::Ignore);
+            let (inputs, output) = ev.env.callable_sig(ev.cx, ev.q, callable, instance.substs);
+            let result = ev.cx.display(output, None);
+            if !abi.args.iter().all(|arg| scalar(arg.mode))
+                || !(scalar(abi.ret.mode) || parts_of(&result).is_some())
+            {
+                continue;
+            }
+            let signature = Signature {
+                params: inputs.iter().map(|&ty| ev.cx.display(ty, None)).collect(),
+                result,
+            };
+            signatures.insert(name, signature);
+        }
+        signatures
+    })
+}
+
+/// Bluing's module of the program.
+fn compile_with_bluing(text: &str) -> Vec<u8> {
     support::with_evaluator(text, |ev, _, script| {
         let reachability = Reachability::compute(ev, script);
         ev.q.build_other_crates();
@@ -117,27 +186,9 @@ fn compile_with_bluing(text: &str) -> (Vec<u8>, BTreeMap<String, Signature>) {
         assert!(mono.diagnostics.is_empty(), "{:?}", mono.diagnostics);
         let exports = exported_functions(ev, &mono, script, &reachability);
         let module = codegen_module(ev, &mono, &exports).expect("the program is lowered");
-        let mut signatures = BTreeMap::new();
-        for (name, instance) in &exports {
-            let InstanceDef::Item(callable) = instance.def else {
-                unreachable!("exports are functions")
-            };
-            let abi = fn_abi_of_instance(ev, *instance).expect("the ABI lays out");
-            let scalar =
-                |mode: PassMode| matches!(mode, PassMode::Direct { .. } | PassMode::Ignore);
-            if !abi.args.iter().all(|arg| scalar(arg.mode)) || !scalar(abi.ret.mode) {
-                continue;
-            }
-            let (inputs, output) = ev.env.callable_sig(ev.cx, ev.q, callable, instance.substs);
-            let signature = Signature {
-                params: inputs.iter().map(|&ty| ev.cx.display(ty, None)).collect(),
-                result: ev.cx.display(output, None),
-            };
-            signatures.insert(name.clone(), signature);
-        }
         let bytes = module.encode();
         wasmparser::validate(&bytes).expect("Bluing's module is valid");
-        (bytes, signatures)
+        bytes
     })
 }
 
@@ -145,15 +196,20 @@ fn wrapper_name(path: &str) -> String {
     format!("__run_{}", path.replace("::", "__"))
 }
 
-/// rustc's module of the program, with a wrapper exporting each function
-/// to run.
-fn compile_with_rustc(
+fn part_name(path: &str, part: &Part) -> String {
+    format!("{}__{}", wrapper_name(path), part.suffix)
+}
+
+/// The wrappers to add to the program for Bluing (one per part of a
+/// result given in parts) and for rustc (those, and one per function
+/// whose result is given whole).
+fn wrappers(
     name: &str,
-    text: &str,
     runs: &[Run],
     signatures: &BTreeMap<String, Signature>,
-) -> Vec<u8> {
-    let mut source = text.to_owned();
+) -> (String, String) {
+    let mut bluing = String::new();
+    let mut rustc = String::new();
     let mut wrapped = Vec::new();
     for run in runs {
         if wrapped.contains(&run.path) {
@@ -162,25 +218,44 @@ fn compile_with_rustc(
         wrapped.push(run.path.clone());
         let signature = (signatures.get(&run.path)).unwrap_or_else(|| {
             panic!(
-                "{name}: `{}` is exported and takes and gives scalars",
+                "{name}: `{}` is exported, takes scalars and gives a scalar, \
+                 a 128-bit integer or a tuple of scalars",
                 run.path
             )
         });
         let params: Vec<String> = (signature.params.iter().enumerate())
             .map(|(index, ty)| format!("a{index}: {ty}"))
             .collect();
+        let params = params.join(", ");
         let args: Vec<String> = (0..signature.params.len())
             .map(|index| format!("a{index}"))
             .collect();
-        source.push_str(&format!(
-            "\n#[unsafe(no_mangle)]\npub fn {}({}) -> {} {{ {}({}) }}\n",
-            wrapper_name(&run.path),
-            params.join(", "),
-            signature.result,
-            run.path,
-            args.join(", "),
-        ));
+        let call = format!("{}({})", run.path, args.join(", "));
+        match parts_of(&signature.result) {
+            None => rustc.push_str(&format!(
+                "\n#[unsafe(no_mangle)]\npub fn {}({params}) -> {} {{ {call} }}\n",
+                wrapper_name(&run.path),
+                signature.result,
+            )),
+            Some(parts) => {
+                for part in parts {
+                    let wrapper = format!(
+                        "pub fn {}({params}) -> {} {{ {} }}\n",
+                        part_name(&run.path, &part),
+                        part.ty,
+                        part.expr.replace("{}", &call),
+                    );
+                    bluing.push_str(&format!("\n{wrapper}"));
+                    rustc.push_str(&format!("\n#[unsafe(no_mangle)]\n{wrapper}"));
+                }
+            }
+        }
     }
+    (bluing, rustc)
+}
+
+/// rustc's module of the program, wrappers included.
+fn compile_with_rustc(name: &str, source: &str) -> Vec<u8> {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("run");
     fs::create_dir_all(&dir).expect("create the directory");
     let source_path = dir.join(format!("{name}.rs"));
@@ -202,17 +277,61 @@ fn compile_with_rustc(
     fs::read(&output_path).expect("read rustc's module")
 }
 
-/// Calls `export` of `module` with `args`, giving its result as Rust
-/// writes it, or the trap. A result narrower than its wasm value must be
-/// extended as its type's signedness says if `extended` (Bluing keeps
-/// them so); rustc gives no such promise.
+/// What `run` gives on `module` (Bluing's if `bluing`): its result as
+/// Rust writes it, or the trap.
+fn run_on(module: &[u8], run: &Run, signature: &Signature, bluing: bool) -> String {
+    let Some(parts) = parts_of(&signature.result) else {
+        let export = if bluing {
+            run.path.clone()
+        } else {
+            wrapper_name(&run.path)
+        };
+        return match call(module, &export, &run.args, &signature.params) {
+            Ok(outputs) => result_of(&outputs, &signature.result, bluing),
+            Err(trap) => trap,
+        };
+    };
+    let mut values = Vec::new();
+    for part in &parts {
+        let export = part_name(&run.path, part);
+        match call(module, &export, &run.args, &signature.params) {
+            Ok(outputs) => values.push((outputs, part)),
+            Err(trap) => return trap,
+        }
+    }
+    match signature.result.as_str() {
+        "u128" | "i128" => {
+            let [(lo, _), (hi, _)] = &values[..] else {
+                unreachable!("two halves")
+            };
+            let half = |outputs: &[Val]| match outputs {
+                [Val::I64(half)] => *half as u64,
+                _ => panic!("a half is a `u64`"),
+            };
+            let value = u128::from(half(hi)) << 64 | u128::from(half(lo));
+            if signature.result == "i128" {
+                (value as i128).to_string()
+            } else {
+                value.to_string()
+            }
+        }
+        _ => {
+            let fields: Vec<String> = (values.iter())
+                .map(|(outputs, part)| result_of(outputs, &part.ty, bluing))
+                .collect();
+            format!("({})", fields.join(", "))
+        }
+    }
+}
+
+/// Calls `export` of `module` with `args`, of types `params`, giving its
+/// wasm results, or the trap.
 fn call(
     module: &[u8],
     export: &str,
     args: &[String],
-    signature: &Signature,
-    extended: bool,
-) -> String {
+    params: &[String],
+) -> Result<Vec<Val>, String> {
     // Fuel bounds a run, so that code that loops forever fails the test.
     let mut config = Config::default();
     config.consume_fuel(true);
@@ -225,18 +344,18 @@ fn call(
         .expect("the module instantiates");
     let func =
         (instance.get_func(&store, export)).unwrap_or_else(|| panic!("`{export}` is exported"));
-    assert_eq!(args.len(), signature.params.len(), "`{export}`'s arguments");
-    let inputs: Vec<Val> = (args.iter().zip(&signature.params))
+    assert_eq!(args.len(), params.len(), "`{export}`'s arguments");
+    let inputs: Vec<Val> = (args.iter().zip(params))
         .flat_map(|(arg, ty)| arg_vals(arg, ty))
         .collect();
     let mut outputs = vec![Val::I32(0); func.ty(&store).results().len()];
     match func.call(&mut store, &inputs, &mut outputs) {
-        Ok(()) => result_of(&outputs, &signature.result, extended),
+        Ok(()) => Ok(outputs),
         Err(error) => match error.as_trap_code() {
             // Running out is no result to compare: the run is too long, or
             // never ends.
             Some(TrapCode::OutOfFuel) => panic!("`{export}` runs out of fuel"),
-            Some(code) => format!("a trap ({code})"),
+            Some(code) => Err(format!("a trap ({code})")),
             None => panic!("`{export}` fails: {error}"),
         },
     }
@@ -260,12 +379,14 @@ fn arg_vals(arg: &str, ty: &str) -> Vec<Val> {
         "f64" => vec![Val::F64(F64::from(arg.parse::<f64>().expect("an f64")))],
         _ => {
             let digits = arg.replace('_', "");
+            let magnitude = |digits: &str| match digits.strip_prefix("0x") {
+                Some(hex) => u128::from_str_radix(hex, 16).expect("a hexadecimal integer"),
+                None => digits.parse::<u128>().expect("an integer"),
+            };
             let value: i128 = match digits.strip_prefix('-') {
                 // `i128::MIN`'s digits negate only wrapping.
-                Some(digits) => {
-                    0i128.wrapping_sub(digits.parse::<u128>().expect("an integer") as i128)
-                }
-                None => digits.parse::<u128>().expect("an integer") as i128,
+                Some(digits) => 0i128.wrapping_sub(magnitude(digits) as i128),
+                None => magnitude(&digits) as i128,
             };
             match ty {
                 "u128" | "i128" => vec![Val::I64(value as i64), Val::I64((value >> 64) as i64)],
@@ -279,7 +400,9 @@ fn arg_vals(arg: &str, ty: &str) -> Vec<Val> {
     }
 }
 
-/// The value of type `ty` that `outputs` are.
+/// The value of type `ty` that `outputs` are. A result narrower than its
+/// wasm value must be extended as its type's signedness says if
+/// `extended` (Bluing keeps them so); rustc gives no such promise.
 fn result_of(outputs: &[Val], ty: &str, extended: bool) -> String {
     match (ty, outputs.first()) {
         ("f32", Some(Val::F32(value))) => return float_result(f64::from(f32::from(*value))),
