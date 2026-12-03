@@ -71,3 +71,5 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 cargo build -p bluing --target wasm32-unknown-unknown --locked
 ```
+
+These are the whole of CI (`.github/workflows/ci.yml`, on every push to `main` and on pull requests; under a minute). Work usually goes straight to `main`, with no PR, so run them on the final head before pushing. There's nothing to batch and no release-only checks.
