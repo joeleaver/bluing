@@ -72,4 +72,11 @@ cargo test --locked
 cargo build -p bluing --target wasm32-unknown-unknown --locked
 ```
 
-These are the whole of CI (`.github/workflows/ci.yml`, on every push to `main` and on pull requests; under a minute). Work usually goes straight to `main`, with no PR, so run them on the final head before pushing. There's nothing to batch and no release-only checks.
+CI (`.github/workflows/ci.yml`, on every push to `main` and on pull requests; under a minute) runs these plus one more step: each `examples/*.blu` must pass `bluing-cli check` and compile with `rustc --edition 2024`. Run that too when you touch the examples or the checker:
+
+```bash
+for f in examples/*.blu; do cargo run -q -p bluing-cli -- check "$f" && rustc --edition 2024 --crate-type bin -o /tmp/example "$f"; done
+```
+
+Work mostly goes straight to `main`, with no PR, so run all of this on the final head before pushing. CI uses the latest stable Rust, so a new stable release can turn an oracle test red with no change of ours. There's nothing to batch and there are no release-only checks.
+
