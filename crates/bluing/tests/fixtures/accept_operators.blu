@@ -1,0 +1,137 @@
+// bluing: ok
+// rustc: ok
+// Operators through the traits of `std::ops` and `std::cmp`: script types
+// implementing them, generic code bounded by them, and the standard
+// library's impls for primitives, references, tuples, arrays and `Option`.
+use std::cmp::Ordering;
+use std::ops::{Add, AddAssign, Deref, DerefMut, Index, IndexMut, Mul, Neg, Not, Sub};
+
+#[derive(Clone, Copy)]
+pub struct V(pub i32, pub i32);
+
+impl Add for V {
+    type Output = V;
+    fn add(self, rhs: V) -> V {
+        V(self.0 + rhs.0, self.1 + rhs.1)
+    }
+}
+
+impl Sub for V {
+    type Output = V;
+    fn sub(self, rhs: V) -> V {
+        V(self.0 - rhs.0, self.1 - rhs.1)
+    }
+}
+
+impl Mul<i32> for V {
+    type Output = V;
+    fn mul(self, k: i32) -> V {
+        V(self.0 * k, self.1 * k)
+    }
+}
+
+impl Neg for V {
+    type Output = V;
+    fn neg(self) -> V {
+        V(-self.0, -self.1)
+    }
+}
+
+impl AddAssign for V {
+    fn add_assign(&mut self, rhs: V) {
+        self.0 += rhs.0;
+        self.1 += rhs.1;
+    }
+}
+
+impl PartialEq for V {
+    fn eq(&self, other: &V) -> bool {
+        self.0 == other.0 && self.1 == other.1
+    }
+}
+
+pub struct Flag(pub bool);
+
+impl Not for Flag {
+    type Output = bool;
+    fn not(self) -> bool {
+        !self.0
+    }
+}
+
+pub struct Grid {
+    pub cells: [u8; 4],
+}
+
+impl Index<usize> for Grid {
+    type Output = u8;
+    fn index(&self, i: usize) -> &u8 {
+        &self.cells[i]
+    }
+}
+
+impl IndexMut<usize> for Grid {
+    fn index_mut(&mut self, i: usize) -> &mut u8 {
+        &mut self.cells[i]
+    }
+}
+
+pub struct Wrapper {
+    pub inner: V,
+}
+
+impl Deref for Wrapper {
+    type Target = V;
+    fn deref(&self) -> &V {
+        &self.inner
+    }
+}
+
+impl DerefMut for Wrapper {
+    fn deref_mut(&mut self) -> &mut V {
+        &mut self.inner
+    }
+}
+
+impl V {
+    pub fn sum(&self) -> i32 {
+        self.0 + self.1
+    }
+}
+
+pub fn generic_sum<T: Add<Output = T>>(a: T, b: T) -> T {
+    a + b
+}
+
+pub fn largest<T: PartialOrd + Copy>(a: T, b: T) -> T {
+    if a > b { a } else { b }
+}
+
+pub fn script_types(mut grid: Grid, mut w: Wrapper) -> bool {
+    let a = V(1, 2);
+    let mut b = a + V(3, 4) - V(1, 1);
+    b += a;
+    let c = -(b * 2);
+    let same = a == V(1, 2) && a != c;
+    grid[0] = grid[1] + 1;
+    let first = grid[0];
+    let through_deref = w.sum() + w.0 + (*w).1;
+    *w = V(0, 0);
+    w.0 = 5;
+    let v = generic_sum(V(1, 1), a);
+    let _ = (first, through_deref, v);
+    same && !Flag(false)
+}
+
+pub fn std_impls(x: &i32, y: i32, f: f64) -> bool {
+    let sum = x + y + &y + *x;
+    let refs = &sum == &3 && x < &y;
+    let tuples = (1, 'a') < (1, 'b') && (true, 2u8) == (true, 2u8);
+    let arrays = [1u8, 2] == [1, 2] && [1u8, 2] < [1, 3];
+    let options = Some(1) < Some(2) && None < Some(0u8) && Some(3) == Some(3);
+    let order = 3.cmp(&4) == Ordering::Less && Ordering::Less.reverse().is_gt();
+    let picked = 3.max(7) + 9.min(2) + 5.clamp(1, 4) + generic_sum(1, 2) + largest(4, 8);
+    let floats = largest(1.5, f) >= 1.5 && f.partial_cmp(&2.0) != None;
+    let shifted = (1u64 << 3u8) + (2u64 >> y);
+    refs && tuples && arrays && options && order && floats && picked > 0 && shifted > 0
+}

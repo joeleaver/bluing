@@ -1,0 +1,120 @@
+// bluing: ok
+// rustc: ok
+// options: allow-unsafe
+// Coercions: reborrows, `&mut` to `&`, deref coercions through references
+// and `Deref` impls, unsizing of arrays and struct tails, references to raw
+// pointers, `*mut` to `*const`, function items to function pointers, safe
+// function pointers to `unsafe` ones, and common types of branches.
+use std::ops::{Deref, DerefMut};
+pub fn reborrow(x: &mut u8) -> &u8 {
+    x
+}
+pub fn reborrow_mut(x: &mut u8) -> &mut u8 {
+    x
+}
+pub fn through_references<'a>(x: &'a &'a &'a u8) -> &'a u8 {
+    x
+}
+pub struct Boxed(u8);
+impl Deref for Boxed {
+    type Target = u8;
+    fn deref(&self) -> &u8 {
+        &self.0
+    }
+}
+impl DerefMut for Boxed {
+    fn deref_mut(&mut self) -> &mut u8 {
+        &mut self.0
+    }
+}
+pub fn through_deref(b: &Boxed) -> &u8 {
+    b
+}
+pub fn through_deref_mut(b: &mut Boxed) -> &mut u8 {
+    b
+}
+pub fn takes_slice(_: &[u8]) {}
+pub fn unsizing(a: &[u8; 3], m: &mut [u8; 2]) {
+    takes_slice(a);
+    takes_slice(m);
+    let _: &[u8] = &[1, 2, 3];
+    let _: &mut [u8] = m;
+    let _: &[u8] = &[];
+    let _: *const [u8] = a;
+    // A block's value is borrowed, then unsized.
+    let _: &[u8] = &{ *a };
+}
+pub static EMPTY: &[u8] = &[];
+pub struct Tail<T: ?Sized> {
+    pub len: usize,
+    pub data: T,
+}
+pub struct Later<T: ?Sized, U> {
+    pub first: U,
+    pub last: T,
+}
+pub fn struct_tails(t: &Tail<[u8; 3]>, l: &Later<[u8; 2], u8>) {
+    let _: &Tail<[u8]> = t;
+    let _: &Later<[u8], u8> = l;
+    let _: &Tail<Tail<[u8]>> = &Tail {
+        len: 1,
+        data: Tail { len: 2, data: [1] },
+    };
+}
+pub fn raw_pointers(r: &u8, m: &mut u8, p: *mut u8) {
+    let _: *const u8 = r;
+    let _: *mut u8 = m;
+    let _: *const u8 = m;
+    let _: *const u8 = p;
+}
+fn add(a: u8, b: u8) -> u8 {
+    a ^ b
+}
+fn sub(a: u8, b: u8) -> u8 {
+    a & b
+}
+unsafe fn risky(a: u8, _: u8) -> u8 {
+    a
+}
+pub fn generic<T>(x: T) -> T {
+    x
+}
+pub fn function_pointers(c: bool) {
+    let f: fn(u8, u8) -> u8 = add;
+    let _: unsafe fn(u8, u8) -> u8 = f;
+    let _: unsafe fn(u8, u8) -> u8 = add;
+    let _: fn(u8) -> u8 = generic;
+    let _: fn(u8) -> Boxed = Boxed;
+    let g = if c { add } else { sub };
+    let _: fn(u8, u8) -> u8 = g;
+    let h = if c { add } else { risky };
+    let _: unsafe fn(u8, u8) -> u8 = h;
+    let _ = [add, sub, f];
+}
+pub fn common_types(c: bool, x: &mut u8, y: &u8, a: &[u8; 2], s: &[u8]) -> u8 {
+    let r = if c { x } else { y };
+    let _ = if c { a } else { s };
+    let _ = [a, s];
+    let _ = match c {
+        true => s,
+        false => a,
+    };
+    *r
+}
+pub trait Sum {
+    fn sum(&self) -> u8;
+}
+impl Sum for [u8] {
+    fn sum(&self) -> u8 {
+        0
+    }
+}
+pub fn array_methods(a: [u8; 2], r: &[u8; 3]) -> u8 {
+    a.sum() + r.sum()
+}
+pub fn returns(b: &Boxed) -> &u8 {
+    if true {
+        return b;
+    }
+    &0
+}

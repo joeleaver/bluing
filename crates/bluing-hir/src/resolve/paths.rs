@@ -4,8 +4,9 @@
 use bluing_base::Code;
 
 use super::env::Lookup;
-use super::types::{LexScope, TypeResolver};
-use super::{Namespace, PathRes, Res};
+use super::types::{LexScope, TypeResolver, is_lone_name};
+use super::{Namespace, PathRes, Res, SelfTyOf};
+use crate::body::AnonConstKind;
 use crate::hir::{Fields, GenericParamKind, Path, PathKind, PathSegment};
 use crate::{DefId, GenericParamId, Name};
 
@@ -92,17 +93,19 @@ impl TypeResolver<'_, '_> {
                                 let message = format!("`{}` is private", segment.name);
                                 self.error(scope.file, segment.range, Code::Private, message);
                             }
+                            self.check_stability(scope, segment.range, binding.def.res());
                             binding.def.res()
                         }
                         Lookup::NotFound => {
-                            // A value position naming a type gets a clearer message.
-                            if ns == Namespace::Values
-                                && let Lookup::Found(binding) = self.env.lookup_in_module(
-                                    m,
-                                    &segment.name,
-                                    Namespace::Types,
-                                    true,
-                                )
+                            // A value position naming a type, or a type
+                            // position naming a value, gets a clearer message.
+                            let other = match ns {
+                                Namespace::Values => Namespace::Types,
+                                Namespace::Types => Namespace::Values,
+                            };
+                            if is_last
+                                && let Lookup::Found(binding) =
+                                    self.env.lookup_in_module(m, &segment.name, other, true)
                             {
                                 return self.check_kind(scope, path, binding.def.res(), expect);
                             }
@@ -150,6 +153,19 @@ impl TypeResolver<'_, '_> {
 
     /// Resolves the first segment of a plain path. Returns `None` after
     /// reporting an error.
+    /// Reports naming an unstable item ([`NameEnv::check_stability`]).
+    ///
+    /// [`NameEnv::check_stability`]: super::NameEnv::check_stability
+    fn check_stability(&mut self, scope: &LexScope<'_>, range: bluing_base::TextRange, res: Res) {
+        if let Res::Def(def) = res
+            && let Some(error) = self
+                .env
+                .check_stability(scope.module, scope.file, range, def)
+        {
+            self.diagnostics.push(error);
+        }
+    }
+
     fn first_segment(&mut self, scope: &LexScope<'_>, path: &Path, expect: Expect) -> Option<Res> {
         let segment = &path.segments[0];
         let single = path.segments.len() == 1;
@@ -161,15 +177,17 @@ impl TypeResolver<'_, '_> {
             Namespace::Types
         };
         match self.lexical(scope, &segment.name, ns) {
-            Lookup::Found(res) => Some(res),
+            Lookup::Found(res) => {
+                self.check_stability(scope, segment.range, res);
+                Some(self.in_anon_const(scope, segment, res))
+            }
             Lookup::NotFound => {
                 let fallback = match (single, expect, ns) {
-                    // A single name can also be a constant argument.
+                    // A single name can also be a constant argument: any
+                    // value, as rustc makes it an anonymous constant.
                     (true, Expect::GenericArg, _) => {
                         match self.lexical(scope, &segment.name, Namespace::Values) {
-                            Lookup::Found(
-                                res @ (Res::GenericParam(_) | Res::Def(DefId::Const(_))),
-                            ) => Some(res),
+                            Lookup::Found(res) => Some(self.in_anon_const(scope, segment, res)),
                             _ => None,
                         }
                     }
@@ -186,7 +204,7 @@ impl TypeResolver<'_, '_> {
                     _ => None,
                 };
                 if fallback.is_none() {
-                    self.not_found(scope, segment, ns);
+                    self.not_found_in(scope, path, segment, ns, expect);
                 }
                 fallback
             }
@@ -216,6 +234,70 @@ impl TypeResolver<'_, '_> {
             };
         }
         self.env.lookup_lexical(scope.module, name, ns, true, false)
+    }
+
+    /// `res`, unless the body of an anonymous constant may not name it:
+    /// one that is not a lone name may not use generic parameters (but a
+    /// repeat count may use type parameters), nor may a discriminant, as
+    /// rustc's constant ribs.
+    fn in_anon_const(&mut self, scope: &LexScope<'_>, segment: &PathSegment, res: Res) -> Res {
+        let Some(rules) = scope.anon_const else {
+            return res;
+        };
+        let types_allowed = rules.kind == AnonConstKind::RepeatCount;
+        let forbidden = match res {
+            _ if rules.trivial => false,
+            Res::GenericParam(id) => {
+                let (_, generics) = scope
+                    .generics
+                    .iter()
+                    .find(|(owner, _)| *owner == id.owner)
+                    .expect("a parameter found in scope is in scope");
+                match generics.params[id.index as usize].kind {
+                    GenericParamKind::Const { .. } => true,
+                    GenericParamKind::Type { .. } => !types_allowed,
+                    GenericParamKind::Lifetime { .. } => false,
+                }
+            }
+            Res::SelfTy(SelfTyOf::Trait(_)) => !types_allowed,
+            _ => false,
+        };
+        if !forbidden {
+            return res;
+        }
+        let message = match rules.kind {
+            AnonConstKind::Discriminant => {
+                "generic parameters may not be used in enum discriminant values"
+            }
+            AnonConstKind::ConstArg | AnonConstKind::RepeatCount => {
+                "generic parameters may not be used in const operations"
+            }
+        };
+        self.error(scope.file, segment.range, Code::NonConst, message);
+        Res::Error
+    }
+
+    /// Reports that `segment`, the first of `path`, names nothing; a lone
+    /// name of a constant argument that names a local variable around it
+    /// is E0435, as in rustc.
+    fn not_found_in(
+        &mut self,
+        scope: &LexScope<'_>,
+        path: &Path,
+        segment: &PathSegment,
+        ns: Namespace,
+        expect: Expect,
+    ) {
+        let local = self
+            .locals
+            .and_then(|locals| locals.get(&(scope.file, path.range)))
+            .is_some_and(|names| names.contains(&segment.name));
+        if expect == Expect::GenericArg && local {
+            let message = "attempt to use a non-constant value in a constant";
+            self.error(scope.file, segment.range, Code::NonConst, message);
+            return;
+        }
+        self.not_found(scope, segment, ns);
     }
 
     fn not_found(&mut self, scope: &LexScope<'_>, segment: &PathSegment, ns: Namespace) {
@@ -271,13 +353,8 @@ impl TypeResolver<'_, '_> {
                 self.error(scope.file, path.range, Code::WrongKind, "expected a trait");
                 PathRes::full(Res::Error)
             }
-            Expect::Struct => {
-                let message =
-                    "struct literals and patterns through associated types are not supported yet";
-                self.error(scope.file, path.range, Code::NotYetSupported, message);
-                PathRes::full(Res::Error)
-            }
-            Expect::Type | Expect::GenericArg | Expect::Value => PathRes {
+            // `Self::Variant { .. }`: type checking finds the variant.
+            Expect::Type | Expect::GenericArg | Expect::Value | Expect::Struct => PathRes {
                 base,
                 unresolved_segments: remaining,
             },
@@ -313,16 +390,13 @@ impl TypeResolver<'_, '_> {
                         | DefId::Trait(_)
                 )
             ),
-            Expect::GenericArg => !matches!(
-                res,
-                Res::Def(
-                    DefId::Module(_)
-                        | DefId::Variant(_)
-                        | DefId::Fn(_)
-                        | DefId::Static(_)
-                        | DefId::Trait(_)
-                )
-            ),
+            // A value only as a lone name, which is then a constant argument
+            // (rustc's `is_potential_trivial_const_arg`).
+            Expect::GenericArg => match res {
+                Res::Def(DefId::Module(_) | DefId::Trait(_)) => false,
+                Res::Def(def) if def.is_value() => is_lone_name(path),
+                _ => true,
+            },
             Expect::Value => match res {
                 Res::Def(DefId::Fn(_) | DefId::Const(_) | DefId::Static(_)) => true,
                 // Found in the value namespace: a tuple or unit constructor.

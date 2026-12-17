@@ -1,0 +1,164 @@
+// bluing: ok
+// rustc: ok
+// `match`, `if let`, `while let`, `let ... else` and let chains, with the
+// exhaustiveness rules: integer ranges, `usize`, slices, and empty types.
+pub enum Light {
+    Red,
+    Yellow,
+    Green,
+}
+pub enum Void {}
+pub enum Wrapped {
+    Value(u8),
+    Never(Void),
+}
+pub struct Holder {
+    pub void: Void,
+}
+pub type Alias = Light;
+
+impl Light {
+    pub fn next(self) -> Light {
+        match self {
+            Self::Red => Self::Green,
+            Light::Yellow => Alias::Red,
+            Alias::Green => Light::Yellow,
+        }
+    }
+
+    pub fn is_red(&self) -> bool {
+        if let Self::Red = self { true } else { false }
+    }
+}
+
+pub fn values(light: Light) -> u8 {
+    let n = match light {
+        Light::Red => 1,
+        Light::Yellow | Light::Green => 2,
+    };
+    let m: u8 = match n {
+        0 => return 0,
+        1..=9 => n,
+        _ => 10,
+    };
+    m
+}
+
+pub fn guards(x: (u8, bool)) -> u8 {
+    match x {
+        (n, true) if n > 5 => n,
+        (n, _) if let 0 = n => 1,
+        (n, flag) if n == 2 && flag => 2,
+        _ => 0,
+    }
+}
+
+pub fn chains(a: Light, b: (u8, u8), c: bool) -> u8 {
+    if let Light::Red = a && let (x, 1) = b && c {
+        return x;
+    }
+    if c && let (1..=4, y) = b {
+        y
+    } else if let Light::Green = a {
+        3
+    } else {
+        4
+    }
+}
+
+pub fn loops(mut n: u8, pair: (u8, u8)) -> u8 {
+    while let 1..=100 = n {
+        n -= 1;
+    }
+    while let (x, 0) = pair && x > n {
+        n += 1;
+    }
+    n
+}
+
+pub fn let_else(x: Light, y: u8) -> u8 {
+    let Light::Red = x else { return 0 };
+    let 1..=9 = y else {
+        loop {}
+    };
+    let (a, 1) = (y, y) else { return 1 };
+    a
+}
+
+pub fn integers(x: u8, i: i8, u: usize, s: isize, c: char, b: (bool, bool)) -> u8 {
+    let a = match x {
+        0..=127 => 1,
+        128..=255 => 2,
+    };
+    let d = match i {
+        -128..=-1 => 1,
+        0 => 2,
+        1..=127 => 3,
+    };
+    let e = match u {
+        0 => 1,
+        1.. => 2,
+    };
+    let f = match s {
+        ..0 => 1,
+        0.. => 2,
+    };
+    let g = match c {
+        '\0'..='\u{D7FF}' => 1,
+        '\u{E000}'..='\u{10FFFF}' => 2,
+    };
+    let h = match b {
+        (true, _) => 1,
+        (false, true) => 2,
+        (false, false) => 3,
+    };
+    a + d + e + f + g + h
+}
+
+pub fn slices(s: &[bool], a: [u8; 2]) -> u8 {
+    let x = match s {
+        [] | [_] => 1,
+        [true, ..] | [false, ..] => 2,
+    };
+    let y = match a {
+        [0, _] => 1,
+        [_, 0] => 2,
+        [1..=255, 1..=255] => 3,
+    };
+    x + y
+}
+
+pub fn empty(v: Void) -> u8 {
+    match v {}
+}
+
+pub fn empty_behind_reference(v: &Void) -> u8 {
+    match *v {}
+}
+
+pub fn empty_variants(w: Wrapped) -> u8 {
+    let Wrapped::Value(n) = w;
+    match w {
+        Wrapped::Value(m) => n + m,
+    }
+}
+
+pub enum MaybeHolder {
+    Nothing,
+    Holding(Holder),
+}
+
+pub fn empty_struct(h: MaybeHolder) {
+    let MaybeHolder::Nothing = h;
+}
+
+pub fn empty_tuple(t: (u8, Void)) -> u8 {
+    match t {}
+}
+
+pub fn diverging(x: u8) -> u8 {
+    let y: u8 = match x {
+        _ => return 1,
+    };
+    y
+}

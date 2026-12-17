@@ -1,0 +1,67 @@
+// bluing: type-mismatch, type-mismatch, pattern, type-mismatch, type-mismatch, type-mismatch, non-exhaustive, pattern, warning(lint)
+// rustc: error
+// Matches are checked on THIR, which is built only for bodies that type
+// checked without errors, as rustc's `check_match`: a body with a type
+// error gets no exhaustiveness errors, no empty range errors (E0030) and
+// no `bindings_with_variant_name` lint, but a range pattern of a type
+// without an order (E0029) is a type checking error and still reported.
+#[derive(Clone, Copy)]
+pub enum E {
+    A,
+    B,
+}
+
+pub fn non_exhaustive(x: u8) {
+    let _y: u8 = "a";
+    match x {
+        0 => {}
+    }
+}
+
+pub fn not_numeric(x: bool) {
+    let _y: u8 = "a";
+    match x {
+        false..=true => {}
+    }
+}
+
+pub fn empty_range(x: u8) {
+    let _y: u8 = "a";
+    match x {
+        5..=1 => {}
+        _ => {}
+    }
+}
+
+pub fn refutable(x: Option<u8>) {
+    let _y: u8 = "a";
+    let Some(_z) = x;
+}
+
+pub fn variant_name(x: E) {
+    let _y: u8 = "a";
+    match x {
+        A => {}
+    }
+}
+
+// Without type errors, each is reported.
+pub fn checked(x: u8) {
+    match x {
+        0 => {}
+    }
+}
+
+pub fn checked_range(x: u8) {
+    match x {
+        5..=1 => {}
+        _ => {}
+    }
+}
+
+#[warn(bindings_with_variant_name)]
+pub fn checked_name(x: E) -> u8 {
+    match x {
+        A => 1,
+    }
+}

@@ -1,0 +1,8 @@
+// Values of a type parameter dropped on every way out, with cleanup paths.
+// mir: f
+pub fn id<T>(t: T) -> T { t }
+pub fn f<T>(a: T, b: T, c: bool) -> T {
+    let x = id(a);
+    if c { return b; }
+    x
+}

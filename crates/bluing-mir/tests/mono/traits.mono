@@ -1,0 +1,13 @@
+MONO_ITEM fn <K as std::clone::Clone>::clone
+MONO_ITEM fn <S as Tr>::provided
+MONO_ITEM fn <S as Tr>::req
+MONO_ITEM fn <impl std::clone::Clone for m::W<u8>>::clone
+MONO_ITEM fn <m::W<u16> as Tr>::provided
+MONO_ITEM fn <m::W<u16> as Tr>::req
+MONO_ITEM fn clones
+MONO_ITEM fn g::<S>
+MONO_ITEM fn g::<m::W<u16>>
+MONO_ITEM fn m::E::V
+MONO_ITEM fn m::W::<u16>::get::<&i64>
+MONO_ITEM fn m::W::<u8>
+MONO_ITEM fn uses

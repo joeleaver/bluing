@@ -1,0 +1,16 @@
+// Calls of one method from several places, through an impl with a
+// lifetime: one instance, its lifetimes erased (region variables from
+// type checking and from resolving the impl are not part of it).
+pub trait Make {
+    fn make(self) -> u32;
+}
+
+impl<'a> Make for &'a str {
+    fn make(self) -> u32 {
+        7
+    }
+}
+
+pub fn twice(a: &str, b: &str) -> u32 {
+    a.make() + b.make()
+}

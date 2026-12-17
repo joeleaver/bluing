@@ -1,0 +1,27 @@
+// mir: P-{constructor#0}, G-{constructor#0}, E-A-{constructor#0}, E-C-{constructor#0}, Unit-{constructor#0}, empty
+// Constructors called as functions: rustc's `build_adt_ctor`. A struct
+// without fields prints as its name.
+pub struct P(pub u32, pub u8);
+pub struct G<T>(pub T, pub u16);
+pub struct Unit();
+pub enum E<T> {
+    A(u32),
+    B,
+    C(T, bool),
+}
+
+pub fn made() -> u32 {
+    let p: fn(u32, u8) -> P = P;
+    let g: fn(u64, u16) -> G<u64> = G;
+    let a: fn(u32) -> E<i8> = E::A;
+    let c: fn(i8, bool) -> E<i8> = E::C;
+    let u: fn() -> Unit = Unit;
+    let _ = (g, a, c, u);
+    p(1, 2).0
+}
+
+pub struct Empty {}
+
+pub fn empty() -> Empty {
+    Empty {}
+}

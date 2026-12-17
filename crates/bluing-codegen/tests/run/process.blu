@@ -1,0 +1,33 @@
+// `std::process::exit` ends the run with its status (WASI's `proc_exit`,
+// which the module imports), directly or through a function pointer, and
+// `std::process::abort` traps, as on every wasm target.
+// run: exit_unless(0)
+// run: exit_unless(3)
+// run: exit_unless(-1)
+// run: exit_unless(256)
+// run: through_pointer(false, 9)
+// run: through_pointer(true, 9)
+// run: aborts(false)
+// run: aborts(true)
+
+pub fn exit_unless(code: i32) -> i32 {
+    if code != 0 {
+        std::process::exit(code);
+    }
+    41 + 1
+}
+
+pub fn through_pointer(exit: bool, code: i32) -> i32 {
+    let f: fn(i32) -> ! = std::process::exit;
+    if exit {
+        f(code);
+    }
+    code + 1
+}
+
+pub fn aborts(abort: bool) -> u8 {
+    if abort {
+        std::process::abort();
+    }
+    1
+}

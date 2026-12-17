@@ -1,0 +1,18 @@
+// bluing: trait-impl, trait-impl, trait-impl
+// rustc: error
+// An impl's method must have as many early-bound lifetimes as its
+// trait's (E0195): one early-bound on one side and late-bound on the other
+// is named, other mismatches point at the parameter list.
+pub trait Tr {
+    fn late<'a>(&self, x: &'a u8);
+    fn early<'a: 'a>(&self, x: &'a u8);
+    fn none(&self);
+}
+
+pub struct S;
+
+impl Tr for S {
+    fn late<'a: 'a>(&self, _: &'a u8) {}
+    fn early<'a>(&self, _: &'a u8) {}
+    fn none<'a: 'a>(&self) {}
+}

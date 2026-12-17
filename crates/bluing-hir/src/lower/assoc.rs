@@ -38,7 +38,7 @@ impl Collector<'_> {
             items: Vec::new(),
             is_unsafe: it.unsafe_token().is_some(),
         });
-        self.lang(ctx, it, Some(DefId::Trait(id)));
+        self.library_attrs(ctx, it, Some(DefId::Trait(id)));
         let items = self.assoc_items(
             ctx,
             it.assoc_item_list(),
@@ -84,10 +84,11 @@ impl Collector<'_> {
             generics,
             trait_ref,
             self_ty,
+            elided_in_trait_ref: 0,
             items: Vec::new(),
             is_unsafe: it.unsafe_token().is_some(),
         });
-        self.lang(ctx, it, None);
+        self.library_attrs(ctx, it, None);
         // Trait impl items take the trait's visibility. The parser reports a
         // qualifier on them itself, except in impls with attributes.
         let item_rule = if !is_trait_impl {
@@ -112,9 +113,11 @@ impl Collector<'_> {
         let mut items = Vec::new();
         for item in list.into_iter().flat_map(|list| list.assoc_items()) {
             let lowered = match &item {
-                ast::AssocItem::Fn(it) => self
-                    .function(ctx, it, container, vis_rule)
-                    .map(AssocItem::Fn),
+                ast::AssocItem::Fn(it) => {
+                    self.check_const_assoc_fn(ctx, it, container);
+                    self.function(ctx, it, container, vis_rule, None)
+                        .map(AssocItem::Fn)
+                }
                 ast::AssocItem::Const(it) => self
                     .const_(ctx, it, container, vis_rule)
                     .map(AssocItem::Const),
@@ -130,6 +133,20 @@ impl Collector<'_> {
             items.extend(lowered);
         }
         items
+    }
+
+    /// Functions in traits and trait impls cannot be `const`.
+    fn check_const_assoc_fn(&mut self, ctx: &ModCtx<'_>, it: &ast::Fn, container: Container) {
+        let Some(token) = it.const_token() else {
+            return;
+        };
+        let place = match container {
+            Container::Trait(_) => "traits",
+            Container::Impl(id) if self.hir.impls[id].trait_ref.is_some() => "trait impls",
+            _ => return,
+        };
+        let message = format!("functions in {place} cannot be declared const");
+        self.error(ctx.file, token.text_range(), Code::NonConst, message);
     }
 
     pub(super) fn module_type_alias(
@@ -183,7 +200,7 @@ impl Collector<'_> {
             bounds,
             ty,
         });
-        self.lang(ctx, it, Some(DefId::TypeAlias(id)));
+        self.library_attrs(ctx, it, Some(DefId::TypeAlias(id)));
         Some(id)
     }
 
@@ -228,7 +245,7 @@ impl Collector<'_> {
             ty,
             body,
         });
-        self.lang(ctx, it, Some(DefId::Const(id)));
+        self.library_attrs(ctx, it, Some(DefId::Const(id)));
         Some(id)
     }
 
@@ -260,7 +277,7 @@ impl Collector<'_> {
             ty,
             body,
         });
-        self.lang(ctx, it, Some(DefId::Static(id)));
+        self.library_attrs(ctx, it, Some(DefId::Static(id)));
         Some(id)
     }
 }

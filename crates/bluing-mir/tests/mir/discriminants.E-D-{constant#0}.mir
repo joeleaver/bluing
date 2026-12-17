@@ -1,0 +1,8 @@
+E::D::{constant#0}: isize = {
+    let mut _0: isize;
+
+    bb0: {
+        _0 = const -3_isize;
+        return;
+    }
+}

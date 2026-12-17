@@ -1,0 +1,45 @@
+// Modules, items, fields, variants and associated items: directly public,
+// public only within the crate, and reachable through public interfaces.
+pub mod outer { // ev
+    pub mod inner { // ev
+        pub struct Leaked { // ev
+            pub a: u8, // ev
+            b: u8, // ev
+        }
+        pub(crate) struct Hidden; // ev
+        pub(super) fn up() {} // ev
+        pub(in crate::outer) fn scoped() {} // ev
+        pub struct Tuple(pub u8, u16); // ev
+    }
+    pub fn make() -> inner::Leaked { loop {} } // ev
+    pub(crate) fn crate_only() -> inner::Tuple { loop {} } // ev
+    fn private() {} // ev
+}
+mod private { // ev
+    pub enum E { // ev
+        A(u8), // ev
+        B { x: u16 }, // ev
+        C, // ev
+    }
+    pub struct S; // ev
+    pub trait T { // ev
+        fn method(&self); // ev
+        const C: u8; // ev
+        type Out; // ev
+    }
+    pub type Alias = S; // ev
+    pub const K: u8 = 1; // ev
+    pub static G: u8 = 1; // ev
+    impl S { // ev
+        pub fn new() -> S { S } // ev
+        fn helper() {} // ev
+    }
+    impl T for S { // ev
+        fn method(&self) {} // ev
+        const C: u8 = 2; // ev
+        type Out = E; // ev
+    }
+}
+pub fn uses_e(e: private::E) -> private::Alias { loop {} } // ev
+pub fn bounded<X: private::T>(x: X) {} // ev
+pub struct Wrapper<Y = private::S>(pub Y); // ev

@@ -1,0 +1,8 @@
+fn G(_1: T, _2: u16) -> G<T> {
+    let mut _0: G<T>;
+
+    bb0: {
+        _0 = G::<T>(move _1, move _2);
+        return;
+    }
+}

@@ -74,7 +74,7 @@ impl Collector<'_> {
 
     pub(super) fn use_item(&mut self, ctx: &ModCtx<'_>, item: &ast::Use) {
         let vis = self.visibility(ctx.file, item.visibility(), VisRule::Allowed);
-        self.lang(ctx, item, None);
+        self.library_attrs(ctx, item, None);
         if let Some(tree) = item.use_tree() {
             let prefix = ModPath {
                 kind: PathKind::Plain,

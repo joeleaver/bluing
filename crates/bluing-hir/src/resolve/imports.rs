@@ -82,6 +82,7 @@ impl Resolver<'_> {
                         }
                     };
                     let vis = self.import_vis[id];
+                    self.out.glob_sources.insert(id, source);
                     self.glob_links.push(GlobLink {
                         importing: import.module,
                         source,
@@ -179,6 +180,14 @@ impl Resolver<'_> {
             let message = format!("`{target}` is private");
             self.error(import.file, *target_range, Code::Private, message);
             return Step::Failed;
+        }
+        for (_, binding) in &accessible {
+            if let ScopeDef::Def(def) = binding.def
+                && let Some(error) =
+                    (self.env()).check_stability(import.module, import.file, *target_range, def)
+            {
+                self.diagnostics.push(error);
+            }
         }
         Step::Found(accessible)
     }
@@ -290,6 +299,11 @@ impl Resolver<'_> {
                 self.error(import.file, *range, Code::Private, message);
                 return Step::Failed;
             }
+            if let ScopeDef::Def(def) = binding.def
+                && let Some(error) = self.env().check_stability(module, import.file, *range, def)
+            {
+                self.diagnostics.push(error);
+            }
             current = match binding.def {
                 ScopeDef::Def(def) => def,
                 ScopeDef::PrimTy(_) => {
@@ -348,6 +362,7 @@ impl Resolver<'_> {
         let mut duplicate = false;
         for (ns, target) in found {
             too_wide |= !target.vis.is_at_least(vis, self.hir);
+            self.out.import_sources.insert((id, ns), target);
             let binding = Binding {
                 def: target.def,
                 vis,

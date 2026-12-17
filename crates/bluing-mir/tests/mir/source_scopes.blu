@@ -1,0 +1,45 @@
+// Source scopes: one for each `let`'s variables, for the variables of an
+// `if let`, an arm and the parameters' patterns, and one where lint level
+// attributes change the levels.
+// mir: lets, params, arms, conditions, assignment, attributed
+pub fn lets(x: Option<u8>) -> u8 {
+    let y = 1;
+    let _ = y;
+    #[allow(unused)]
+    let z = { let w = y; w * 2 };
+    let Some(v) = x else { return z };
+    v + z
+}
+
+pub fn params(a: u8, (b, c): (u8, u8), #[allow(unused)] d: u8, (e, _): (u8, u8)) -> u8 {
+    a + b + c + d + e
+}
+
+pub fn arms(x: Option<(u8, u8)>) -> u8 {
+    match x {
+        Some((a, b)) if a > b => a,
+        #[allow(unused)]
+        Some((a, _)) => a,
+        None => 0,
+    }
+}
+
+pub fn conditions(x: Option<u8>, y: Option<u8>) -> u8 {
+    if let Some(a) = x { a } else if let Some(b) = y && b > 2 { b } else { 0 }
+}
+
+pub fn assignment(mut a: u8, mut b: u8) -> u8 {
+    (a, b) = (b, a);
+    a - b
+}
+
+pub struct S { pub f: u8, pub g: u8 }
+
+#[allow(unused_variables)]
+pub fn attributed(s: S) -> u8 {
+    let S { #[allow(unused)] f, g } = s;
+    #[deny(overflowing_literals)]
+    {
+        f + g
+    }
+}

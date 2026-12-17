@@ -1,0 +1,58 @@
+// Drop elaboration: drops of values that may or may not be there test a
+// drop flag, those surely gone go, and a value partly moved out of drops
+// what is left of it (a tuple's or struct's fields, the variant a match
+// found, an array's elements).
+// runtime: keep, fields, pair, variants, elements, looping
+pub fn consume<T>(_x: T) {}
+pub fn keep<T>(x: T, y: T, c: bool) -> T {
+    if c {
+        consume(y);
+    }
+    x
+}
+pub struct P<T> {
+    pub a: T,
+    pub b: T,
+    pub n: u32,
+}
+pub fn fields<T>(p: P<T>, c: bool) -> u32 {
+    if c {
+        consume(p.a);
+    }
+    p.n
+}
+pub fn pair<T>(t: (T, T, u8)) -> T {
+    let (a, _, _) = t;
+    a
+}
+pub enum E<T> {
+    One(T),
+    Two(T, T),
+    Zero,
+}
+pub fn variants<T>(e: E<T>) -> u32 {
+    match e {
+        E::One(x) => {
+            consume(x);
+            1
+        }
+        E::Two(_, y) => {
+            consume(y);
+            2
+        }
+        E::Zero => 0,
+    }
+}
+pub fn elements<T>(arr: [T; 4]) -> T {
+    let [_, b, ..] = arr;
+    b
+}
+pub fn looping<T>(mut x: T, make: fn() -> T, n: u32) -> T {
+    let mut i = 0;
+    while i < n {
+        consume(x);
+        x = make();
+        i += 1;
+    }
+    x
+}

@@ -1,0 +1,78 @@
+// bluing: mutability, mutability, mutability, uninitialized, mutability, mutability, mutability, mutability, mutability, mutability, mutability, mutability, mutability
+// rustc: error
+// options: allow-unsafe
+// Writes to what is not mutable: assigning twice to an immutable variable
+// or to an immutable argument (E0384), assigning through or to what is not
+// mutable (E0594), borrowing it mutably (E0596), with the borrows of one
+// variable reported once, at its declaration.
+struct S {
+    x: i32,
+}
+
+fn assigned_twice() {
+    let x = 1;
+    x = 2;
+    let _ = x;
+}
+
+fn an_argument(x: i32) {
+    x = 2;
+    let _ = x;
+}
+
+fn assigned_in_a_loop(n: u32) -> u32 {
+    let x;
+    let mut i = 0;
+    while i < n {
+        x = i;
+        i += 1;
+    }
+    x
+}
+
+fn a_field() {
+    let s = S { x: 1 };
+    s.x = 2;
+    let _ = s.x;
+}
+
+fn borrowed_mutably() {
+    let x = 1;
+    let _r = &mut x;
+}
+
+fn borrowed_mutably_twice() {
+    let x = 1;
+    let _a = &mut x;
+    let _b = &mut x;
+}
+
+fn behind_a_shared_reference(r: &S) {
+    r.x = 2;
+}
+
+fn borrowed_behind_a_shared_reference(r: &S) {
+    let _m = &mut r.x;
+}
+
+fn behind_a_const_pointer(p: *const i32) {
+    unsafe {
+        *p = 1;
+    }
+}
+
+static G: i32 = 0;
+
+fn an_immutable_static() {
+    G = 1;
+}
+
+impl S {
+    fn by_ref(&self) {
+        self.x = 3;
+    }
+
+    fn by_value(self) {
+        let _m = &mut self;
+    }
+}

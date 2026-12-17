@@ -1,0 +1,164 @@
+// bluing: ok
+// rustc: ok
+// Every kind of pattern, with Rust 2024's default binding modes.
+pub struct Point {
+    pub x: i32,
+    pub y: i32,
+}
+pub struct Pair(pub u8, pub u8);
+pub struct Unit;
+pub enum Shape {
+    Dot,
+    Circle(u32),
+    Rect { w: u32, h: u32 },
+}
+pub const LIMIT: u8 = 10;
+pub const NEGATIVE: i8 = -5;
+pub const NAME: &str = "bluing";
+pub const FLAG: bool = true;
+
+pub fn bindings(p: Point, pair: Pair) -> i32 {
+    let Point { x, y: mut other } = p;
+    other += 1;
+    let Pair(a, ..) = pair;
+    let Pair(.., b) = pair;
+    let n @ 1..=9 = a else { return 0 };
+    let (ref r, ref mut m) = (1u8, 2u8);
+    *m += *r + n + b;
+    x + other
+}
+
+pub fn tuples(t: (u8, bool, char)) -> u8 {
+    let (a, ..) = t;
+    let (.., c) = t;
+    let (_, b, _) = t;
+    let (first, .., last) = t;
+    if b && c == last { a } else { first }
+}
+
+pub fn references(r: &(u8, u8), m: &mut (u8, u8), rr: &&Point) -> u8 {
+    let (a, b) = r;
+    let _: &u8 = a;
+    let &(c, d) = r;
+    let (e, f) = m;
+    *e += 1;
+    let _: &mut u8 = f;
+    let &mut (g, _) = m;
+    let Point { x, .. } = rr;
+    let _: &i32 = x;
+    *b + c + d + g
+}
+
+pub fn literals(x: u8, c: char, s: &str, f: f64, i: i8, bytes: &[u8], arr: &[u8; 2]) -> u8 {
+    let from_int = match x {
+        0 => 1,
+        LIMIT => 2,
+        3 | 4 => 3,
+        _ => 4,
+    };
+    let from_char = match c {
+        'a' => 1,
+        '\n' => 2,
+        _ => 3,
+    };
+    let from_str = match s {
+        "a" => 1,
+        NAME => 2,
+        _ => 3,
+    };
+    let from_float = match f {
+        0.0 => 1,
+        1.5..=2.5 => 2,
+        _ => 3,
+    };
+    let from_signed = match i {
+        -1 => 1,
+        NEGATIVE => 2,
+        _ => 3,
+    };
+    let from_bytes = match bytes {
+        b"ab" => 1,
+        _ => 2,
+    };
+    let from_array = match arr {
+        b"cd" => 1,
+        _ => 2,
+    };
+    let from_bool = match x == 1 {
+        FLAG => 1,
+        false => 2,
+    };
+    let from_byte = match x {
+        b'a' => 1,
+        _ => 2,
+    };
+    from_int + from_char + from_str + from_float + from_signed + from_bytes + from_array + from_bool + from_byte
+}
+
+pub fn ranges(x: u32, c: char, i: i64) -> u8 {
+    let a = match x {
+        0..10 => 1,
+        10..=LIMIT_U32 => 2,
+        ..=99 => 3,
+        100.. => 4,
+    };
+    let b = match c {
+        'a'..='z' | 'A'..='Z' => 1,
+        _ => 2,
+    };
+    let d = match i {
+        ..0 => 1,
+        0 => 2,
+        1.. => 3,
+    };
+    a + b + d
+}
+pub const LIMIT_U32: u32 = 20;
+
+pub fn slices(s: &[u8], a: [u8; 3]) -> u8 {
+    let x = match s {
+        [] => 0,
+        [one] => *one,
+        [first, .., last] => *first + *last,
+    };
+    let [p, rest @ ..] = a;
+    let _: [u8; 2] = rest;
+    let y = match s {
+        [head, tail @ ..] => {
+            let _: &[u8] = tail;
+            *head
+        }
+        [] => 0,
+    };
+    x + p + y
+}
+
+pub fn or_patterns(shape: &Shape) -> u32 {
+    match shape {
+        Shape::Circle(n) | Shape::Rect { w: n, .. } => *n,
+        Shape::Dot => 0,
+    }
+}
+
+pub fn nested_or(x: (u8, bool)) -> u8 {
+    match x {
+        (1 | 2, true) | (3, false) => 1,
+        (n @ (4 | 5), _) => n,
+        _ => 0,
+    }
+}
+
+pub fn units(u: Unit, s: Shape) -> u8 {
+    let Unit = u;
+    let Unit {} = Unit;
+    match s {
+        Shape::Dot => 1,
+        Shape::Circle { .. } => 2,
+        Shape::Rect { w: 0, h } if h > 1 => 3,
+        Shape::Rect { .. } => 4,
+    }
+}
+
+pub fn params((a, b): (u8, u8), Point { x, .. }: Point, Pair(c, _): Pair, &d: &u8) -> (u8, i32) {
+    (a + b + c + d, x)
+}

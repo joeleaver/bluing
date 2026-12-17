@@ -1,0 +1,49 @@
+// bluing: ok
+// rustc: ok
+// options: allow-unsafe
+// What those checks allow: `repr(transparent)` with zero-sized fields of
+// alignment 1 beside its one field (in structs and enums of one variant);
+// statics with values; null pointers to zero-sized types; casts of
+// mutable references; reads within the allocation; and allowed lints.
+pub struct Marker;
+
+#[repr(transparent)]
+pub struct Wrapper(u32, Marker, ());
+
+#[repr(transparent)]
+pub enum OneVariant {
+    Only(u64, [u8; 0]),
+}
+
+#[repr(transparent)]
+pub struct Generic<T>(T, ());
+
+pub enum Void {}
+
+pub static SOMETHING: Option<Void> = None;
+
+pub fn zero_sized() {
+    unsafe { *(0 as *const ()) }
+}
+
+pub fn from_address(x: usize) -> u8 {
+    unsafe { *(x as *const u8) }
+}
+
+pub fn write_mutable(r: &mut u8) {
+    unsafe {
+        *(r as *mut u8) = 1;
+    }
+}
+
+pub fn read_within(x: [u8; 4]) -> u32 {
+    unsafe { *(&x as *const [u8; 4] as *const u32) }
+}
+
+#[allow(deref_nullptr, invalid_reference_casting)]
+pub fn allowed(r: &u8) -> u8 {
+    unsafe {
+        *(r as *const u8 as *mut u8) = 1;
+        *(0 as *const u8)
+    }
+}

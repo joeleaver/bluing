@@ -1,0 +1,5 @@
+// Reborrows of shared references, which rustc leaves out when the lifetimes are the same.
+// mir: same, new, lub
+pub fn same(x: &u8) -> &u8 { x }
+pub fn new(x: &u8) -> &u8 { let y = x; y }
+pub fn lub(x: &u8, y: &u8, c: bool) -> u8 { let r = if c { x } else { y }; *r }

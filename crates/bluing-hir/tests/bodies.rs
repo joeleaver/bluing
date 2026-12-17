@@ -2,7 +2,7 @@
 
 mod support;
 
-use bluing_hir::body::{Body, BreakTarget, Expr, ExprId, Pat, PathExpr, Stmt};
+use bluing_hir::body::{Body, BreakTarget, Expr, ExprId, LoopSource, Pat, PathExpr, Stmt};
 use bluing_hir::resolve::{PathRes, Res};
 use bluing_hir::{Analysis, BodyOwner, DefId};
 use support::{analyze_files, render};
@@ -43,7 +43,7 @@ fn let_init(body: &Body, index: usize) -> ExprId {
 fn let_local(body: &Body, index: usize) -> bluing_hir::body::LocalId {
     match &stmts(body)[index] {
         Stmt::Let { pat, .. } => match body.pats[*pat] {
-            Pat::Bind { local } => local,
+            Pat::Bind { local, .. } => local,
             ref other => panic!("expected a binding, found {other:?}"),
         },
         other => panic!("expected `let`, found {other:?}"),
@@ -120,4 +120,222 @@ fn item_and_struct_paths_resolve() {
         body.path_res(callee),
         Some(PathRes::full(Res::Def(DefId::Fn(helper))))
     );
+}
+
+/// The locals bound by the pattern `pat`, in the order they appear.
+fn pat_locals(body: &Body, pat: bluing_hir::body::PatId, out: &mut Vec<bluing_hir::body::LocalId>) {
+    match &body.pats[pat] {
+        Pat::Bind { local, subpat, .. } => {
+            out.push(*local);
+            if let Some(subpat) = subpat {
+                pat_locals(body, *subpat, out);
+            }
+        }
+        Pat::Or(alternatives) => {
+            for &alternative in alternatives {
+                pat_locals(body, alternative, out);
+            }
+        }
+        Pat::TupleStruct { elements, .. } | Pat::Tuple { elements, .. } => {
+            for &element in elements {
+                pat_locals(body, element, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The arms of the match that is the tail of the body's block.
+fn tail_match(body: &Body) -> (ExprId, &[bluing_hir::body::MatchArm]) {
+    let Expr::Block(block) = &body.exprs[body.root] else {
+        panic!("a function body is a block");
+    };
+    let tail = block.tail.expect("a tail expression");
+    match &body.exprs[tail] {
+        Expr::Match { scrutinee, arms } => (*scrutinee, arms),
+        other => panic!("expected a match, found {other:?}"),
+    }
+}
+
+#[test]
+fn alternatives_of_an_or_pattern_bind_the_same_locals() {
+    let analysis = analyze_ok(
+        "pub enum E { A(u8), B(u8) }
+         pub fn f(e: E) -> u8 { match e { E::A(x) | E::B(x) => x } }",
+    );
+    let body = body(&analysis, "f");
+    let (_, arms) = tail_match(body);
+    let mut locals = Vec::new();
+    pat_locals(body, arms[0].pat, &mut locals);
+    assert_eq!(locals.len(), 2);
+    assert_eq!(locals[0], locals[1]);
+    assert!(matches!(body.exprs[arms[0].body], Expr::Path(PathExpr::Local(l)) if l == locals[0]));
+}
+
+#[test]
+fn a_lone_name_of_a_constant_or_unit_variant_is_a_path_pattern() {
+    let analysis = analyze_ok(
+        "pub const C: u8 = 1;
+         pub fn f(x: u8) -> u8 { match x { C => 0, y => y } }",
+    );
+    let body = body(&analysis, "f");
+    let (_, arms) = tail_match(body);
+    let Pat::Path(expr) = body.pats[arms[0].pat] else {
+        panic!(
+            "expected a path pattern, found {:?}",
+            body.pats[arms[0].pat]
+        );
+    };
+    let Expr::Path(PathExpr::Item(path)) = &body.exprs[expr] else {
+        panic!("expected an item path");
+    };
+    assert!(matches!(
+        body.path_res(path).map(|res| res.base),
+        Some(Res::Def(DefId::Const(_)))
+    ));
+    assert!(matches!(body.pats[arms[1].pat], Pat::Bind { .. }));
+}
+
+#[test]
+fn let_chain_bindings_are_in_scope_in_later_conditions_and_the_then_branch_only() {
+    let analysis = analyze_ok(
+        "pub fn f(t: (u8, u8), x: u8) -> u8 {
+             if let (x, y) = t && let 1 = y { x } else { x }
+         }",
+    );
+    let body = body(&analysis, "f");
+    let Expr::Block(block) = &body.exprs[body.root] else {
+        unreachable!()
+    };
+    let Expr::If {
+        condition,
+        then_branch,
+        else_branch: Some(else_branch),
+    } = &body.exprs[block.tail.unwrap()]
+    else {
+        panic!("expected an if with else");
+    };
+    let Expr::Binary { lhs, rhs, .. } = &body.exprs[*condition] else {
+        panic!("expected a let chain");
+    };
+    let Expr::Let { pat, .. } = &body.exprs[*lhs] else {
+        panic!("expected a let");
+    };
+    let mut bound = Vec::new();
+    pat_locals(body, *pat, &mut bound);
+    let Expr::Let { scrutinee, .. } = &body.exprs[*rhs] else {
+        panic!("expected a let");
+    };
+    let tail = |block: ExprId| match &body.exprs[block] {
+        Expr::Block(block) => match body.exprs[block.tail.unwrap()] {
+            Expr::Path(PathExpr::Local(local)) => local,
+            ref other => panic!("expected a local, found {other:?}"),
+        },
+        other => panic!("expected a block, found {other:?}"),
+    };
+    // `y` in the second `let` is the first `let`'s binding.
+    assert!(matches!(body.exprs[*scrutinee], Expr::Path(PathExpr::Local(l)) if l == bound[1]));
+    assert_eq!(tail(*then_branch), bound[0]);
+    // In `else`, `x` is the parameter.
+    assert_ne!(tail(*else_branch), bound[0]);
+    assert_eq!(body.locals[tail(*else_branch)].name.as_str(), "x");
+}
+
+#[test]
+fn let_else_bindings_are_not_in_scope_in_the_else_block() {
+    let analysis =
+        analyze_ok("pub fn f(t: (u8, u8), a: u8) -> u8 { let (a, 1) = t else { return a }; a }");
+    let body = body(&analysis, "f");
+    let Stmt::Let {
+        pat,
+        else_branch: Some(else_branch),
+        ..
+    } = &stmts(body)[0]
+    else {
+        panic!("expected `let ... else`");
+    };
+    let mut bound = Vec::new();
+    pat_locals(body, *pat, &mut bound);
+    let Expr::Block(else_block) = &body.exprs[*else_branch] else {
+        panic!("expected a block");
+    };
+    let Expr::Return(Some(value)) = &body.exprs[else_block.tail.unwrap()] else {
+        panic!("expected `return a`");
+    };
+    assert!(matches!(body.exprs[*value], Expr::Path(PathExpr::Local(l)) if l != bound[0]));
+}
+
+#[test]
+fn destructuring_assignments_become_a_let_and_assignments() {
+    let analysis = analyze_ok("pub fn f(mut a: u8, mut b: u8) { (a, b) = (b, a); }");
+    let body = body(&analysis, "f");
+    let Stmt::Expr { expr, .. } = &stmts(body)[0] else {
+        panic!("expected an expression statement");
+    };
+    let Expr::Block(block) = &body.exprs[*expr] else {
+        panic!("expected the desugared block");
+    };
+    let Stmt::Let {
+        pat,
+        from_assignment: true,
+        ..
+    } = &block.stmts[0]
+    else {
+        panic!("expected the desugared `let`");
+    };
+    let mut fresh = Vec::new();
+    pat_locals(body, *pat, &mut fresh);
+    assert_eq!(fresh.len(), 2);
+    for (index, &local) in fresh.iter().enumerate() {
+        let Stmt::Expr { expr, .. } = &block.stmts[index + 1] else {
+            panic!("expected an assignment");
+        };
+        let Expr::Assign { lhs, rhs } = &body.exprs[*expr] else {
+            panic!("expected an assignment");
+        };
+        assert!(matches!(body.exprs[*rhs], Expr::Path(PathExpr::Local(l)) if l == local));
+        let Expr::Path(PathExpr::Local(place)) = body.exprs[*lhs] else {
+            panic!("expected a local place");
+        };
+        assert_eq!(body.locals[place].name.as_str(), ["a", "b"][index]);
+    }
+}
+
+#[test]
+fn while_loops_desugar_to_loop_if_break() {
+    let analysis = analyze_ok("pub fn f(c: bool) { 'outer: while c { continue 'outer; } }");
+    let body = body(&analysis, "f");
+    let Expr::Block(root) = &body.exprs[body.root] else {
+        panic!("a block")
+    };
+    let looped = &root.tail.expect("the loop is the tail");
+    let Expr::Loop {
+        body: loop_body,
+        target,
+        source: LoopSource::While,
+    } = &body.exprs[*looped]
+    else {
+        panic!("a `while` loop")
+    };
+    let Expr::Block(block) = &body.exprs[*loop_body] else {
+        panic!("a block")
+    };
+    assert!(block.stmts.is_empty());
+    let Expr::If {
+        else_branch: Some(else_branch),
+        ..
+    } = &body.exprs[block.tail.expect("the `if` is the tail")]
+    else {
+        panic!("an `if` with `else`")
+    };
+    let Expr::Block(else_block) = &body.exprs[*else_branch] else {
+        panic!("a block")
+    };
+    let [Stmt::Expr { expr: brk, .. }] = else_block.stmts.as_slice() else {
+        panic!("one statement")
+    };
+    assert!(matches!(
+        body.exprs[*brk],
+        Expr::Break { target: t, value: None } if t == *target
+    ));
 }

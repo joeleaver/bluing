@@ -1,0 +1,64 @@
+fn matched(_1: E) -> u8 {
+    debug e => _1;
+    let mut _0: u8;
+    let mut _2: isize;
+
+    bb0: {
+        PlaceMention(_1);
+        _2 = discriminant(_1);
+        switchInt(move _2) -> [10: bb2, 4294967293: bb4, 4294967294: bb6, otherwise: bb1];
+    }
+
+    bb1: {
+        _0 = const 4_u8;
+        goto -> bb12;
+    }
+
+    bb2: {
+        falseEdge -> [real: bb11, imaginary: bb4];
+    }
+
+    bb3: {
+        goto -> bb1;
+    }
+
+    bb4: {
+        falseEdge -> [real: bb10, imaginary: bb6];
+    }
+
+    bb5: {
+        goto -> bb1;
+    }
+
+    bb6: {
+        falseEdge -> [real: bb9, imaginary: bb1];
+    }
+
+    bb7: {
+        goto -> bb1;
+    }
+
+    bb8: {
+        FakeRead(ForMatchedPlace(None), _1);
+        unreachable;
+    }
+
+    bb9: {
+        _0 = const 3_u8;
+        goto -> bb12;
+    }
+
+    bb10: {
+        _0 = const 2_u8;
+        goto -> bb12;
+    }
+
+    bb11: {
+        _0 = const 1_u8;
+        goto -> bb12;
+    }
+
+    bb12: {
+        return;
+    }
+}

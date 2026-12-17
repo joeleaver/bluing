@@ -1,0 +1,15 @@
+// Range patterns: `x..=x` is the constant `x`, and `x..` includes the
+// maximum.
+// mir: f
+pub fn f(x: u8, c: char) -> u8 {
+    match x {
+        3..=3 => 1,
+        4..=9 => 2,
+        255.. => 3,
+        ..2 => match c {
+            'a'..='z' => 4,
+            _ => 5,
+        },
+        _ => 6,
+    }
+}

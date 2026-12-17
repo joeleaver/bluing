@@ -1,0 +1,17 @@
+// bluing: cycle, cycle
+// rustc: error
+// Cycles promotion finds (E0391): const checking a constant needs its own
+// value's qualifs, and promoting a body evaluates a constant that calls it.
+pub struct W<T>(T);
+impl<T: Copy> W<T> {
+    pub const A: Option<T> = Self::B;
+    pub const B: Option<T> = Self::A;
+}
+pub const fn f() -> i32 {
+    let r = &([1, 2, 3][I] + 0);
+    *r
+}
+pub const I: usize = {
+    f();
+    1
+};

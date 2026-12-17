@@ -1,6 +1,7 @@
 //! Operations that need an `unsafe` block or function, and references to
-//! mutable statics, which the 2024 edition rejects outright.
+//! mutable statics, which the 2024 edition denies.
 
+use bluing_base::lint::Lint;
 use bluing_base::{Code, TextRange};
 use bluing_hir::DefId;
 use bluing_hir::body::{Expr, ExprId, PathExpr};
@@ -32,12 +33,12 @@ impl FnCtxt<'_, '_> {
         }
     }
 
-    /// References to mutable statics are rejected even in `unsafe` code
-    /// (rustc's `static_mut_refs`, denied in the 2024 edition).
+    /// References to mutable statics, even in `unsafe` code (rustc's
+    /// `static_mut_refs`, denied by default in the 2024 edition).
     pub fn reject_static_mut_ref(&mut self, range: TextRange, expr: ExprId) {
         if self.is_mutable_static(expr) {
             let message = "creating a reference to a mutable static is not allowed: use `&raw const` or `&raw mut`";
-            self.error(range, Code::DeniedLint, message);
+            self.lint(range, Lint::StaticMutRefs, message);
         }
     }
 }

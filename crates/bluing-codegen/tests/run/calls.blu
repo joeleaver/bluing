@@ -1,0 +1,79 @@
+// Calls: arguments and results as wasm values, pairs as two, generic
+// instances, constant parameters that decide branches, and `()`.
+// run: twice(5)
+// run: first_of_pair()
+// run: second_of_pair()
+// run: through(true)
+// run: through(false)
+// run: generic_u8(200)
+// run: generic_u64(10_000_000_000)
+// run: constant_branch()
+// run: unit()
+// run: wide_pair()
+
+pub const PAIR: (u32, bool) = (41, true);
+pub const OTHER: (u32, bool) = (7, false);
+pub const WIDE: (u64, i8) = (1 << 40, -3);
+
+fn id<T>(t: T) -> T {
+    t
+}
+
+fn same(x: u32) -> u32 {
+    x
+}
+
+pub fn twice(x: u32) -> u32 {
+    same(same(x))
+}
+
+fn pair() -> (u32, bool) {
+    PAIR
+}
+
+fn take(p: (u32, bool)) -> u32 {
+    p.0
+}
+
+pub fn first_of_pair() -> u32 {
+    take(pair())
+}
+
+pub fn second_of_pair() -> bool {
+    pair().1
+}
+
+fn choose(p: (u32, bool), c: bool) -> (u32, bool) {
+    if c { p } else { OTHER }
+}
+
+pub fn through(c: bool) -> u32 {
+    choose(PAIR, c).0
+}
+
+pub fn generic_u8(x: u8) -> u8 {
+    id(x)
+}
+
+pub fn generic_u64(x: u64) -> u64 {
+    id(id(x))
+}
+
+fn branch<const B: bool>() -> u8 {
+    if B { 1 } else { 2 }
+}
+
+pub fn constant_branch() -> u8 {
+    branch::<false>()
+}
+
+fn nothing(_: ()) {}
+
+pub fn unit() {
+    nothing(())
+}
+
+pub fn wide_pair() -> i8 {
+    let wide = WIDE;
+    wide.1
+}

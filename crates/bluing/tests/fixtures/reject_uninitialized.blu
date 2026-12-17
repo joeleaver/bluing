@@ -1,0 +1,53 @@
+// bluing: uninitialized, uninitialized, uninitialized, uninitialized, uninitialized, uninitialized, uninitialized, uninitialized
+// rustc: error
+// Uses of bindings that may not be initialized (E0381), reported once
+// per binding.
+fn never() -> i32 {
+    let x: i32;
+    x
+}
+
+fn on_one_branch(c: bool) -> i32 {
+    let x: i32;
+    if c {
+        x = 1;
+    }
+    x
+}
+
+fn a_field() {
+    let t: (i32, i32);
+    t.0 = 1;
+}
+
+fn borrowed() {
+    let x: i32;
+    let _r = &x;
+}
+
+fn reported_once_per_binding() -> i32 {
+    let x: i32;
+    let _a = x;
+    x
+}
+
+struct P {
+    x: i32,
+}
+
+fn a_struct_field() -> i32 {
+    let p: P;
+    p.x
+}
+
+fn an_array() -> i32 {
+    let a: [i32; 2];
+    a[0]
+}
+
+fn in_a_loop() {
+    let x: i32;
+    loop {
+        let _y = x;
+    }
+}

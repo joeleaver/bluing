@@ -1,0 +1,101 @@
+fn nested(_1: ((T, u8), T), _2: bool) -> u8 {
+    debug t => _1;
+    debug c => _2;
+    let mut _0: u8;
+    let _3: ();
+    let mut _4: bool;
+    let _5: ();
+    let mut _6: T;
+    let _7: ();
+    let mut _8: T;
+    let mut _9: bool;
+    let mut _10: bool;
+
+    bb0: {
+        _10 = const false;
+        _9 = const false;
+        _9 = const true;
+        _10 = const true;
+        StorageLive(_3);
+        StorageLive(_4);
+        _4 = copy _2;
+        switchInt(move _4) -> [0: bb3, otherwise: bb1];
+    }
+
+    bb1: {
+        StorageLive(_5);
+        StorageLive(_6);
+        _10 = const false;
+        _6 = move ((_1.0: (T, u8)).0: T);
+        _5 = consume::<T>(move _6) -> [return: bb2, unwind unreachable];
+    }
+
+    bb2: {
+        StorageDead(_6);
+        StorageDead(_5);
+        _3 = const ();
+        goto -> bb5;
+    }
+
+    bb3: {
+        StorageLive(_7);
+        StorageLive(_8);
+        _9 = const false;
+        _8 = move (_1.1: T);
+        _7 = consume::<T>(move _8) -> [return: bb4, unwind unreachable];
+    }
+
+    bb4: {
+        StorageDead(_8);
+        StorageDead(_7);
+        _3 = const ();
+        goto -> bb5;
+    }
+
+    bb5: {
+        StorageDead(_4);
+        StorageDead(_3);
+        _0 = copy ((_1.0: (T, u8)).1: u8);
+        goto -> bb11;
+    }
+
+    bb6: {
+        return;
+    }
+
+    bb7: {
+        goto -> bb6;
+    }
+
+    bb8: {
+        goto -> bb10;
+    }
+
+    bb9: {
+        drop((_1.1: T)) -> [return: bb7, unwind unreachable];
+    }
+
+    bb10: {
+        switchInt(copy _9) -> [0: bb7, otherwise: bb9];
+    }
+
+    bb11: {
+        goto -> bb13;
+    }
+
+    bb12: {
+        goto -> bb8;
+    }
+
+    bb13: {
+        goto -> bb15;
+    }
+
+    bb14: {
+        drop(((_1.0: (T, u8)).0: T)) -> [return: bb12, unwind unreachable];
+    }
+
+    bb15: {
+        switchInt(copy _10) -> [0: bb12, otherwise: bb14];
+    }
+}

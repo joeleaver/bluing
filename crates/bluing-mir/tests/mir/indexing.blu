@@ -1,0 +1,5 @@
+// Bounds checks of arrays and slices, and the fake borrows of nested slice indexes.
+// mir: f
+pub fn f(x: &mut [&[u8]], a: [u8; 3], i: usize) -> u8 {
+    x[i][0] + a[i]
+}

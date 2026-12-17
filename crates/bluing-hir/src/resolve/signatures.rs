@@ -1,10 +1,14 @@
 //! Resolves every signature: walks each item with the lexical scope (generic
 //! parameters and `Self`) its paths are written in.
 
-use super::types::{LexScope, TypeResolver};
+use super::types::{LexScope, ScopeOrigin, TypeResolver};
 use super::{NameEnv, Resolver, SelfTyOf};
+use crate::body::AnonConstKind;
 use crate::hir::{Container, Fields, GenericParams, Hir, SelfParamKind};
-use crate::{FileId, GenericOwner, ModuleId};
+use crate::{
+    ConstId, EnumId, FileId, FnId, GenericOwner, ImplId, ModuleId, StaticId, StructId, TraitId,
+    TypeAliasId,
+};
 
 impl Resolver<'_> {
     pub(super) fn resolve_signatures(&mut self) {
@@ -23,6 +27,8 @@ impl Resolver<'_> {
             diagnostics: &mut self.diagnostics,
             paths: &mut self.out.paths,
             lifetimes: &mut self.out.lifetimes,
+            anon_consts: &mut self.out.anon_const_sources,
+            locals: None,
         };
         types.resolve_items();
     }
@@ -33,57 +39,39 @@ impl TypeResolver<'_, '_> {
     fn resolve_items(&mut self) {
         let hir = self.env.hir;
         for (id, s) in hir.structs.iter() {
-            let scope = scope(
-                s.module,
-                s.loc.file,
-                vec![(GenericOwner::Struct(id), &s.generics)],
-                Some(SelfTyOf::Struct(id)),
-            );
+            let scope = sig_scope(hir, SigScope::Struct(id));
             self.resolve_generics(&scope, &s.generics);
             self.resolve_fields(&scope, &s.fields);
         }
         for (id, e) in hir.enums.iter() {
-            let scope = scope(
-                e.module,
-                e.loc.file,
-                vec![(GenericOwner::Enum(id), &e.generics)],
-                Some(SelfTyOf::Enum(id)),
-            );
+            let scope = sig_scope(hir, SigScope::Enum(id));
             self.resolve_generics(&scope, &e.generics);
             for &variant in &e.variants {
-                self.resolve_fields(&scope, &hir.variants[variant].fields);
+                let variant = &hir.variants[variant];
+                self.resolve_fields(&scope, &variant.fields);
+                if let Some(discriminant) = &variant.discriminant {
+                    self.anon_const(&scope, discriminant, AnonConstKind::Discriminant);
+                }
             }
         }
         for (id, t) in hir.traits.iter() {
-            let scope = scope(
-                t.module,
-                t.loc.file,
-                vec![(GenericOwner::Trait(id), &t.generics)],
-                Some(SelfTyOf::Trait(id)),
-            );
+            let scope = sig_scope(hir, SigScope::Trait(id));
             self.resolve_generics(&scope, &t.generics);
             for bound in &t.supertraits {
                 self.resolve_bound(&scope, bound);
             }
         }
         for (id, imp) in hir.impls.iter() {
-            let mut scope = scope(
-                imp.module,
-                imp.loc.file,
-                vec![(GenericOwner::Impl(id), &imp.generics)],
-                Some(SelfTyOf::Impl(id)),
-            );
+            let scope = sig_scope(hir, SigScope::Impl(id));
             self.resolve_generics(&scope, &imp.generics);
             if let Some(trait_ref) = &imp.trait_ref {
                 self.resolve_trait_ref(&scope, trait_ref);
             }
-            scope.self_ty = None;
-            scope.in_impl_self_type = true;
+            let scope = sig_scope(hir, SigScope::ImplSelfTy(id));
             self.resolve_type(&scope, &imp.self_ty);
         }
         for (id, f) in hir.functions.iter() {
-            let mut scope = container_scope(hir, f.container, f.loc.file);
-            scope.generics.push((GenericOwner::Fn(id), &f.generics));
+            let scope = sig_scope(hir, SigScope::Fn(id));
             self.resolve_generics(&scope, &f.generics);
             if let Some(self_param) = &f.self_param {
                 match &self_param.kind {
@@ -104,10 +92,7 @@ impl TypeResolver<'_, '_> {
             }
         }
         for (id, alias) in hir.type_aliases.iter() {
-            let mut scope = container_scope(hir, alias.container, alias.loc.file);
-            scope
-                .generics
-                .push((GenericOwner::TypeAlias(id), &alias.generics));
+            let scope = sig_scope(hir, SigScope::TypeAlias(id));
             self.resolve_generics(&scope, &alias.generics);
             for bound in &alias.bounds {
                 self.resolve_bound(&scope, bound);
@@ -116,12 +101,12 @@ impl TypeResolver<'_, '_> {
                 self.resolve_type(&scope, ty);
             }
         }
-        for (_, c) in hir.consts.iter() {
-            let scope = container_scope(hir, c.container, c.loc.file);
+        for (id, c) in hir.consts.iter() {
+            let scope = sig_scope(hir, SigScope::Const(id));
             self.resolve_type(&scope, &c.ty);
         }
-        for (_, s) in hir.statics.iter() {
-            let scope = scope(s.module, s.loc.file, Vec::new(), None);
+        for (id, s) in hir.statics.iter() {
+            let scope = sig_scope(hir, SigScope::Static(id));
             self.resolve_type(&scope, &s.ty);
         }
     }
@@ -133,6 +118,93 @@ impl TypeResolver<'_, '_> {
             }
         }
     }
+}
+
+/// The item whose signature a path is written in, which decides the
+/// scope it is resolved in (and that of the anonymous constants in it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum SigScope {
+    Struct(StructId),
+    Enum(EnumId),
+    Trait(TraitId),
+    /// An impl's generic parameters and trait.
+    Impl(ImplId),
+    /// An impl's self type, where `Self` is not allowed.
+    ImplSelfTy(ImplId),
+    Fn(FnId),
+    TypeAlias(TypeAliasId),
+    Const(ConstId),
+    Static(StaticId),
+}
+
+/// The scope of the paths in `owner`'s signature.
+pub(crate) fn sig_scope(hir: &Hir, owner: SigScope) -> LexScope<'_> {
+    let mut lex = match owner {
+        SigScope::Struct(id) => {
+            let s = &hir.structs[id];
+            scope(
+                s.module,
+                s.loc.file,
+                vec![(GenericOwner::Struct(id), &s.generics)],
+                Some(SelfTyOf::Struct(id)),
+            )
+        }
+        SigScope::Enum(id) => {
+            let e = &hir.enums[id];
+            scope(
+                e.module,
+                e.loc.file,
+                vec![(GenericOwner::Enum(id), &e.generics)],
+                Some(SelfTyOf::Enum(id)),
+            )
+        }
+        SigScope::Trait(id) => {
+            let t = &hir.traits[id];
+            scope(
+                t.module,
+                t.loc.file,
+                vec![(GenericOwner::Trait(id), &t.generics)],
+                Some(SelfTyOf::Trait(id)),
+            )
+        }
+        SigScope::Impl(id) | SigScope::ImplSelfTy(id) => {
+            let imp = &hir.impls[id];
+            let mut lex = scope(
+                imp.module,
+                imp.loc.file,
+                vec![(GenericOwner::Impl(id), &imp.generics)],
+                Some(SelfTyOf::Impl(id)),
+            );
+            if let SigScope::ImplSelfTy(_) = owner {
+                lex.self_ty = None;
+                lex.in_impl_self_type = true;
+            }
+            lex
+        }
+        SigScope::Fn(id) => {
+            let f = &hir.functions[id];
+            let mut lex = container_scope(hir, f.container, f.loc.file);
+            lex.generics.push((GenericOwner::Fn(id), &f.generics));
+            lex
+        }
+        SigScope::TypeAlias(id) => {
+            let alias = &hir.type_aliases[id];
+            let mut lex = container_scope(hir, alias.container, alias.loc.file);
+            lex.generics
+                .push((GenericOwner::TypeAlias(id), &alias.generics));
+            lex
+        }
+        SigScope::Const(id) => {
+            let c = &hir.consts[id];
+            container_scope(hir, c.container, c.loc.file)
+        }
+        SigScope::Static(id) => {
+            let s = &hir.statics[id];
+            scope(s.module, s.loc.file, Vec::new(), None)
+        }
+    };
+    lex.origin = ScopeOrigin::Signature(owner);
+    lex
 }
 
 /// The scope inside a module, trait or impl: an associated item sees its
@@ -173,5 +245,7 @@ pub(crate) fn scope<'h>(
         generics,
         self_ty,
         in_impl_self_type: false,
+        origin: ScopeOrigin::Module,
+        anon_const: None,
     }
 }

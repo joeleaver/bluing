@@ -1,0 +1,21 @@
+// bluing: not-yet-supported, macro-rules, not-yet-supported
+// rustc: ok
+// `std`'s associated constants (milestone 6) or macros in patterns are
+// reported rather than checked.
+pub fn primitive_constant(x: i8) {
+    match x {
+        i8::MIN => {}
+        _ => {}
+    }
+}
+macro_rules! m {
+    () => {
+        1
+    };
+}
+pub fn macro_pattern(x: u8) {
+    match x {
+        m!() => {}
+        _ => {}
+    }
+}

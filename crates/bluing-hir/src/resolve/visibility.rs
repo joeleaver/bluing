@@ -30,6 +30,26 @@ impl Visibility {
         }
     }
 
+    /// How two visibilities compare, as rustc's `Visibility::partial_cmp`:
+    /// `None` when neither is visible everywhere the other is.
+    pub fn partial_cmp(self, other: Visibility, hir: &Hir) -> Option<std::cmp::Ordering> {
+        use std::cmp::Ordering;
+        if self == other {
+            Some(Ordering::Equal)
+        } else if self.is_at_least(other, hir) {
+            Some(Ordering::Greater)
+        } else if other.is_at_least(self, hir) {
+            Some(Ordering::Less)
+        } else {
+            None
+        }
+    }
+
+    /// Whether `self` is visible everywhere `other` is, and elsewhere too.
+    pub fn greater_than(self, other: Visibility, hir: &Hir) -> bool {
+        self.partial_cmp(other, hir) == Some(std::cmp::Ordering::Greater)
+    }
+
     /// The narrower of two visibilities. Both must be accessible from a
     /// common module, which makes them comparable.
     pub fn min(self, other: Visibility, hir: &Hir) -> Visibility {

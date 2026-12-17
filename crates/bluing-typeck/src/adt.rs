@@ -5,10 +5,11 @@ use bluing_base::{Code, TextRange};
 use bluing_hir::body::{ExprId, FieldInit};
 use bluing_hir::hir::{Fields, Path};
 use bluing_hir::resolve::{FieldOwner, Res, SelfTyOf};
-use bluing_hir::{DefId, GenericOwner, Name};
+use bluing_hir::{DefId, GenericOwner, Name, StructId, VariantId};
 use bluing_ty::fold::subst;
 use bluing_ty::ty::{AdtId, InferTy, Substs, Ty, TyKind};
 
+use crate::assoc::TypeRelative;
 use crate::fn_ctxt::FnCtxt;
 
 /// The struct or variant a struct literal or pattern names, with its type.
@@ -30,43 +31,32 @@ impl FnCtxt<'_, '_> {
         name_range: TextRange,
     ) -> Ty {
         let base_ty = self.check_expr(base);
-        let mut current = base_ty;
-        let mut derefs = 0;
-        loop {
-            match self.kind(current) {
-                TyKind::Ref(_, pointee, _) => {
-                    current = pointee;
-                    derefs += 1;
-                }
+        let steps = self.autoderef(base_ty, name_range);
+        for (count, step) in steps.iter().enumerate() {
+            match self.kind(step.ty) {
                 TyKind::Adt(AdtId::Struct(id), substs) => {
                     let owner = FieldOwner::Struct(id);
-                    match self.field_index(owner, name) {
-                        Some(index) => {
-                            self.check_field_visible(name_range, owner, index, name);
-                            self.record_derefs(base, derefs);
-                            self.results.field_indices.insert(expr, index);
-                            return self.field_ty(owner, index, substs);
-                        }
-                        None => break,
+                    if let Some(index) = self.field_index(owner, name) {
+                        self.check_field_visible(name_range, owner, index, name);
+                        self.apply_autoderef(base, &steps, count, name_range);
+                        self.results.field_indices.insert(expr, index);
+                        return self.field_ty(owner, index, substs, name_range);
                     }
                 }
                 TyKind::Tuple(list) => {
                     let tys = self.cx.interner.tys(list).to_vec();
-                    match name
+                    if let Some((index, ty)) = name
                         .as_str()
                         .parse::<usize>()
                         .ok()
                         .and_then(|index| tys.get(index).map(|&ty| (index, ty)))
                     {
-                        Some((index, ty)) => {
-                            self.record_derefs(base, derefs);
-                            self.results.field_indices.insert(expr, index);
-                            return ty;
-                        }
-                        None => break,
+                        self.apply_autoderef(base, &steps, count, name_range);
+                        self.results.field_indices.insert(expr, index);
+                        return ty;
                     }
                 }
-                TyKind::Error => return current,
+                TyKind::Error => return step.ty,
                 TyKind::Infer(InferTy::Ty(_)) => {
                     self.error(
                         name_range,
@@ -75,18 +65,12 @@ impl FnCtxt<'_, '_> {
                     );
                     return self.cx.interner.error();
                 }
-                _ => break,
+                _ => {}
             }
         }
         let message = format!("no field `{name}` on type `{}`", self.display(base_ty));
         self.error(name_range, Code::Unresolved, message);
         self.cx.interner.error()
-    }
-
-    fn record_derefs(&mut self, expr: ExprId, derefs: u32) {
-        if derefs > 0 {
-            self.results.adjustments.entry(expr).or_default().derefs = derefs;
-        }
     }
 
     pub fn fields_of(&self, owner: FieldOwner) -> &Fields {
@@ -105,10 +89,18 @@ impl FnCtxt<'_, '_> {
         }
     }
 
-    pub fn field_ty(&mut self, owner: FieldOwner, index: usize, substs: Substs) -> Ty {
+    /// The type of a field for the given arguments of its struct or enum,
+    /// normalized for the code at `range`.
+    pub fn field_ty(
+        &mut self,
+        owner: FieldOwner,
+        index: usize,
+        substs: Substs,
+        range: TextRange,
+    ) -> Ty {
         let ty = self.cx.items.fields[&owner][index];
         let ty = subst(&mut self.cx.interner, ty, substs);
-        self.erase_regions(ty)
+        self.normalize(ty, range)
     }
 
     pub fn check_field_visible(
@@ -128,43 +120,66 @@ impl FnCtxt<'_, '_> {
     /// pattern. Returns `None` after reporting an error.
     pub fn named_struct(&mut self, range: TextRange, path: &Path) -> Option<Named> {
         let res = self.body.path_res(path)?;
-        if path.segments.iter().any(|segment| segment.args.is_some()) {
-            self.error(
-                range,
-                Code::NotYetSupported,
-                "generic arguments on struct paths are not supported yet",
-            );
-            return None;
+        if res.unresolved_segments > 0 {
+            return match self.type_relative(range, path, res)? {
+                TypeRelative::Variant(id, substs) => Some(self.variant_named(id, substs)),
+                TypeRelative::Item(..) | TypeRelative::TraitItem(..) => {
+                    let message = "expected a struct or variant, found an associated item";
+                    self.error(range, Code::WrongKind, message);
+                    None
+                }
+            };
         }
         let hir = self.cx.hir;
-        let (owner, adt, is_variant, name) = match res.base {
-            Res::Def(DefId::Struct(id)) => (
-                FieldOwner::Struct(id),
-                AdtId::Struct(id),
-                false,
-                hir.structs[id].name.to_string(),
-            ),
+        let last = path.segments.len() - 1;
+        let (owner, adt, is_variant, name, args) = match res.base {
+            Res::Def(DefId::Struct(id)) => {
+                self.check_segment_args(path, &[last]);
+                (
+                    FieldOwner::Struct(id),
+                    AdtId::Struct(id),
+                    false,
+                    hir.structs[id].name.to_string(),
+                    path.segments[last].args.as_ref(),
+                )
+            }
             Res::Def(DefId::Variant(id)) => {
                 let parent = hir.variants[id].parent;
                 let name = format!("{}::{}", hir.enums[parent].name, hir.variants[id].name);
-                (FieldOwner::Variant(id), AdtId::Enum(parent), true, name)
+                let args = self.variant_args(path);
+                (
+                    FieldOwner::Variant(id),
+                    AdtId::Enum(parent),
+                    true,
+                    name,
+                    args,
+                )
             }
-            Res::Def(DefId::TypeAlias(_)) | Res::SelfTy(SelfTyOf::Impl(_)) => {
+            Res::Def(DefId::TypeAlias(_)) | Res::SelfTy(_) => {
                 let ty = match res.base {
                     Res::Def(DefId::TypeAlias(id)) => {
-                        if self
-                            .lifetime_only_substs(GenericOwner::TypeAlias(id))
-                            .is_none()
-                        {
-                            self.error(range, Code::NotYetSupported, "generic type aliases in struct literals and patterns are not supported yet");
-                            return None;
-                        }
-                        self.cx.alias_ty(id)
+                        self.check_segment_args(path, &[last]);
+                        let args = path.segments[last].args.as_ref();
+                        let owner = GenericOwner::TypeAlias(id);
+                        let substs = self.path_substs(owner, args, range, None);
+                        let ty = self.cx.alias_ty(id);
+                        bluing_ty::fold::subst(&mut self.cx.interner, ty, substs)
                     }
-                    Res::SelfTy(SelfTyOf::Impl(id)) => self.cx.impl_self_ty(id),
+                    Res::SelfTy(self_ty) => {
+                        self.check_segment_args(path, &[]);
+                        let ty = match self_ty {
+                            SelfTyOf::Impl(id) => self.cx.impl_self_ty(id),
+                            SelfTyOf::Struct(id) => self.cx.adt_identity_ty(AdtId::Struct(id)),
+                            SelfTyOf::Enum(id) => self.cx.adt_identity_ty(AdtId::Enum(id)),
+                            // Resolution reports a trait's `Self` as no struct.
+                            SelfTyOf::Trait(_) => return None,
+                        };
+                        self.cx
+                            .self_ty_in(self.body, self.body.file, path.range, ty)
+                    }
                     _ => unreachable!("matched above"),
                 };
-                let ty = self.erase_regions(ty);
+                self.register_wf(ty, range);
                 return match self.kind(ty) {
                     TyKind::Adt(AdtId::Struct(id), substs) => Some(Named {
                         ty,
@@ -188,14 +203,8 @@ impl FnCtxt<'_, '_> {
             AdtId::Struct(id) => GenericOwner::Struct(id),
             AdtId::Enum(id) => GenericOwner::Enum(id),
         };
-        let Some(substs) = self.lifetime_only_substs(generic_owner) else {
-            self.error(
-                range,
-                Code::NotYetSupported,
-                "values and patterns of generic types are not supported yet",
-            );
-            return None;
-        };
+        let substs = self.path_substs(generic_owner, args, range, None);
+        self.register_predicates(generic_owner, substs, range);
         let ty = self.intern(TyKind::Adt(adt, substs));
         Some(Named {
             ty,
@@ -204,6 +213,37 @@ impl FnCtxt<'_, '_> {
             is_variant,
             name,
         })
+    }
+
+    /// Requires the constructor of a tuple struct named by `Self` to be
+    /// visible: it is only as visible as its least visible field. Name
+    /// resolution checks this for constructors named by path.
+    pub fn check_self_ctor_visible(&mut self, range: TextRange, id: StructId) {
+        let owner = FieldOwner::Struct(id);
+        let hir = self.cx.hir;
+        let visible = self.cx.resolutions.field_visibilities[&owner]
+            .iter()
+            .all(|vis| vis.is_accessible_from(hir, self.module));
+        if !visible {
+            let message = format!(
+                "tuple struct constructor `{}` is private",
+                hir.structs[id].name
+            );
+            self.error(range, Code::Private, message);
+        }
+    }
+
+    /// A variant of an enum with the given arguments.
+    pub fn variant_named(&mut self, id: VariantId, substs: Substs) -> Named {
+        let hir = self.cx.hir;
+        let parent = hir.variants[id].parent;
+        Named {
+            ty: self.intern(TyKind::Adt(AdtId::Enum(parent), substs)),
+            owner: FieldOwner::Variant(id),
+            substs,
+            is_variant: true,
+            name: format!("{}::{}", hir.enums[parent].name, hir.variants[id].name),
+        }
     }
 
     pub fn check_struct_literal(
@@ -223,6 +263,7 @@ impl FnCtxt<'_, '_> {
             }
             return self.cx.interner.error();
         };
+        self.results.struct_owners.insert(expr, named.owner);
         let field_count = match self.fields_of(named.owner) {
             Fields::Record(fields) | Fields::Tuple(fields) => fields.len(),
             Fields::Unit => 0,
@@ -237,7 +278,7 @@ impl FnCtxt<'_, '_> {
                     }
                     seen[index] = true;
                     self.check_field_visible(field.range, named.owner, index, &field.name);
-                    let ty = self.field_ty(named.owner, index, named.substs);
+                    let ty = self.field_ty(named.owner, index, named.substs, field.range);
                     self.check_expr_coercible(field.value, ty);
                 }
                 None => {
@@ -256,6 +297,11 @@ impl FnCtxt<'_, '_> {
             }
             Some(base) => {
                 self.check_expr_coercible(base, named.ty);
+                // Every field's type, for the fields taken from the base.
+                let field_tys = (0..field_count)
+                    .map(|index| self.field_ty(named.owner, index, named.substs, range))
+                    .collect();
+                self.results.fru_field_tys.insert(expr, field_tys);
                 // Fields taken from the base must be visible too.
                 for index in (0..field_count).filter(|&i| !seen[i]) {
                     let name = self.field_name(named.owner, index);

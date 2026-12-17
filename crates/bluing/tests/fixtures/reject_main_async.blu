@@ -1,0 +1,5 @@
+// bluing: main-signature
+// rustc: error
+// options: bin
+// `main` is not `async` (E0752).
+async fn main() {}

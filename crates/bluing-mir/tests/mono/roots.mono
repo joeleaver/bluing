@@ -1,0 +1,16 @@
+MONO_ITEM fn calls_inlined
+MONO_ITEM fn dead_branch
+MONO_ITEM fn exported
+MONO_ITEM fn generic::<u64>
+MONO_ITEM fn generic::<u8>
+MONO_ITEM fn hidden::crate_only
+MONO_ITEM fn hidden::not_exported
+MONO_ITEM fn in_const
+MONO_ITEM fn inlined
+MONO_ITEM fn pointed
+MONO_ITEM fn private
+MONO_ITEM fn reads_static
+MONO_ITEM fn uses_const
+MONO_ITEM fn uses_crate_only
+MONO_ITEM static POINTER
+MONO_ITEM static PRIVATE

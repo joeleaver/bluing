@@ -1,0 +1,8 @@
+// bluing: not-yet-supported
+// rustc: ok
+// options: bin
+// A `main` returning `Result` needs `Debug` (milestone 6), as one
+// returning `!` needs `std`'s impls for `!`.
+fn main() -> Result<(), u8> {
+    Result::Ok(())
+}

@@ -1,0 +1,2 @@
+MONO_ITEM fn <&str as Make>::make
+MONO_ITEM fn twice

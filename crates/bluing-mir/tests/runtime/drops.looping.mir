@@ -1,0 +1,104 @@
+fn looping(_1: T, _2: fn() -> T, _3: u32) -> T {
+    debug x => _1;
+    debug make => _2;
+    debug n => _3;
+    let mut _0: T;
+    let mut _4: u32;
+    let _5: ();
+    let mut _6: ();
+    let mut _7: bool;
+    let mut _8: u32;
+    let mut _9: u32;
+    let _10: ();
+    let mut _11: T;
+    let mut _12: T;
+    let mut _13: fn() -> T;
+    let mut _14: (u32, bool);
+    let mut _15: !;
+    let _16: ();
+    let mut _17: !;
+    let mut _18: bool;
+    scope 1 {
+        debug i => _4;
+    }
+
+    bb0: {
+        _18 = const false;
+        _18 = const true;
+        StorageLive(_4);
+        _4 = const 0_u32;
+        StorageLive(_5);
+        goto -> bb1;
+    }
+
+    bb1: {
+        StorageLive(_7);
+        StorageLive(_8);
+        _8 = copy _4;
+        StorageLive(_9);
+        _9 = copy _3;
+        _7 = Lt(move _8, move _9);
+        switchInt(move _7) -> [0: bb8, otherwise: bb2];
+    }
+
+    bb2: {
+        StorageDead(_9);
+        StorageDead(_8);
+        StorageLive(_10);
+        StorageLive(_11);
+        _18 = const false;
+        _11 = move _1;
+        _10 = consume::<T>(move _11) -> [return: bb3, unwind unreachable];
+    }
+
+    bb3: {
+        StorageDead(_11);
+        StorageDead(_10);
+        StorageLive(_12);
+        StorageLive(_13);
+        _13 = copy _2;
+        _12 = move _13() -> [return: bb4, unwind unreachable];
+    }
+
+    bb4: {
+        StorageDead(_13);
+        goto -> bb5;
+    }
+
+    bb5: {
+        _18 = const true;
+        _1 = move _12;
+        goto -> bb6;
+    }
+
+    bb6: {
+        StorageDead(_12);
+        _14 = AddWithOverflow(copy _4, const 1_u32);
+        assert(!move (_14.1: bool), "attempt to compute `{} + {}`, which would overflow", copy _4, const 1_u32) -> [success: bb7, unwind unreachable];
+    }
+
+    bb7: {
+        _4 = move (_14.0: u32);
+        _6 = const ();
+        StorageDead(_7);
+        goto -> bb1;
+    }
+
+    bb8: {
+        StorageDead(_9);
+        StorageDead(_8);
+        StorageLive(_16);
+        _5 = const ();
+        StorageDead(_16);
+        StorageDead(_7);
+        StorageDead(_5);
+        _18 = const false;
+        _0 = move _1;
+        StorageDead(_4);
+        goto -> bb9;
+    }
+
+    bb9: {
+        return;
+    }
+}

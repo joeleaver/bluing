@@ -1,0 +1,13 @@
+// Promotion in constants and statics, where a `const fn` call in a block
+// every evaluation goes through is promoted too (not one in a branch), a
+// static read by value (through its reference) in a static is, and one
+// promoted borrow inside another goes with it.
+// promoted: C, S, T, U
+pub const fn two() -> u32 {
+    2
+}
+pub static A: u32 = 7;
+pub const C: (u32, &u32) = (1, &two());
+pub static S: &(u32, &u32) = &(1, &two());
+pub static T: &(u32, u32) = &(A, 1);
+pub const U: u32 = if two() > 1 { *&two() } else { 0 };

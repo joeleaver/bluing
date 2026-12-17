@@ -1,0 +1,29 @@
+// bluing: non-exhaustive, place, syntax, syntax, place
+// rustc: error
+pub enum E {
+    A(u8),
+    B,
+}
+pub struct S {
+    pub x: u8,
+}
+pub fn refutable(e: E) {
+    let x;
+    E::A(x) = e;
+}
+pub fn lone_rest(x: u8) {
+    .. = x;
+}
+pub fn functional_update(s: S, t: S) {
+    let x;
+    S { x, ..t } = s;
+}
+pub fn underscore_as_value() {
+    let _x: u8 = _;
+}
+pub fn helper(x: u8) -> u8 {
+    x
+}
+pub fn call_on_the_left(x: u8) {
+    helper(x) = 1;
+}

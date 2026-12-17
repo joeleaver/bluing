@@ -2,12 +2,14 @@
 
 use std::fmt;
 
-use bluing_hir::Hir;
+use bluing_hir::body::AnonConsts;
+use bluing_hir::ra_ap_syntax::AstNode;
+use bluing_hir::{Files, Hir};
 
 use crate::generics::Generics;
 use crate::ty::{
-    AdtId, CallableId, Const, FloatTy, GenericArg, InferTy, IntTy, Interner, Mutability, Region,
-    Ty, TyKind, UintTy,
+    Abi, AdtId, BoundRegionKind, CallableId, Const, FloatTy, GenericArg, InferTy, IntTy, Interner,
+    Mutability, Region, Ty, TyKind, UintTy,
 };
 
 /// A type ready to print. `generics` names the generic parameters in scope;
@@ -15,6 +17,8 @@ use crate::ty::{
 pub struct TyDisplay<'a> {
     pub interner: &'a Interner,
     pub hir: &'a Hir,
+    pub files: &'a Files,
+    pub anon_consts: &'a AnonConsts,
     pub generics: Option<&'a Generics>,
     pub ty: Ty,
 }
@@ -24,6 +28,8 @@ impl TyDisplay<'_> {
         TyDisplay {
             interner: self.interner,
             hir: self.hir,
+            files: self.files,
+            anon_consts: self.anon_consts,
             generics: self.generics,
             ty,
         }
@@ -47,7 +53,22 @@ impl TyDisplay<'_> {
                 self.param(f, index.0)?;
                 write!(f, " ")
             }
-            Region::Anon(_) | Region::Erased | Region::Error => Ok(()),
+            Region::Bound(_, bound)
+            | Region::LateParam(bound)
+            | Region::Placeholder(crate::ty::PlaceholderRegion { bound, .. }) => match bound.kind {
+                BoundRegionKind::Named(id) => {
+                    let name = &crate::generics::hir_params(self.hir, id.owner).params
+                        [id.index as usize]
+                        .name;
+                    write!(f, "'{name} ")
+                }
+                // A function pointer's are named in order in its binder.
+                BoundRegionKind::Anon => match region {
+                    Region::Bound(..) => write!(f, "'{} ", bound_name(bound.var)),
+                    _ => Ok(()),
+                },
+            },
+            Region::Erased | Region::Infer(_) | Region::Error => Ok(()),
         }
     }
 
@@ -55,6 +76,12 @@ impl TyDisplay<'_> {
         match value {
             Const::Value(value) => write!(f, "{value}"),
             Const::Param(index) => self.param(f, index.0),
+            // Its source, as rustc prints a local anonymous constant.
+            Const::Unevaluated(id) => {
+                let c = &self.anon_consts[id];
+                let text = self.files.get(c.file).tree.syntax().text();
+                write!(f, "{}", text.slice(c.range))
+            }
             Const::Infer(_) | Const::Error => write!(f, "_"),
         }
     }
@@ -151,8 +178,20 @@ impl fmt::Display for TyDisplay<'_> {
             }
             TyKind::FnPtr(sig) => {
                 let (inputs, output) = self.interner.sig_parts(*sig);
+                // rustc names each binder's lifetimes from `'a`.
+                let tys = self.interner.tys(sig.inputs_and_output);
+                let bound = crate::binder::bound_vars(self.interner, tys);
+                if !bound.is_empty() {
+                    let names: Vec<String> = (bound.iter())
+                        .map(|b| format!("'{}", bound_name(b.var)))
+                        .collect();
+                    write!(f, "for<{}> ", names.join(", "))?;
+                }
                 if sig.is_unsafe {
                     write!(f, "unsafe ")?;
+                }
+                if sig.abi == Abi::C {
+                    write!(f, "extern \"C\" ")?;
                 }
                 write!(f, "fn(")?;
                 self.list(f, inputs)?;
@@ -163,6 +202,32 @@ impl fmt::Display for TyDisplay<'_> {
                 Ok(())
             }
             TyKind::Param(index) => self.param(f, index.0),
+            TyKind::Alias(alias) => {
+                let item = &self.hir.type_aliases[alias.item];
+                let args = self.interner.args(alias.substs);
+                let self_ty = match args.first() {
+                    Some(GenericArg::Ty(ty)) => *ty,
+                    _ => return write!(f, "{{type error}}"),
+                };
+                let trait_name = match item.container {
+                    bluing_hir::hir::Container::Trait(id) => self.hir.traits[id].name.to_string(),
+                    _ => String::new(),
+                };
+                write!(f, "<{} as {trait_name}", self.with(self_ty))?;
+                let rest: Vec<Ty> = args[1..]
+                    .iter()
+                    .filter_map(|arg| match arg {
+                        GenericArg::Ty(ty) => Some(*ty),
+                        _ => None,
+                    })
+                    .collect();
+                if !rest.is_empty() {
+                    write!(f, "<")?;
+                    self.list(f, &rest)?;
+                    write!(f, ">")?;
+                }
+                write!(f, ">::{}", item.name)
+            }
             TyKind::Infer(InferTy::Ty(_)) => write!(f, "_"),
             TyKind::Infer(InferTy::Int(_)) => write!(f, "{{integer}}"),
             TyKind::Infer(InferTy::Float(_)) => write!(f, "{{float}}"),
@@ -190,5 +255,13 @@ pub fn uint_name(uint: UintTy) -> &'static str {
         UintTy::U64 => "u64",
         UintTy::U128 => "u128",
         UintTy::Usize => "usize",
+    }
+}
+
+/// The name rustc prints for a function pointer's `var`th lifetime.
+fn bound_name(var: u32) -> String {
+    match char::from_u32('a' as u32 + var) {
+        Some(c) if var < 26 => c.to_string(),
+        _ => format!("r{var}"),
     }
 }

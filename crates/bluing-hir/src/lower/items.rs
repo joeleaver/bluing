@@ -6,10 +6,10 @@ use bluing_syntax::ra_ap_syntax::{
     ast::{self, HasName, HasVisibility},
 };
 
-use super::{Collector, ModCtx, VisRule, attrs, range_of};
+use super::{Collector, ModCtx, VisRule, range_of};
 use crate::hir::{
-    Container, Enum, Field, Fields, Function, InFile, Loc, Param, RawVisibility, SelfParam,
-    SelfParamKind, Struct, Variant,
+    Container, Enum, Field, Fields, ForeignFn, Function, InFile, Loc, Param, RawVisibility,
+    SelfParam, SelfParamKind, Struct, Variant,
 };
 use crate::{DefId, EnumId, FnId, Name, StructId};
 
@@ -78,9 +78,9 @@ impl Collector<'_> {
             vis,
             generics,
             fields,
-            derives: attrs::derives(it),
+            repr: super::attrs::repr(it),
         });
-        self.lang(ctx, it, Some(DefId::Struct(id)));
+        self.library_attrs(ctx, it, Some(DefId::Struct(id)));
         Some(id)
     }
 
@@ -142,9 +142,9 @@ impl Collector<'_> {
             vis,
             generics,
             variants: Vec::new(),
-            derives: attrs::derives(it),
+            repr: super::attrs::repr(it),
         });
-        self.lang(ctx, it, Some(DefId::Enum(id)));
+        self.library_attrs(ctx, it, Some(DefId::Enum(id)));
         for variant in it
             .variant_list()
             .into_iter()
@@ -172,22 +172,25 @@ impl Collector<'_> {
                 discriminant,
             });
             self.hir.enums[id].variants.push(variant_id);
-            self.lang(ctx, &variant, Some(DefId::Variant(variant_id)));
+            self.library_attrs(ctx, &variant, Some(DefId::Variant(variant_id)));
         }
         Some(id)
     }
 
     pub(super) fn module_fn(&mut self, ctx: &ModCtx<'_>, it: &ast::Fn) -> Option<FnId> {
-        self.function(ctx, it, Container::Module(ctx.module), VisRule::Allowed)
+        let container = Container::Module(ctx.module);
+        self.function(ctx, it, container, VisRule::Allowed, None)
     }
 
-    /// Lowers a function in any container.
+    /// Lowers a function in any container; `foreign` for one of an
+    /// `extern` block.
     pub(super) fn function(
         &mut self,
         ctx: &ModCtx<'_>,
         it: &ast::Fn,
         container: Container,
         vis_rule: VisRule,
+        foreign: Option<ForeignFn>,
     ) -> Option<FnId> {
         let name = it.name()?;
         let file = ctx.file;
@@ -219,8 +222,11 @@ impl Collector<'_> {
             .collect();
         let ret = it.ret_type().map(|ret| self.types(file).ty_opt(ret.ty()));
         let body = it.body();
+        // In the standard library, a lang item function without a body is an
+        // intrinsic: the compiler provides it.
+        let is_intrinsic = ctx.library && !super::attrs::lang(it).is_empty();
         match (&body, container) {
-            (None, Container::Module(_)) => {
+            (None, Container::Module(_)) if !is_intrinsic && foreign.is_none() => {
                 let message = "free function without a body";
                 self.error(file, range_of(&name), Code::Syntax, message);
             }
@@ -247,13 +253,18 @@ impl Collector<'_> {
             ret,
             is_const: it.const_token().is_some(),
             is_async: it.async_token().is_some(),
-            is_unsafe: it.unsafe_token().is_some(),
+            // In an `unsafe extern` block (the only kind there is in
+            // the 2024 edition), a function is unsafe unless marked `safe`.
+            is_unsafe: it.unsafe_token().is_some()
+                || (foreign.is_some() && it.safe_token().is_none()),
+            inline: super::attrs::inline(it),
             body: body.map(|body| InFile {
                 file,
                 value: AstPtr::new(&body),
             }),
+            foreign,
         });
-        self.lang(ctx, it, Some(DefId::Fn(id)));
+        self.library_attrs(ctx, it, Some(DefId::Fn(id)));
         Some(id)
     }
 

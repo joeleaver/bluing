@@ -1,0 +1,102 @@
+// bluing: ok
+// rustc: ok
+// options: allow-unsafe
+// Constant evaluation of what rustc evaluates: every free constant and
+// static, and the associated constants used, through `const fn` calls
+// (generic ones too), loops, matches, casts, enums with tags and niches,
+// references to statics (also in cycles), mutable statics read by other
+// statics, mutable references that do not outlive the evaluation, and a
+// long evaluation where `long_running_const_eval` is allowed. An unused
+// associated constant is not evaluated.
+pub const fn fib(n: u32) -> u32 {
+    if n < 2 { n } else { fib(n - 1) + fib(n - 2) }
+}
+pub const FIB: u32 = fib(15);
+pub struct P {
+    pub x: u8,
+    pub y: u16,
+}
+pub const POINT: P = P { x: 1, y: 2 };
+pub enum E {
+    A(u8),
+    B { v: u32 },
+    C,
+}
+pub const ENUM: E = E::B { v: 7 };
+pub const MATCHED: u8 = match ENUM {
+    E::A(x) => x,
+    E::B { v } => v as u8,
+    E::C => 0,
+};
+pub const NICHES: (Option<bool>, Option<char>, Option<&u8>) = (Some(true), None, None);
+pub const fn unwrap_or(o: Option<u8>, d: u8) -> u8 {
+    match o {
+        Some(x) => x,
+        None => d,
+    }
+}
+pub const UNWRAPPED: u8 = unwrap_or(None, 9) + unwrap_or(Some(1), 0);
+pub const ARRAY: [u32; 4] = [1, 2, 3, 4];
+pub const fn sum(a: &[u32; 4]) -> u32 {
+    let mut i = 0;
+    let mut s = 0;
+    while i < 4 {
+        s += a[i];
+        i += 1;
+    }
+    s
+}
+pub const SUM: u32 = sum(&ARRAY);
+pub const SLICE: &[u32] = &ARRAY;
+pub const TEXT: &str = "hé";
+pub const CASTS: (u8, i32, u8, char, f32) = (300u32 as u8, -1.5e10f64 as i32, (0.0f32 / 0.0) as u8, 65u8 as char, 3u8 as f32);
+pub const fn first<T: Copy, const N: usize>(a: [T; N]) -> T {
+    a[0]
+}
+pub const FIRST: u16 = first([3u16, 4]);
+pub trait Named {
+    const NAME: u8 = 3;
+    const OTHER: u8;
+}
+pub struct Thing;
+impl Named for Thing {
+    const OTHER: u8 = Self::NAME + 1;
+}
+pub const ASSOC: u8 = Thing::OTHER + <Thing as Named>::NAME;
+pub const fn fails(i: usize) -> u8 {
+    [1u8][i]
+}
+impl Thing {
+    // Not evaluated: nothing uses it.
+    pub const UNUSED: u8 = fails(2);
+}
+pub static COUNT: u32 = FIB + 1;
+pub static TO_COUNT: &u32 = &COUNT;
+pub const TO_STATIC: &u32 = &COUNT;
+pub struct Node {
+    pub next: &'static Node,
+    pub value: u8,
+}
+pub static FIRST_NODE: Node = Node { next: &SECOND_NODE, value: 1 };
+pub static SECOND_NODE: Node = Node { next: &FIRST_NODE, value: 2 };
+pub static mut MUTABLE: u32 = 5;
+pub static READS_MUTABLE: u32 = unsafe { MUTABLE } + 1;
+pub static mut BUFFER: &mut [i32] = &mut [5, 6];
+pub const MUTATED: i32 = {
+    let mut x = 5;
+    let r = &mut x;
+    *r += 1;
+    let s = &mut 7;
+    *s += x;
+    *s
+};
+pub const fn spin(n: u32) -> u32 {
+    let mut i = 0;
+    while i < n {
+        i += 1;
+    }
+    i
+}
+#[allow(long_running_const_eval)]
+pub const LONG: u32 = spin(2_500_000);
+pub const FN_POINTER: fn(u32) -> u32 = fib;

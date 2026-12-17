@@ -1,0 +1,35 @@
+// Promotion in a function: constant expressions behind shared references
+// (a temporary used twice is copied, as the overflow check also reads
+// it), an index known to be in bounds of an array, a division by a known
+// divisor, `&mut []`, and what stays: a variable, a call, a division by an
+// argument, a mutable borrow, and an index into a slice.
+// promoted: values, places, kept
+pub const I: usize = 1;
+pub const fn two() -> u32 {
+    2
+}
+pub fn values() -> u32 {
+    let a = &5;
+    let b: &[u8] = &[1, 2, 3];
+    let c = &(1 + 2);
+    let d = &&4;
+    let e = &(7 / 2);
+    let f: &Option<u8> = &None;
+    let g: &mut [i32] = &mut [];
+    *a + *c + **d + *e
+}
+pub fn places() -> i32 {
+    let a = &[1, 2, 3][1];
+    let b = &[4, 5][I];
+    let c = &(1, 2).1;
+    *a + *b + *c
+}
+pub fn kept(x: u32, s: &[i32]) -> u32 {
+    let v = 5;
+    let a = &v;
+    let b = &two();
+    let c = &(10 / x);
+    let d = &mut 6;
+    let e = &s[0];
+    *a + *b + *c + *d
+}

@@ -1,0 +1,26 @@
+// bluing: wrong-kind, wrong-kind, wrong-kind, wrong-kind
+// rustc: error
+// In a struct's or enum's definition, `Self` is only a type: not a
+// value, struct literal or pattern.
+pub enum Value {
+    A = {
+        let _x = Self;
+        0
+    },
+}
+pub enum Literal {
+    A = {
+        let _x = Self {};
+        0
+    },
+}
+pub struct Unit;
+pub enum Pattern {
+    A = match Unit {
+        Self => 0,
+    },
+}
+pub struct Tuple([u8; {
+    let _x = Self;
+    0
+}]);

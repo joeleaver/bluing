@@ -1,0 +1,10 @@
+// A panic (an index out of bounds) aborts: wasm's `unreachable`.
+// trap
+fn main() {
+    let values = [1u8, 2, 3];
+    let mut i = 0;
+    while i < 3 {
+        i += 1;
+    }
+    let _ = values[i];
+}

@@ -1,0 +1,18 @@
+f::{constant#0}: usize = {
+    let mut _0: usize;
+    let mut _1: (usize, bool);
+
+    bb0: {
+        _1 = MulWithOverflow(const N, const 2_usize);
+        assert(!move (_1.1: bool), "attempt to compute `{} * {}`, which would overflow", const N, const 2_usize) -> [success: bb1, unwind: bb2];
+    }
+
+    bb1: {
+        _0 = move (_1.0: usize);
+        return;
+    }
+
+    bb2 (cleanup): {
+        resume;
+    }
+}

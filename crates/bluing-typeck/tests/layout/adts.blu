@@ -1,0 +1,62 @@
+// Structs (reordered unless `repr(C)`), and enums: tagged, with explicit
+// discriminants, in a niche, `repr(C)`, uninhabited variants.
+pub struct Padded { pub a: u8, pub b: u32, pub c: u16 }
+#[repr(C)]
+pub struct InOrder { pub a: u8, pub b: u32, pub c: u16 }
+#[repr(transparent)]
+pub struct Wrapper(pub u64);
+pub struct Generic<T> { pub flag: bool, pub value: T }
+pub struct Tail<T: ?Sized> { pub len: u16, pub data: T }
+pub struct Unit;
+
+pub type PaddedT = Padded;
+pub type InOrderT = InOrder;
+pub type WrapperT = Wrapper;
+pub type GenericU8 = Generic<u8>;
+pub type GenericU64 = Generic<u64>;
+pub type GenericRef = Generic<&'static u8>;
+pub type TailRef = &'static Tail<[u8]>;
+pub type TailSized = Tail<[u8; 3]>;
+pub type UnitT = Unit;
+
+pub enum Fieldless { A, B, C }
+pub enum Discriminants { A = -3, B = 10, C = 200 }
+pub enum Big { A = 0, B = 70000 }
+pub enum OneVariant { Only(u32) }
+pub enum Mixed { A(u8, bool), B, C(u32) }
+pub enum Wide { A(u64), B(u8) }
+pub enum Small { A(u8), B(u8) }
+pub enum WithPtr { A(&'static u8), B(u32) }
+pub enum Niche { Empty, Value(char) }
+pub enum ManyNiche { A, B, C, Value(bool) }
+pub enum AfterNiche { Big(u32, bool), Small(u8) }
+pub enum Void {}
+pub enum Partly { A(u8), B(Void), C }
+#[repr(C)]
+pub enum CEnum { A(u8), B(u16) }
+#[repr(C)]
+pub enum CFieldless { A, B }
+
+pub type FieldlessT = Fieldless;
+pub type DiscriminantsT = Discriminants;
+pub type BigT = Big;
+pub type OneVariantT = OneVariant;
+pub type MixedT = Mixed;
+pub type WideT = Wide;
+pub type SmallT = Small;
+pub type WithPtrT = WithPtr;
+pub type NicheT = Niche;
+pub type ManyNicheT = ManyNiche;
+pub type AfterNicheT = AfterNiche;
+pub type PartlyT = Partly;
+pub type CEnumT = CEnum;
+pub type CFieldlessT = CFieldless;
+pub type OptionRef = Option<&'static u32>;
+pub type OptionBool = Option<bool>;
+pub type OptionOptionBool = Option<Option<bool>>;
+pub type OptionChar = Option<char>;
+pub type OptionU8 = Option<u8>;
+pub type OptionUnit = Option<()>;
+pub type OptionPair = Option<(u32, bool)>;
+pub type OptionVoid = Option<Void>;
+pub type ResultLike = Result<u32, bool>;

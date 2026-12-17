@@ -1,0 +1,116 @@
+fn variants(_1: E<T>) -> u32 {
+    debug e => _1;
+    let mut _0: u32;
+    let mut _2: isize;
+    let _3: T;
+    let _4: ();
+    let mut _5: T;
+    let _6: T;
+    let _7: ();
+    let mut _8: T;
+    let mut _9: bool;
+    let mut _10: bool;
+    let mut _11: isize;
+    let mut _12: isize;
+    let mut _13: isize;
+    scope 1 {
+        debug x => _3;
+    }
+    scope 2 {
+        debug y => _6;
+    }
+
+    bb0: {
+        _10 = const false;
+        _9 = const false;
+        _9 = const true;
+        _10 = const true;
+        PlaceMention(_1);
+        _2 = discriminant(_1);
+        switchInt(move _2) -> [0: bb4, 1: bb3, 2: bb2, otherwise: bb1];
+    }
+
+    bb1: {
+        unreachable;
+    }
+
+    bb2: {
+        _0 = const 0_u32;
+        goto -> bb9;
+    }
+
+    bb3: {
+        StorageLive(_6);
+        _6 = move ((_1 as Two).1: T);
+        StorageLive(_7);
+        StorageLive(_8);
+        _8 = move _6;
+        _7 = consume::<T>(move _8) -> [return: bb7, unwind unreachable];
+    }
+
+    bb4: {
+        StorageLive(_3);
+        _3 = move ((_1 as One).0: T);
+        StorageLive(_4);
+        StorageLive(_5);
+        _5 = move _3;
+        _4 = consume::<T>(move _5) -> [return: bb5, unwind unreachable];
+    }
+
+    bb5: {
+        StorageDead(_5);
+        StorageDead(_4);
+        _0 = const 1_u32;
+        goto -> bb6;
+    }
+
+    bb6: {
+        StorageDead(_3);
+        goto -> bb9;
+    }
+
+    bb7: {
+        StorageDead(_8);
+        StorageDead(_7);
+        _0 = const 2_u32;
+        goto -> bb8;
+    }
+
+    bb8: {
+        StorageDead(_6);
+        goto -> bb9;
+    }
+
+    bb9: {
+        goto -> bb16;
+    }
+
+    bb10: {
+        return;
+    }
+
+    bb11: {
+        goto -> bb10;
+    }
+
+    bb12: {
+        goto -> bb11;
+    }
+
+    bb13: {
+        goto -> bb11;
+    }
+
+    bb14: {
+        drop(((_1 as Two).0: T)) -> [return: bb13, unwind unreachable];
+    }
+
+    bb15: {
+        goto -> bb11;
+    }
+
+    bb16: {
+        _11 = discriminant(_1);
+        switchInt(move _11) -> [0: bb12, 1: bb14, otherwise: bb15];
+    }
+}

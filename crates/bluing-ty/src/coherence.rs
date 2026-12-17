@@ -39,6 +39,24 @@ pub struct TraitRef {
 }
 
 impl TyCx<'_> {
+    /// Whether two lists of arguments cannot be equal, judged by the outer
+    /// shape of their types alone (rustc's "fast reject").
+    pub fn args_may_unify(&self, a: Substs, b: Substs) -> bool {
+        self.interner
+            .args(a)
+            .iter()
+            .zip(self.interner.args(b))
+            .all(|(x, y)| match (x, y) {
+                (GenericArg::Ty(x), GenericArg::Ty(y)) => {
+                    match (self.simplify(*x), self.simplify(*y)) {
+                        (Some(x), Some(y)) => x == y,
+                        _ => true,
+                    }
+                }
+                _ => true,
+            })
+    }
+
     pub fn simplify(&self, ty: Ty) -> Option<SimplifiedType> {
         Some(match self.interner.kind(ty) {
             TyKind::Adt(adt, _) => SimplifiedType::Adt(*adt),
@@ -55,7 +73,11 @@ impl TyCx<'_> {
             TyKind::Tuple(_) => SimplifiedType::Tuple,
             TyKind::Never => SimplifiedType::Never,
             TyKind::FnPtr(_) => SimplifiedType::FnPtr,
-            TyKind::FnDef(..) | TyKind::Param(_) | TyKind::Infer(_) | TyKind::Error => return None,
+            TyKind::FnDef(..)
+            | TyKind::Param(_)
+            | TyKind::Alias(_)
+            | TyKind::Infer(_)
+            | TyKind::Error => return None,
         })
     }
 
@@ -63,73 +85,49 @@ impl TyCx<'_> {
         let hir = self.hir;
         for (id, imp) in hir.impls.iter() {
             let self_ty = self.impl_self_ty(id);
-            let trait_ref = imp
-                .trait_ref
-                .as_ref()
-                .and_then(|path| self.lower_trait_ref(id, path, self_ty));
+            let trait_ref = self.impl_trait_ref(id);
             if let Some(trait_ref) = trait_ref {
-                self.impl_trait_refs.insert(id, trait_ref);
+                self.trait_impls
+                    .entry(trait_ref.trait_id)
+                    .or_default()
+                    .push(id);
             }
             self.check_constrained(id, self_ty, trait_ref);
             if imp.trait_ref.is_none() {
                 self.register_inherent(id, self_ty);
             }
         }
-        self.check_inherent_duplicates();
+        self.check_inherent_items();
     }
 
-    /// Inherent impls of the same type may not define the same name twice
-    /// (functions and constants share a namespace), and may not define
-    /// associated types, which are unstable.
-    fn check_inherent_duplicates(&mut self) {
+    /// Inherent impls may not define associated types, which are unstable.
+    /// (Their duplicate items are found with coherence, in type checking.)
+    fn check_inherent_items(&mut self) {
         let hir = self.hir;
-        let groups: Vec<Vec<ImplId>> = self.inherent_impls.values().cloned().collect();
-        for impls in groups {
-            // Impls with the same self type, ignoring lifetimes.
-            let mut by_type: Vec<(Ty, Vec<ImplId>)> = Vec::new();
-            for id in impls {
-                let ty = self.impl_self_ty(id);
-                let ty = crate::fold::erase_regions(&mut self.interner, ty);
-                match by_type.iter_mut().find(|(t, _)| *t == ty) {
-                    Some((_, ids)) => ids.push(id),
-                    None => by_type.push((ty, vec![id])),
-                }
-            }
-            for (_, ids) in by_type {
-                let mut seen: Vec<(bluing_hir::Name, ImplId)> = Vec::new();
-                for id in ids {
-                    for &item in &hir.impls[id].items {
-                        let (name, loc) = match item {
-                            AssocItem::Fn(f) => {
-                                (hir.functions[f].name.clone(), hir.functions[f].loc)
-                            }
-                            AssocItem::Const(c) => match &hir.consts[c].name {
-                                Some(name) => (name.clone(), hir.consts[c].loc),
-                                None => continue,
-                            },
-                            AssocItem::TypeAlias(a) => {
-                                let alias = &hir.type_aliases[a];
-                                let message =
-                                    "inherent associated types are not supported in Bluing";
-                                self.error(
-                                    alias.loc.file,
-                                    alias.loc.range,
-                                    Code::Unsupported,
-                                    message,
-                                );
-                                continue;
-                            }
-                        };
-                        // Duplicates within one impl were reported with its items.
-                        if seen.iter().any(|(n, other)| *n == name && *other != id) {
-                            let message = format!("duplicate definitions with name `{name}`");
-                            self.error(loc.file, loc.range, Code::Duplicate, message);
-                        }
-                        seen.push((name, id));
-                    }
+        for (_, imp) in hir.impls.iter().filter(|(_, imp)| imp.trait_ref.is_none()) {
+            for &item in &imp.items {
+                if let AssocItem::TypeAlias(a) = item {
+                    let alias = &hir.type_aliases[a];
+                    let message = "inherent associated types are not supported in Bluing";
+                    self.error(alias.loc.file, alias.loc.range, Code::Unsupported, message);
                 }
             }
         }
+    }
+
+    /// The trait an impl implements, lowered once.
+    pub fn impl_trait_ref(&mut self, id: ImplId) -> Option<TraitRef> {
+        if let Some(&trait_ref) = self.impl_trait_refs.get(id) {
+            return Some(trait_ref);
+        }
+        if !self.impl_trait_refs_lowered.insert(id) {
+            return None;
+        }
+        let path = self.hir.impls[id].trait_ref.as_ref()?;
+        let self_ty = self.impl_self_ty(id);
+        let trait_ref = self.lower_trait_ref(id, path, self_ty)?;
+        self.impl_trait_refs.insert(id, trait_ref);
+        Some(trait_ref)
     }
 
     fn lower_trait_ref(
@@ -148,17 +146,25 @@ impl TyCx<'_> {
         let mut cx = self.signature_ctx(
             imp.loc.file,
             &generics,
-            RegionMode::Fresh,
+            RegionMode::Fresh(id),
             "implementations",
         );
+        cx.next_anon = crate::collect::first_elided_param(imp);
         cx.self_ty = Some(self_ty);
         let last = path.segments.last()?;
+        let errors = self.diagnostics.len();
         let substs = self.generic_args(
             &mut cx,
             GenericOwner::Trait(trait_id),
             last.args.as_ref(),
             last.range,
             vec![GenericArg::Ty(self_ty)],
+        );
+        debug_assert!(
+            self.diagnostics.len() > errors
+                || cx.next_anon
+                    == crate::collect::first_elided_param(imp) + imp.elided_in_trait_ref,
+            "lowering an impl's trait reference finds the elided lifetimes resolution counted"
         );
         Some(TraitRef { trait_id, substs })
     }

@@ -1,0 +1,109 @@
+// Float `%`: libm's `fmodf` and `fmod`, exact, the sign of the dividend:
+// NaN and infinity cases, `|x| < |y|`, zero remainders, subnormals, and
+// each length of reduction (short, the loop `f64` takes below 32 bits of
+// exponent difference, widening division, and `linear_mul_reduction`, a
+// power of two divisor included), then checksums over pseudo-random
+// operands.
+
+pub fn rem32(a: f32, b: f32) -> f32 { a % b }
+pub fn rem64(a: f64, b: f64) -> f64 { a % b }
+
+// run: rem32(5.5, 2)
+// run: rem32(-5.5, 2)
+// run: rem32(5.5, -2)
+// run: rem32(-5.5, -2)
+// run: rem32(1, 0)
+// run: rem32(inf, 1)
+// run: rem32(NaN, 1)
+// run: rem32(1, NaN)
+// run: rem32(1, inf)
+// run: rem32(-0.0, 1)
+// run: rem32(0, -1)
+// run: rem32(4, 2)
+// run: rem32(-4, 2)
+// run: rem32(0.75, 1)
+// run: rem32(1e-45, 1e-45)
+// run: rem32(3e-45, 2e-45)
+// run: rem32(1e-38, 3e-45)
+// run: rem32(3.4028235e38, 3)
+// run: rem32(3.4028235e38, 1e-45)
+// run: rem32(3.4028235e38, 2)
+// run: rem32(3.4028235e38, 1.1754944e-38)
+// run: rem32(1e10, 0.1)
+// run: rem32(16777216, 3.3)
+// run: rem32(1.5, 1.0000001)
+
+// run: rem64(5.5, 2)
+// run: rem64(-5.5, 2)
+// run: rem64(5.5, -2)
+// run: rem64(1, 0)
+// run: rem64(-inf, 2)
+// run: rem64(NaN, 2)
+// run: rem64(2, -inf)
+// run: rem64(-0.0, 3)
+// run: rem64(6, 3)
+// run: rem64(-6, 3)
+// run: rem64(5e-324, 5e-324)
+// run: rem64(1.5e-323, 1e-323)
+// run: rem64(2.2250738585072014e-308, 5e-324)
+// run: rem64(1e-300, 3e-310)
+// run: rem64(10, 3)
+// run: rem64(1e9, 7.3)
+// run: rem64(1e15, 0.7)
+// run: rem64(1e19, 0.3)
+// run: rem64(1e30, 1.7)
+// run: rem64(1e300, 7.3)
+// run: rem64(1e300, 1e-300)
+// run: rem64(1.7976931348623157e308, 3)
+// run: rem64(1.7976931348623157e308, 5e-324)
+// run: rem64(1.7976931348623157e308, 2)
+// run: rem64(1.7976931348623157e308, 1024)
+// run: rem64(1e100, 0.5)
+// run: rem64(3.141592653589793, 1.5707963267948966)
+// run: rem64(1.0000000000000002, 1)
+
+fn next(x: u64) -> u64 {
+    let x = x ^ (x << 13);
+    let x = x ^ (x >> 7);
+    x ^ (x << 17)
+}
+
+// The remainder's ratio to the divisor, to 2^-32, and whether it is zero.
+fn digest(sum: u64, r: f64, b: f64) -> u64 {
+    let ratio = (r / b * 4294967296.0) as i64 as u64;
+    sum ^ ratio ^ (sum << 7) ^ ((r == 0.0) as u64)
+}
+
+// Operands of magnitudes from about 2^-64 to 2^64 (exponent differences
+// past 64), signed.
+pub fn rems(seed: u64, n: u32) -> u64 {
+    let mut x = seed;
+    let mut sum = 0;
+    let mut i = 0;
+    while i < n {
+        x = next(x);
+        let p = (x >> ((x % 64) as u32)) as f64;
+        x = next(x);
+        let q = (x >> ((x % 64) as u32)) as f64 + 1.0;
+        x = next(x);
+        let r = (x >> ((x % 64) as u32)) as f64;
+        x = next(x);
+        let s = (x >> ((x % 64) as u32)) as f64 + 1.0;
+        let a = if x % 2 == 0 { p / q } else { -(p / q) };
+        let b = r / s;
+        if b != 0.0 {
+            sum = digest(sum, a % b, b);
+            let a32 = a as f32;
+            let b32 = b as f32;
+            if b32 != 0.0 {
+                sum = digest(sum, (a32 % b32) as f64, b32 as f64);
+            }
+        }
+        i += 1;
+    }
+    sum
+}
+
+// run: rems(1, 300)
+// run: rems(88172645463325252, 300)
+// run: rems(2463534242, 300)

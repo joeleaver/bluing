@@ -1,0 +1,22 @@
+// bluing: const-eval, const-eval, const-eval
+// rustc: error
+// options: allow-unsafe
+// What promotion leaves to constant evaluation to reject (E0080): a
+// promoted call that fails, and memory that is not promoted (a local's)
+// pointed to by a final value or read once it is gone.
+pub const fn bad(i: usize) -> u32 {
+    [1][i]
+}
+pub const CALL: (u32, &u32) = (1, &bad(2));
+pub const DANGLING: *const i32 = {
+    let x = 5;
+    &x as *const i32
+};
+pub const FREED: i32 = {
+    let p: *const i32;
+    {
+        let x = 1;
+        p = &x as *const i32;
+    }
+    unsafe { *p }
+};

@@ -1,0 +1,7 @@
+// bluing: non-const, non-const, non-const
+// rustc: error
+// A mutable borrow of a temporary extended to the end of the program in a
+// constant's or immutable static's final value (E0764).
+pub const CONST: &mut i32 = &mut 5;
+pub static STATIC: &mut i32 = &mut 5;
+pub const NESTED: (i32, &mut i32) = (1, &mut 2);

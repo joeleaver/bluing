@@ -1,0 +1,16 @@
+// bluing: cycle, cycle
+// rustc: error
+// A discriminant that needs itself, through a cast (which names the
+// written discriminant it counts from) or the enum's layout.
+pub enum Cast {
+    A = Cast::B as isize,
+    B,
+}
+pub const fn make() -> isize {
+    let _e = Layout::B;
+    0
+}
+pub enum Layout {
+    A = make(),
+    B,
+}

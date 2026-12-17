@@ -1,0 +1,57 @@
+// Trait methods resolved at concrete types: impls' methods, a trait's
+// default, inherent methods of generic impls, constructors made function
+// pointers, and the clone of a tuple, whose shim clones each field.
+pub mod m {
+    pub struct W<T>(pub T);
+    impl<T> W<T> {
+        pub fn get<U>(&self, u: U) -> U {
+            u
+        }
+    }
+    pub enum E {
+        V(u8),
+        U,
+    }
+}
+pub trait Tr {
+    fn provided(&self) -> u8 {
+        1
+    }
+    fn req(&self);
+}
+pub struct S;
+impl Tr for S {
+    fn req(&self) {}
+}
+impl<T> Tr for m::W<T> {
+    fn req(&self) {}
+}
+fn g<T: Tr>(t: &T) -> u8 {
+    t.req();
+    t.provided()
+}
+pub struct K;
+impl Clone for K {
+    fn clone(&self) -> K {
+        K
+    }
+}
+pub fn uses() {
+    let w = m::W(1u16);
+    w.get(&5i64);
+    g(&S);
+    g(&w);
+    let f: fn(u8) -> m::E = m::E::V;
+    let c: fn(u8) -> m::W<u8> = m::W;
+    let _ = (f, c);
+    let t = (K, 2u8);
+    let _ = t.clone();
+}
+impl Clone for m::W<u8> {
+    fn clone(&self) -> Self {
+        m::W(self.0)
+    }
+}
+pub fn clones(w: &m::W<u8>) -> m::W<u8> {
+    w.clone()
+}

@@ -1,0 +1,8 @@
+MONO_ITEM fn <[u8; 2] as LenOf>::len_of
+MONO_ITEM fn array::<2>
+MONO_ITEM fn inner::<A, 3>
+MONO_ITEM fn inner::<B, 3>
+MONO_ITEM fn only_for_one
+MONO_ITEM fn outer::<A>
+MONO_ITEM fn outer::<B>
+MONO_ITEM fn run

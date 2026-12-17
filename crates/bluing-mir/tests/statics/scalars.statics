@@ -1,0 +1,30 @@
+== U8
+size 1, align 1: ff
+== I32
+size 4, align 4: fc ff ff ff
+== U128
+size 16, align 16: ff ff 00 00 00 00 00 00 00 00 00 00 10 00 00 00
+== I64
+size 8, align 8: ff ff ff ff ff ff ff ff
+== F32
+size 4, align 4: 9a 99 99 3e
+== F64
+size 8, align 8: 55 55 55 55 55 55 d5 3f
+== NAN
+size 8, align 8: 00 00 00 00 00 00 f8 7f
+== FLOAT_TO_INT
+size 8, align 4: fd ff ff ff 80 ff 00 00
+== INT_TO_FLOAT
+size 16, align 8: 00 00 00 00 00 00 14 c0 00 00 80 4b 00 00 80 7f
+== TRUNCATE
+size 8, align 4: ff ff ff ff 34 c8 fd ff
+== CHARS
+size 12, align 4: e9 00 00 00 7a 00 00 00 42 00 00 00
+== BOOLS
+size 3, align 1: 01 00 01
+== NEG
+size 8, align 4: 2c 01 __ __ 00 00 c0 bf
+== FIB
+size 4, align 4: 6d 1a 00 00
+== GCD
+size 8, align 8: 15 00 00 00 00 00 00 00

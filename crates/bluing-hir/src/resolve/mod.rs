@@ -2,13 +2,16 @@
 //! lifetime in item signatures. The rules are described in DESIGN.md under
 //! "Name resolution".
 
+mod bound_vars;
 mod duplicates;
+mod entry;
 mod env;
 mod imports;
 mod paths;
 mod res;
 mod scope;
 mod signatures;
+mod stability;
 mod types;
 mod visibility;
 
@@ -16,9 +19,16 @@ pub use res::{LifetimeRes, PathRes, PrimTy, Res, SelfTyOf};
 pub use scope::{Binding, BindingSource, ModuleScope, NameBindings, Namespace, ScopeDef};
 pub use visibility::Visibility;
 
+pub(crate) use bound_vars::resolve_bound_vars;
+pub(crate) use entry::find_entry_fns;
 pub(crate) use env::{Lookup, NameEnv};
-pub(crate) use signatures::{container_scope, scope};
-pub(crate) use types::{LexScope, TypeResolver};
+pub(crate) use imports::GlobSource;
+pub use signatures::SigScope;
+pub(crate) use signatures::{container_scope, scope, sig_scope};
+pub use types::{AnonConstRules, ScopeOrigin};
+pub(crate) use types::{
+    AnonConstSource, AnonConstSyntax, LexScope, TypeResolver, is_lone_name, peek_value_path,
+};
 
 use std::collections::BTreeMap;
 
@@ -27,7 +37,8 @@ use la_arena::ArenaMap;
 
 use crate::hir::{AssocItem, Fields, Hir, ModuleItem, RawVisibility};
 use crate::{
-    CrateGraph, CrateId, DefId, ImportId, LifetimeId, ModuleId, Name, PathId, StructId, VariantId,
+    CrateGraph, CrateId, DefId, FnId, ImportId, LifetimeId, ModuleId, Name, PathId, StructId,
+    VariantId,
 };
 
 /// The owner of a list of fields.
@@ -47,8 +58,19 @@ pub struct Resolutions {
     pub field_visibilities: BTreeMap<FieldOwner, Vec<Visibility>>,
     /// The standard prelude module of each script crate.
     pub preludes: ArenaMap<CrateId, ModuleId>,
+    /// The visibility of each import.
+    pub import_visibilities: ArenaMap<ImportId, Visibility>,
+    /// The binding each single import re-exports, in each namespace it
+    /// binds: the next link of a re-export chain.
+    pub(crate) import_sources: BTreeMap<(ImportId, Namespace), Binding>,
+    /// What each resolved glob import imports from.
+    pub(crate) glob_sources: BTreeMap<ImportId, imports::GlobSource>,
     paths: Vec<Option<PathRes>>,
     lifetimes: Vec<Option<LifetimeRes>>,
+    /// The anonymous constants in signatures, for body lowering.
+    pub(crate) anon_const_sources: Vec<AnonConstSource>,
+    /// The `main` of each executable crate that has one.
+    pub entry_fns: ArenaMap<CrateId, FnId>,
 }
 
 impl Resolutions {
@@ -88,6 +110,7 @@ pub(crate) fn resolve(
     resolver.check_duplicates();
     resolver.resolve_imports();
     resolver.resolve_signatures();
+    resolver.out.import_visibilities = std::mem::take(&mut resolver.import_vis);
     (resolver.out, resolver.diagnostics)
 }
 

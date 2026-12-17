@@ -1,0 +1,12 @@
+// bluing: lint
+// rustc: error
+// `overflowing_literals` counts a literal as negated only under an odd
+// chain of negations, as rustc's lint: in `-(-128i8)` the outer negation
+// keeps the inner one from negating `128i8`, which is out of range.
+// `-(128i8)` and `-(-(-128i8))` are in range.
+pub fn parenthesized() -> i8 {
+    -(128i8)
+}
+pub fn twice() -> i8 {
+    -(-128i8)
+}

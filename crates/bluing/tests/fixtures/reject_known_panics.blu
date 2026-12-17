@@ -1,0 +1,75 @@
+// bluing: lint, lint, lint, lint, lint, lint, lint, lint, lint, lint, lint, lint, lint, lint, lint, lint
+// rustc: error
+// rustc's known-panics lint, constant propagation over runtime MIR:
+// overflowing arithmetic, shifts, negation and casts
+// (`arithmetic_overflow`), and divisions, remainders and indexes known
+// to panic (`unconditional_panic`), through locals, fields and a match
+// on a known variant; in an unused associated constant and in a
+// constant promoted out of a `const fn` too.
+pub fn shift() -> u8 {
+    1u8 << 9
+}
+pub fn add() -> u8 {
+    200u8 + 100
+}
+pub fn sub(x: u32) -> u32 {
+    let a = 3u32;
+    let b = a - 4;
+    b + x
+}
+pub fn mul() -> i16 {
+    let a = 300i16;
+    a * 200
+}
+pub fn neg() -> i8 {
+    let m = -128i8;
+    -m
+}
+pub fn add_wide() -> i128 {
+    let max = 170141183460469231731687303715884105727i128;
+    max + 1
+}
+pub fn neg_wide() -> i128 {
+    let min = -170141183460469231731687303715884105728i128;
+    -min
+}
+pub fn div() -> i32 {
+    5 / 0
+}
+pub fn rem(x: i32) -> i32 {
+    x % (1 - 1)
+}
+pub fn div_overflow() -> i32 {
+    -2147483648i32 / -1
+}
+pub fn index() -> u8 {
+    let a = [1u8, 2, 3];
+    let i = 2 + 2;
+    a[i]
+}
+pub fn through_fields() -> u8 {
+    let t = (250u8, 7u8);
+    t.0 + t.1
+}
+pub fn cast() -> u8 {
+    let x = 300u16 as u8;
+    x + 255
+}
+pub enum E {
+    A,
+    B,
+}
+pub fn known_switch() -> u8 {
+    let e = E::B;
+    match e {
+        E::A => 0,
+        E::B => 255u8 + 1,
+    }
+}
+pub struct S;
+impl S {
+    pub const C: u8 = 255 + 1;
+}
+pub const fn promoted() -> &'static i8 {
+    &(-(-127i8 - 1))
+}

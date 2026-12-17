@@ -1,0 +1,37 @@
+// Where niches go: reordered towards an end of a struct, variants fitting
+// before or after the niche of another, absent variants, nested options.
+pub enum Void {}
+pub struct BoolLast(pub u8, pub [u8; 16], pub bool);
+pub struct BoolsAndInt { pub a: bool, pub b: u32, pub c: bool, pub d: bool }
+pub struct Aligned { pub a: u8, pub b: [u8; 4], pub c: u32 }
+pub struct Jagged((u8, u8, u8, bool), (u8, bool, u8));
+pub enum Around { Big(u8, u32, bool), Before(u8), After(u16, u8) }
+pub enum Absent { A(u32), B(Void), C(u32, Void) }
+pub enum Tie { A(bool), B(u8) }
+pub enum Chars { A(char), B(char) }
+pub enum Wrapping { A = 0, B = -1, C = 127, D = -128 }
+pub enum Pointers { Ref(&'static u8), Raw(*const u8), Nothing }
+pub enum Floats { A(f64), B(u32) }
+pub enum Wide128 { A(u128), B(u8) }
+
+pub type BoolLastT = BoolLast;
+pub type BoolsAndIntT = BoolsAndInt;
+pub type AlignedT = Aligned;
+pub type JaggedT = Jagged;
+pub type AroundT = Around;
+pub type AbsentT = Absent;
+pub type TieT = Tie;
+pub type CharsT = Chars;
+pub type WrappingT = Wrapping;
+pub type PointersT = Pointers;
+pub type FloatsT = Floats;
+pub type Wide128T = Wide128;
+pub type OptionBoolLast = Option<BoolLast>;
+pub type OptionAround = Option<Around>;
+pub type OptionOptionChar = Option<Option<char>>;
+pub type OptionTie = Option<Tie>;
+pub type OptionSlice = Option<&'static [u8]>;
+pub type OptionFn = Option<fn() -> u8>;
+pub type ArrayOfBools = Option<[bool; 3]>;
+pub type EmptyArrayAligned = (u8, [u64; 0]);
+pub type ResultOfOptions = Result<Option<u8>, Option<u16>>;

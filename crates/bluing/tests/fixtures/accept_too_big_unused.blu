@@ -1,0 +1,12 @@
+// bluing: ok
+// rustc: ok
+// Types too big for wasm32 in code that code generation does not compile:
+// a private function nothing calls, a generic function never
+// instantiated, and a type only named behind a reference.
+fn unused() {
+    let _big: [u8; 1 << 31];
+}
+pub fn generic<T>() {
+    let _big: [T; 1 << 31];
+}
+pub fn behind(_r: &[u8; 1 << 31]) {}

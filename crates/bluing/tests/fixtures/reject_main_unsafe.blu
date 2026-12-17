@@ -1,0 +1,5 @@
+// bluing: main-signature
+// rustc: error
+// options: bin, allow-unsafe
+// `main` is not `unsafe` (E0580).
+unsafe fn main() {}

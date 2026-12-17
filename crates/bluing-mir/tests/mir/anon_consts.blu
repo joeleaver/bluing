@@ -1,0 +1,11 @@
+// mir: S-a-{constant#0}, f-{constant#0}, f-{constant#1}
+pub const N: usize = 2;
+pub const fn double(x: usize) -> usize {
+    x * 2
+}
+pub struct S {
+    pub a: [u8; double(N) + 1],
+}
+pub fn f() -> [u8; N * 2] {
+    [0; { let n = N; n + n }]
+}

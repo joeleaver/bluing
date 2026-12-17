@@ -1,0 +1,32 @@
+// References: to other statics, to memory of the static's own (also
+// nested), to slices and strings, function pointers, and mutable statics.
+pub static A: u32 = 7;
+pub static REF: &u32 = &A;
+pub static REF_FIELD: &u16 = &PAIR.1;
+pub static PAIR: (u8, u16) = (1, 2);
+pub static OWN: &u32 = &5;
+pub static NESTED: &&(u8, &u8) = &&(1, &2);
+pub static SLICE: &[u16] = &[1, 2, 3];
+pub static STR: &str = "héllo";
+pub static BYTES: &[u8; 3] = b"abc";
+pub static OPTION_REF: (Option<&u32>, Option<&u32>) = (Some(&A), None);
+pub struct Node {
+    pub next: Option<&'static Node>,
+    pub value: u8,
+}
+pub static LIST: Node = Node { next: Some(&Node { next: None, value: 2 }), value: 1 };
+pub static CYCLE_A: Node = Node { next: Some(&CYCLE_B), value: 1 };
+pub static CYCLE_B: Node = Node { next: Some(&CYCLE_A), value: 2 };
+pub const fn double(x: u32) -> u32 {
+    x * 2
+}
+pub static FN: fn(u32) -> u32 = double;
+pub static mut COUNTER: u32 = 3;
+pub static mut BUFFER: &mut [u8] = &mut [1, 2];
+pub static READ_MUT: u32 = unsafe { COUNTER } + 1;
+pub struct Tail<T: ?Sized> {
+    pub len: u8,
+    pub data: T,
+}
+pub static UNSIZED: &Tail<[u16]> = &Tail { len: 2, data: [5, 6] };
+pub static INDEX: u16 = SLICE[2] + UNSIZED.data[1];

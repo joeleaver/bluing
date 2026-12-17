@@ -3,7 +3,7 @@
 #![allow(dead_code)] // Each test binary uses a different subset.
 
 use bluing::{Checked, MemoryProvider, Options, VfsPath, check};
-use bluing_base::{Code, LineIndex};
+use bluing_base::{Code, LineIndex, Severity};
 
 /// The directory script files live under in tests.
 pub const ROOT_DIR: &str = "/script";
@@ -20,12 +20,32 @@ pub fn check_files_with(files: &[(&str, &str)], options: &Options) -> Checked {
         provider.insert(VfsPath::new(format!("{ROOT_DIR}/{path}")), *text);
     }
     let root = VfsPath::new(format!("{ROOT_DIR}/{}", files[0].0));
-    check(root, &provider, options).expect("the crate root exists")
+    let checked = check(root, &provider, options).expect("the crate root exists");
+    // A crate without errors has a module, which is valid wasm.
+    let has_errors = checked.diagnostics.iter().any(|d| d.is_error());
+    assert_eq!(
+        checked.module.is_none(),
+        has_errors,
+        "a module unless errors"
+    );
+    if let Some(module) = &checked.module {
+        wasmparser::validate(module).expect("the module is valid wasm");
+    }
+    checked
 }
 
 /// The codes of every diagnostic, in order.
 pub fn codes(checked: &Checked) -> Vec<Code> {
     checked.diagnostics.iter().map(|d| d.code).collect()
+}
+
+/// The severity and code of every diagnostic, in order.
+pub fn expected(checked: &Checked) -> Vec<(Severity, Code)> {
+    checked
+        .diagnostics
+        .iter()
+        .map(|d| (d.severity, d.code))
+        .collect()
 }
 
 /// Every diagnostic rendered as `path:line:col: code: message`, for failure
@@ -38,8 +58,13 @@ pub fn render(checked: &Checked) -> String {
             let file = checked.files.get(d.file);
             let pos = LineIndex::new(&file.text).line_col(d.range.start());
             format!(
-                "{}:{}:{}: {}: {}\n",
-                file.path, pos.line, pos.col, d.code, d.message
+                "{}:{}:{}: {}{}: {}\n",
+                file.path,
+                pos.line,
+                pos.col,
+                if d.is_error() { "" } else { "warning: " },
+                d.code,
+                d.message
             )
         })
         .collect()
@@ -48,16 +73,18 @@ pub fn render(checked: &Checked) -> String {
 /// A test case written as one file:
 ///
 /// ```text
-/// // bluing: ok                 (or a comma-separated list of codes)
+/// // bluing: ok                 (or a comma-separated list of codes,
+/// //                              warnings as `warning(code)`)
 /// // rustc: ok                  (or `error`)
-/// // options: allow-unsafe      (optional)
+/// // options: allow-unsafe, bin (optional; `bin` compiles an executable,
+/// //                              as `--crate-type bin`)
 /// //- main.blu                  (optional; starts a file, default main.blu)
 /// ...source...
 /// ```
 pub struct Fixture {
     pub files: Vec<(String, String)>,
-    /// The diagnostic codes Bluing must report, in order. Empty means none.
-    pub bluing: Vec<Code>,
+    /// The diagnostics Bluing must report, in order. Empty means none.
+    pub bluing: Vec<(Severity, Code)>,
     pub rustc_ok: bool,
     pub options: Options,
 }
@@ -75,6 +102,7 @@ impl Fixture {
             for option in value.split(',').map(str::trim) {
                 match option {
                     "allow-unsafe" => options.allow_unsafe = true,
+                    "bin" => options.crate_type = bluing::CrateType::Bin,
                     other => return Err(format!("unknown option `{other}`")),
                 }
             }
@@ -85,8 +113,19 @@ impl Fixture {
         } else {
             bluing
                 .split(',')
-                .map(|name| Code::from_name(name.trim()).ok_or(format!("unknown code `{name}`")))
-                .collect::<Result<_, _>>()?
+                .map(|name| {
+                    let name = name.trim();
+                    let (severity, code) = match name
+                        .strip_prefix("warning(")
+                        .and_then(|rest| rest.strip_suffix(')'))
+                    {
+                        Some(code) => (Severity::Warning, code),
+                        None => (Severity::Error, name),
+                    };
+                    let code = Code::from_name(code).ok_or(format!("unknown code `{name}`"))?;
+                    Ok((severity, code))
+                })
+                .collect::<Result<_, String>>()?
         };
         let rustc_ok = match rustc.as_str() {
             "ok" => true,

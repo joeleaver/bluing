@@ -1,0 +1,42 @@
+// bluing: ok
+// rustc: ok
+// Constant expressions behind references that rustc promotes to live as
+// long as the program: in `const fn`s, constants and statics, also calls
+// of `const fn`s in constants and statics, a known index into an array
+// and division by a known divisor in the promoted value, `&mut []`, and a
+// generic constant whose value has nothing to keep it from being promoted.
+pub const fn promoted() -> &'static u32 {
+    &5
+}
+pub const FROM_FN: &u32 = promoted();
+pub const fn id(x: &u32) -> &u32 {
+    x
+}
+pub const ARGUMENT: &u32 = id(&5);
+pub static IN_STATIC: &u32 = id(&6);
+pub const fn two() -> u32 {
+    2
+}
+pub const CALL: &u32 = &two();
+pub static NESTED: &(u32, &u32) = &(1, &two());
+pub const I: usize = 1;
+pub const D: u32 = 2;
+pub const fn computed() -> &'static (i32, u32) {
+    &([1, 2, 3][I] + 1, 10 / D)
+}
+pub const COMPUTED: &(i32, u32) = computed();
+pub const fn empty() -> &'static mut [i32] {
+    &mut []
+}
+pub const EMPTY: &[i32] = empty();
+pub struct W<T>(T);
+impl<T: Copy> W<T> {
+    pub const NONE: Option<T> = None;
+    pub const fn none() -> &'static Option<T> {
+        &Self::NONE
+    }
+}
+pub const GENERIC: &Option<u8> = W::<u8>::none();
+pub fn in_fn() -> &'static [u8] {
+    &[1, 2, 3]
+}

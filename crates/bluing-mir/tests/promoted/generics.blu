@@ -1,0 +1,29 @@
+// Promotion in generic code, of a constant with the item's generic
+// arguments: of a value without fields (whatever its type), and of a
+// constant whose value has nothing that keeps it from being promoted, as
+// const checking of the constant's body finds; not of one that could have
+// interior mutability (a call's result of a generic type).
+// promoted: none, assoc, call
+pub struct W<T>(T);
+impl<T: Copy> W<T> {
+    pub const A: Option<T> = None;
+    pub const B: Option<T> = W::<T>::make();
+    pub const fn make() -> Option<T> {
+        None
+    }
+}
+pub fn none<T>() -> &'static Option<T> {
+    &None
+}
+pub fn assoc<T: Copy>() -> &'static Option<T> {
+    &W::<T>::A
+}
+pub fn call<T: Copy>() -> u32 {
+    let _b = &W::<T>::B;
+    0
+}
+pub fn uses() -> u32 {
+    let _n = none::<u8>();
+    let _a = assoc::<u8>();
+    call::<u8>()
+}

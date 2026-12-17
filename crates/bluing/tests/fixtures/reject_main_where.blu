@@ -1,0 +1,9 @@
+// bluing: main-signature
+// rustc: error
+// options: bin
+// `main` has no `where` clause (E0646).
+fn main()
+where
+    u8: Copy,
+{
+}

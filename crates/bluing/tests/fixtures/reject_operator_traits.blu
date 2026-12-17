@@ -1,0 +1,61 @@
+// bluing: trait-bound, trait-bound, trait-bound, trait-bound, operator, trait-bound, trait-bound, trait-bound, type-mismatch, trait-bound, operator, type-mismatch
+// rustc: error
+use std::ops::{Add, Deref, Index};
+pub struct P(pub i32);
+pub struct OnlyDeref(pub i32);
+impl Deref for OnlyDeref {
+    type Target = i32;
+    fn deref(&self) -> &i32 {
+        &self.0
+    }
+}
+pub struct Text;
+impl Add for Text {
+    type Output = u8;
+    fn add(self, _rhs: Text) -> u8 {
+        0
+    }
+}
+pub struct Table;
+impl Index<usize> for Table {
+    type Output = u8;
+    fn index(&self, _i: usize) -> &u8 {
+        &0
+    }
+}
+pub fn add_without_impl(a: P, b: P) {
+    let _ = a + b;
+}
+pub fn compare_without_impl(a: P, b: P) -> bool {
+    a == b
+}
+pub fn order_without_impl(a: P, b: P) -> bool {
+    a < b
+}
+pub fn negate_without_impl(a: P) {
+    let _ = -a;
+}
+pub fn index_without_impl(a: P) {
+    let _ = a[0];
+}
+pub fn deref_without_impl(a: P) {
+    let _ = *a;
+}
+pub fn assign_through_deref(mut w: OnlyDeref) {
+    *w = 1;
+}
+pub fn index_mut_without_impl(mut t: Table) {
+    t[0] = 1;
+}
+pub fn wrong_output(a: Text, b: Text) -> Text {
+    a + b
+}
+pub fn generic_without_bound<T>(a: T, b: T) {
+    let _ = a + b;
+}
+pub fn wrong_index_type(t: Table) {
+    let _ = t[true];
+}
+pub fn mismatched_primitives(a: u8, b: u16) {
+    let _ = a + b;
+}

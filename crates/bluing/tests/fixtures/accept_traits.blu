@@ -1,0 +1,145 @@
+// bluing: ok
+// rustc: ok
+// Traits: methods (required, default, generic), associated constants and
+// types with normalization, supertraits, generic traits, blanket impls,
+// trait methods called by method syntax and by path, and the traits in
+// scope.
+pub mod shapes {
+    pub trait Area {
+        fn area(&self) -> u32;
+    }
+    pub struct Square(pub u32);
+    impl Area for Square {
+        fn area(&self) -> u32 {
+            self.0 * self.0
+        }
+    }
+}
+
+use shapes::Area as _;
+
+pub trait Named {
+    const NAME: u8;
+    fn name(&self) -> u8 {
+        Self::NAME
+    }
+}
+
+pub trait Container {
+    type Item: Copy;
+    fn first(&self) -> Self::Item;
+    fn first_twice(&self) -> (Self::Item, Self::Item) {
+        let item = self.first();
+        (item, item)
+    }
+}
+
+pub trait Labeled: Named {
+    fn label(&self) -> u8 {
+        self.name() + 1
+    }
+}
+
+pub trait Convert<T> {
+    fn convert(&self) -> T;
+}
+
+pub trait Make {
+    fn make() -> Self;
+}
+
+pub struct Bytes(pub u8, pub u8);
+
+impl Named for Bytes {
+    const NAME: u8 = 7;
+}
+
+impl Labeled for Bytes {}
+
+impl Container for Bytes {
+    type Item = u8;
+    fn first(&self) -> u8 {
+        self.0
+    }
+}
+
+impl Convert<u16> for Bytes {
+    fn convert(&self) -> u16 {
+        1
+    }
+}
+
+impl Convert<bool> for Bytes {
+    fn convert(&self) -> bool {
+        true
+    }
+}
+
+impl Make for Bytes {
+    fn make() -> Bytes {
+        Bytes(0, 0)
+    }
+}
+
+pub trait Describe {
+    fn describe(&self) -> u8;
+}
+
+impl<T: Copy> Describe for T {
+    fn describe(&self) -> u8 {
+        1
+    }
+}
+
+impl<'a> Make for &'a str {
+    fn make() -> Self {
+        "made"
+    }
+}
+
+pub fn sum_first<C: Container<Item = u8>>(c: &C) -> u8 {
+    c.first() + c.first_twice().1
+}
+
+pub fn generic_items<C>(c: &C) -> (C::Item, <C as Container>::Item)
+where
+    C: Container,
+{
+    (c.first(), C::first(c))
+}
+
+pub fn through_supertrait<L: Labeled>(l: &L) -> u8 {
+    l.name() + l.label() + L::NAME
+}
+
+pub fn make_one<M: Make>() -> M {
+    M::make()
+}
+
+pub fn calls(b: Bytes, square: shapes::Square) -> u32 {
+    let a = b.first();
+    let n = b.name() + b.label() + Bytes::NAME + <Bytes as Named>::NAME;
+    let c: u16 = b.convert();
+    let d: bool = Convert::convert(&b);
+    let e = <Bytes as Convert<u16>>::convert(&b);
+    let made: Bytes = make_one();
+    let text: &str = Make::make();
+    let described = 5u8.describe() + (1u8, 2u16).describe();
+    let copied = (Some(1u8).clone(), Ok::<u8, bool>(2).clone(), (3u8, true).clone(), [4u8; 2].clone());
+    let _ = (d, e, made, text, copied, Bytes::first(&b));
+    square.area() + u32::from_byte(a + n + described + sum_first(&b)) + c_to_u32(c)
+}
+
+pub trait FromByte {
+    fn from_byte(byte: u8) -> Self;
+}
+
+impl FromByte for u32 {
+    fn from_byte(_byte: u8) -> u32 {
+        0
+    }
+}
+
+pub fn c_to_u32(_c: u16) -> u32 {
+    0
+}

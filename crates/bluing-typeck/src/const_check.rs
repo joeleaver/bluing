@@ -1,0 +1,180 @@
+//! What constant contexts (constants, statics and `const fn` bodies) may
+//! not do, as rustc's const checking rejects it whether or not the code
+//! runs: call functions that are not `const fn` (every trait method, so
+//! every overloaded operator and `Deref`), call function pointers, compare
+//! pointers or cast them to integers.
+//!
+//! Dropping a value whose destructor may not be `const` (of a type
+//! parameter, so far) is also an error, but whether a value is dropped
+//! needs move analysis (milestone 5): a constant context with values of
+//! such types is reported as not supported yet.
+
+use bluing_base::{Code, TextRange};
+use bluing_hir::body::{BinaryOp, BodyOwner, Expr, ExprId, UnaryOp};
+use bluing_hir::hir::Container;
+use bluing_hir::{FnId, Name};
+use bluing_ty::ty::{CallableId, Ty, TyKind};
+
+use crate::fn_ctxt::FnCtxt;
+use crate::results::{CastKind, DerefStep};
+
+impl FnCtxt<'_, '_> {
+    /// Checks the body if it is a constant context.
+    pub fn check_const_context(&mut self) {
+        let Some(context) = self.const_context() else {
+            return;
+        };
+        let body = self.body;
+        for (expr, kind) in body.exprs.iter() {
+            let range = self.expr_range(expr);
+            // A coerced block is reported at its value.
+            let coercion_range = self.coercion_range(expr);
+            self.check_const_derefs(expr, coercion_range, context);
+            match kind {
+                Expr::Call { callee, .. } => {
+                    let Some(&callee_ty) = self.results.expr_tys.get(*callee) else {
+                        continue;
+                    };
+                    match self.cx.interner.kind(callee_ty).clone() {
+                        TyKind::FnDef(CallableId::Fn(id), _) => {
+                            self.check_const_fn_call(id, range, context);
+                        }
+                        TyKind::FnPtr(_) => {
+                            let message =
+                                format!("function pointer calls are not allowed in {context}");
+                            self.error(range, Code::NonConst, message);
+                        }
+                        _ => {}
+                    }
+                }
+                Expr::MethodCall { .. } => {
+                    if let Some(&method) = self.results.method_calls.get(expr) {
+                        self.check_const_fn_call(method, range, context);
+                    }
+                }
+                Expr::Unary {
+                    op: UnaryOp::Deref,
+                    expr: operand,
+                } if self.results.overloaded.contains_idx(expr) => {
+                    let ty = self.results.expr_tys[*operand];
+                    self.report_const_deref(ty, range, context);
+                }
+                Expr::Binary {
+                    op: BinaryOp::Cmp(_),
+                    lhs,
+                    ..
+                } if !self.results.overloaded.contains_idx(expr) => {
+                    let lhs_ty = self.results.expr_tys[*lhs];
+                    if matches!(
+                        self.cx.interner.kind(lhs_ty),
+                        TyKind::RawPtr(..) | TyKind::FnPtr(_)
+                    ) {
+                        let message = "pointers cannot be reliably compared during const eval";
+                        self.error(range, Code::NonConst, message);
+                    }
+                }
+                Expr::Cast { .. } => {
+                    if let Some(CastKind::PtrAddr | CastKind::FnPtrAddr) =
+                        self.results.casts.get(expr)
+                    {
+                        let message = "pointers cannot be cast to integers during const eval";
+                        self.error(range, Code::NonConst, message);
+                    }
+                }
+                _ => {
+                    if self.results.overloaded.contains_idx(expr) {
+                        let message = format!("cannot call non-const operator in {context}");
+                        self.error(range, Code::NonConst, message);
+                    }
+                }
+            }
+        }
+        self.check_const_drops(context);
+    }
+
+    /// "constants", "statics" or "constant functions", if the body is one.
+    fn const_context(&self) -> Option<&'static str> {
+        match self.body.owner {
+            BodyOwner::Const(_) | BodyOwner::AnonConst(_) => Some("constants"),
+            BodyOwner::Static(_) => Some("statics"),
+            BodyOwner::Fn(id) => self.cx.hir.functions[id]
+                .is_const
+                .then_some("constant functions"),
+        }
+    }
+
+    fn check_const_fn_call(&mut self, id: FnId, range: TextRange, context: &str) {
+        let function = &self.cx.hir.functions[id];
+        let name = function.name.clone();
+        let message = match function.container {
+            Container::Trait(_) => trait_call(&name, context),
+            Container::Impl(impl_id) if self.cx.hir.impls[impl_id].trait_ref.is_some() => {
+                trait_call(&name, context)
+            }
+            _ if function.is_const => return,
+            _ if function.self_param.is_some() => {
+                format!("cannot call non-const method `{name}` in {context}")
+            }
+            _ => format!("cannot call non-const function `{name}` in {context}"),
+        };
+        self.error(range, Code::NonConst, message);
+    }
+
+    /// Dereferences through `Deref` among `expr`'s adjustments.
+    fn check_const_derefs(&mut self, expr: ExprId, range: TextRange, context: &str) {
+        let Some(adjustment) = self.results.adjustments.get(expr) else {
+            return;
+        };
+        let Some(&first) = self.results.expr_tys.get(expr) else {
+            return;
+        };
+        let mut ty = first;
+        for deref in adjustment.derefs.clone() {
+            if let DerefStep::Overloaded(_) = deref.step {
+                self.report_const_deref(ty, range, context);
+                return;
+            }
+            ty = deref.target;
+        }
+    }
+
+    fn report_const_deref(&mut self, ty: Ty, range: TextRange, context: &str) {
+        let message = format!(
+            "cannot perform non-const deref coercion on `{}` in {context}",
+            self.display(ty)
+        );
+        self.error(range, Code::NonConst, message);
+    }
+
+    /// Reports, once, a value whose type may need dropping.
+    fn check_const_drops(&mut self, context: &str) {
+        let body = self.body;
+        let mut values: Vec<(TextRange, Ty)> = Vec::new();
+        for (expr, &ty) in self.results.expr_tys.iter() {
+            values.push((self.expr_range(expr), ty));
+        }
+        for (pat, &ty) in self.results.pat_tys.iter() {
+            let range = body.pat_ranges.get(pat).copied().unwrap_or_default();
+            values.push((range, ty));
+        }
+        values.sort_by_key(|(range, _)| (range.start(), range.end()));
+        for (range, ty) in values {
+            if self.solver().needs_drop(ty) {
+                let message = format!(
+                    "a value of type `{}` in {context} may be dropped, and checking whether it \
+                     is needs move analysis, which is not supported yet",
+                    self.display(ty)
+                );
+                self.error(range, Code::NotYetSupported, message);
+                return;
+            }
+        }
+    }
+}
+
+fn trait_call(name: &Name, context: &str) -> String {
+    format!(
+        "cannot call non-const associated function `{name}` in {context}: functions of traits \
+         are never `const`"
+    )
+}

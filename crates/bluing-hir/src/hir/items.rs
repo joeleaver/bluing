@@ -77,6 +77,8 @@ pub struct GenericParams {
     /// Lifetime, type and const parameters in declaration order.
     pub params: Vec<GenericParam>,
     pub where_predicates: Vec<WherePredicate>,
+    /// The parameter list `<...>`, if written.
+    pub range: Option<TextRange>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -90,6 +92,9 @@ pub struct GenericParam {
 pub enum GenericParamKind {
     Lifetime {
         bounds: Vec<LifetimeRef>,
+        /// A fresh parameter an elided lifetime of an impl header stands
+        /// for (rustc's `'_` parameters), appended after the written ones.
+        elided: bool,
     },
     Type {
         bounds: Vec<TypeBound>,
@@ -137,7 +142,19 @@ pub struct Struct {
     pub vis: RawVisibility,
     pub generics: GenericParams,
     pub fields: Fields,
-    pub derives: Vec<Name>,
+    pub repr: Repr,
+}
+
+/// The `#[repr(...)]` hints of a struct or enum Bluing supports.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Repr {
+    /// The first `repr` attribute, if there is one.
+    pub range: Option<TextRange>,
+    /// `repr(C)`: fields in order, as C lays them out.
+    pub c: bool,
+    /// `repr(transparent)`: laid out as its one field that is not a
+    /// zero-sized type of alignment 1.
+    pub transparent: bool,
 }
 
 #[derive(Debug)]
@@ -148,7 +165,7 @@ pub struct Enum {
     pub vis: RawVisibility,
     pub generics: GenericParams,
     pub variants: Vec<VariantId>,
-    pub derives: Vec<Name>,
+    pub repr: Repr,
 }
 
 #[derive(Debug)]
@@ -174,7 +191,43 @@ pub struct Function {
     pub is_const: bool,
     pub is_async: bool,
     pub is_unsafe: bool,
+    /// The first well-formed `#[inline]` attribute, which rustc keeps.
+    pub inline: InlineAttr,
     pub body: Option<InFile<AstPtr<ast::BlockExpr>>>,
+    /// For a function of an `extern "C"` block (`std`'s only), what the
+    /// host provides it as.
+    pub foreign: Option<ForeignFn>,
+}
+
+impl Function {
+    /// Whether this is an intrinsic: a `std` function marked `#[lang]`
+    /// and written without a body, which the compiler provides.
+    pub fn is_intrinsic(&self) -> bool {
+        self.body.is_none()
+            && self.foreign.is_none()
+            && matches!(self.container, Container::Module(_))
+    }
+}
+
+/// A function the host provides: a wasm import, from the module its
+/// block's `#[link(wasm_import_module = "...")]` names (rustc's default
+/// is `env`), by the function's name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForeignFn {
+    pub module: String,
+}
+
+/// What `#[inline]` asks of a function.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum InlineAttr {
+    #[default]
+    None,
+    /// `#[inline]`
+    Hint,
+    /// `#[inline(always)]`
+    Always,
+    /// `#[inline(never)]`
+    Never,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -222,6 +275,10 @@ pub struct Impl {
     pub generics: GenericParams,
     pub trait_ref: Option<Path>,
     pub self_ty: TypeRef,
+    /// How many of the elided lifetime parameters at the end of
+    /// `generics` are in the trait reference; the rest are in the self
+    /// type.
+    pub elided_in_trait_ref: u32,
     pub items: Vec<AssocItem>,
     pub is_unsafe: bool,
 }

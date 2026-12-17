@@ -1,0 +1,267 @@
+// Places in memory: locals borrowed (in the frame), read and written
+// through references and raw pointers, fields of a place, arguments
+// borrowed, recursion with frames, and pointers compared and cast.
+// Addresses are each compiler's own, so only what is read through
+// pointers, their equality, their alignment, and the order of two fields
+// of one value are run.
+
+pub fn read_through(a: u32) -> u32 {
+    let x = a;
+    let r = &x;
+    *r + 1
+}
+
+pub fn write_through(a: u32) -> u32 {
+    let mut x = a;
+    let r = &mut x;
+    *r += 5;
+    x
+}
+
+fn bump(r: &mut u32) {
+    *r += 1;
+}
+
+pub fn bumped(a: u32) -> u32 {
+    let mut x = a;
+    bump(&mut x);
+    bump(&mut x);
+    bump(&mut x);
+    x
+}
+
+fn swap(a: &mut u64, b: &mut u64) {
+    let t = *a;
+    *a = *b;
+    *b = t;
+}
+
+pub fn swapped(a: u64, b: u64) -> u64 {
+    let mut x = a;
+    let mut y = b;
+    swap(&mut x, &mut y);
+    x - y
+}
+
+pub fn twice_removed(a: i16) -> i16 {
+    let x = a;
+    let r = &x;
+    let rr = &r;
+    **rr
+}
+
+// `r` is borrowed, so in memory: `*r` dereferences a pointer read from
+// the frame.
+pub fn borrowed_pointer(a: u32) -> u32 {
+    let x = a;
+    let r = &x;
+    let rr = &r;
+    *r + **rr
+}
+
+pub fn narrow(a: i8, b: u8, c: i16) -> i32 {
+    let x = a;
+    let y = b;
+    let z = c;
+    let p = &x;
+    let q = &y;
+    let s = &z;
+    *p as i32 * 1000000 + *q as i32 * 1000 + *s as i32
+}
+
+pub fn wide(a: u128) -> u64 {
+    let mut v = a;
+    let r = &mut v;
+    *r += 1;
+    (v >> 64) as u64 ^ v as u64
+}
+
+pub fn floats(a: f64) -> f64 {
+    let mut v = a;
+    let r = &mut v;
+    *r *= 2.0;
+    let f = 1.5f32;
+    let g = &f;
+    v + *g as f64
+}
+
+pub fn letter(c: char) -> char {
+    let x = c;
+    let r = &x;
+    *r
+}
+
+pub fn mut_arg(mut a: u32, b: bool) -> u32 {
+    let r = &mut a;
+    if b {
+        *r *= 2;
+    }
+    a
+}
+
+const PAIR: (u32, u8) = (70000, 200);
+
+pub fn fields(add: u8) -> u32 {
+    let mut p = PAIR;
+    let second = &mut p.1;
+    *second = *second / 2 + add;
+    let first = &p.0;
+    *first + p.1 as u32
+}
+
+// A constant whose payload is not initialized, through memory.
+const NONE: Option<u8> = None;
+
+pub fn uninit_through_memory(a: u8) -> u8 {
+    let n = NONE;
+    let r = &n;
+    let m = *r;
+    let s = &m;
+    let x = a;
+    let t = &x;
+    *t
+}
+
+fn depth(n: u32) -> u32 {
+    let x = n;
+    let r = &x;
+    if n == 0 { 0 } else { *r + depth(n - 1) }
+}
+
+pub fn recursive(n: u32) -> u32 {
+    depth(n)
+}
+
+// A frame of 64 bytes.
+fn big_frame(a: u32) -> u32 {
+    let w = a as u128;
+    let x = w + 1;
+    let y = w + 2;
+    let z = w + 3;
+    let p = &w;
+    let q = &x;
+    let r = &y;
+    let s = &z;
+    (*p + *q + *r + *s) as u32
+}
+
+// Each call's frame is popped: the stack (1 MiB) would not hold them all.
+pub fn many_calls(n: u32) -> u32 {
+    let mut sum = 0;
+    let mut i = 0;
+    while i < n {
+        sum += big_frame(i % 7);
+        i += 1;
+    }
+    sum
+}
+
+pub fn overflow_through(a: u8) -> u8 {
+    let mut x = a;
+    let r = &mut x;
+    *r += 100;
+    x
+}
+
+// run: read_through(41)
+// run: write_through(4294967290)
+// run: write_through(4294967291)
+// run: bumped(7)
+// run: swapped(10, 3)
+// run: swapped(3, 10)
+// run: twice_removed(-300)
+// run: borrowed_pointer(20)
+// run: narrow(-5, 250, -32768)
+// run: wide(18446744073709551615)
+// run: wide(340282366920938463463374607431768211455)
+// run: floats(1.25)
+// run: letter('é')
+// run: mut_arg(21, true)
+// run: mut_arg(21, false)
+// run: fields(7)
+// run: uninit_through_memory(9)
+// run: recursive(1000)
+// run: many_calls(20000)
+// run: overflow_through(100)
+// run: overflow_through(200)
+
+pub fn raw_read(a: u32) -> u32 {
+    let x = a;
+    let p = &x as *const u32;
+    unsafe { *p }
+}
+
+pub fn raw_write(a: u32) -> u32 {
+    let mut x = 0;
+    let p = &mut x as *mut u32;
+    unsafe {
+        *p = a;
+        *p += 1;
+    }
+    x
+}
+
+pub fn raw_to_raw(a: u32) -> u32 {
+    let x = a;
+    let p = &x as *const u32;
+    let pp = &p as *const *const u32;
+    unsafe { **pp }
+}
+
+pub fn low_byte(a: u32) -> u8 {
+    let x = a;
+    let p = &x as *const u32 as *const u8;
+    unsafe { *p }
+}
+
+pub fn through_address(a: u32) -> u32 {
+    let x = a;
+    let address = &x as *const u32 as usize;
+    let p = address as *const u32;
+    unsafe { *p }
+}
+
+pub fn aligned() -> bool {
+    let a = 1u32;
+    let b = 2u64;
+    let c = 3u128;
+    let d = 4u16;
+    (&a as *const u32 as usize) % 4 == 0
+        && (&b as *const u64 as usize) % 8 == 0
+        && (&c as *const u128 as usize) % 16 == 0
+        && (&d as *const u16 as usize) % 2 == 0
+}
+
+pub fn same_pointer(a: bool) -> bool {
+    let x = 1u32;
+    let y = 2u32;
+    let p = &x as *const u32;
+    let q = if a { &x as *const u32 } else { &y as *const u32 };
+    p == q
+}
+
+pub fn fields_in_order() -> bool {
+    let p = PAIR;
+    let first = &p.0 as *const u32 as *const u8 as usize;
+    let second = &p.1 as *const u8 as usize;
+    first < second && first + 4 == second
+}
+
+pub fn made_const(a: u32) -> u32 {
+    let mut x = a;
+    let p = &mut x as *mut u32;
+    let q = p as *const u32;
+    unsafe { *q * 3 }
+}
+
+// run: raw_read(9)
+// run: raw_write(41)
+// run: raw_to_raw(123)
+// run: low_byte(258)
+// run: low_byte(4294967295)
+// run: through_address(77)
+// run: aligned()
+// run: same_pointer(true)
+// run: same_pointer(false)
+// run: fields_in_order()
+// run: made_const(11)
