@@ -1,0 +1,599 @@
+// Enums: tags written and read directly or in a niche (each of rustc's
+// decodings: one niched variant, niche values at the start or end of the
+// valid range compared unsigned or signed, and the general distance),
+// at 8 to 128 bits and in pointers; variants built as values and into
+// places, matched as values and through downcasts in memory, passed by
+// pointer and as an integer, and variant constructors called as
+// functions.
+
+#[derive(Clone, Copy)]
+enum Color {
+    Red,
+    Green = 10,
+    Blue,
+}
+
+#[derive(Clone, Copy)]
+enum Neg {
+    A = -5,
+    B,
+    C = 100,
+}
+
+fn color(n: u8) -> Color {
+    match n {
+        0 => Color::Red,
+        1 => Color::Green,
+        _ => Color::Blue,
+    }
+}
+
+fn neg(n: u8) -> Neg {
+    match n {
+        0 => Neg::A,
+        1 => Neg::B,
+        _ => Neg::C,
+    }
+}
+
+pub fn c_like(n: u8) -> i32 {
+    let c = color(n);
+    let m = neg(n);
+    let code = match c {
+        Color::Red => 1,
+        Color::Green => 2,
+        Color::Blue => 3,
+    };
+    code * 1000 + c as i32 * 10 + m as i32
+}
+
+// Negative discriminants read from a signed tag.
+pub fn matched_neg(n: u8) -> u32 {
+    match neg(n) {
+        Neg::A => 1,
+        Neg::B => 2,
+        Neg::C => 3,
+    }
+}
+
+// run: c_like(0)
+// run: c_like(1)
+// run: c_like(2)
+// run: matched_neg(0)
+// run: matched_neg(1)
+// run: matched_neg(2)
+
+fn opt(n: u32, some: bool) -> Option<u32> {
+    if some { Some(n) } else { None }
+}
+
+fn unwrap_or(o: Option<u32>, d: u32) -> u32 {
+    match o {
+        Some(x) => x,
+        None => d,
+    }
+}
+
+pub fn option_u32(n: u32, some: bool) -> u32 {
+    let o = opt(n, some);
+    let is_some = match o {
+        Some(_) => 1,
+        None => 0,
+    };
+    unwrap_or(o, 7) * 10 + is_some
+}
+
+pub fn option_narrow(n: u8, some: bool) -> i32 {
+    let a: Option<u8> = if some { Some(n) } else { None };
+    let b: Option<i8> = if some { Some(n as i8) } else { None };
+    let x = match a {
+        Some(v) => v as i32,
+        None => -1,
+    };
+    let y = match b {
+        Some(v) => v as i32,
+        None => -1000,
+    };
+    x * 10000 + y
+}
+
+pub fn option_wide(n: u64, some: bool) -> u64 {
+    let a: Option<u64> = if some { Some(n) } else { None };
+    let b: Option<u128> = if some { Some(n as u128 * 3) } else { None };
+    let x = match a {
+        Some(v) => v,
+        None => 1,
+    };
+    let y = match b {
+        Some(v) => (v >> 1) as u64,
+        None => 2,
+    };
+    x ^ y
+}
+
+pub fn option_bool_char(b: bool, c: char, some: bool) -> u32 {
+    let ob: Option<bool> = if some { Some(b) } else { None };
+    let oc: Option<char> = if some { Some(c) } else { None };
+    let x = match ob {
+        Some(true) => 1,
+        Some(false) => 2,
+        None => 3,
+    };
+    let y = match oc {
+        Some(c) => c as u32,
+        None => 0,
+    };
+    x * 10000000 + y
+}
+
+fn double(x: u32) -> u32 {
+    x * 2
+}
+
+pub fn option_pointers(n: u32, some: bool) -> u32 {
+    let v = n;
+    let r: Option<&u32> = if some { Some(&v) } else { None };
+    let f: Option<fn(u32) -> u32> = if some { Some(double) } else { None };
+    let x = match r {
+        Some(r) => *r,
+        None => 5,
+    };
+    let y = match f {
+        Some(f) => f(n),
+        None => 6,
+    };
+    x + y * 100
+}
+
+// run: option_u32(42, true)
+// run: option_u32(42, false)
+// run: option_narrow(200, true)
+// run: option_narrow(200, false)
+// run: option_wide(12345678901234, true)
+// run: option_wide(12345678901234, false)
+// run: option_bool_char(true, 'é', true)
+// run: option_bool_char(false, 'x', true)
+// run: option_bool_char(false, 'x', false)
+// run: option_pointers(21, true)
+// run: option_pointers(21, false)
+
+// A narrow field of a variant held as the enum's scalar of the other
+// signedness.
+fn mixed(n: u8, ok: bool) -> Result<i8, u8> {
+    if ok { Ok(n as i8) } else { Err(n) }
+}
+
+fn mixed_value(r: Result<i8, u8>) -> i32 {
+    match r {
+        Ok(v) => v as i32,
+        Err(e) => e as i32 + 1000,
+    }
+}
+
+pub fn mixed_signs(n: u8, ok: bool) -> i32 {
+    let r = mixed(n, ok);
+    mixed_value(r)
+}
+
+// run: mixed_signs(200, true)
+// run: mixed_signs(200, false)
+
+// Niches below the valid range (unsigned `<=`), above it (`>=`), in a
+// range that wraps unsigned (signed `>=`), several below (`<=`), in a
+// `char`, in 64- and 128-bit tags, and in a range that wraps both ways
+// (the general distance).
+#[derive(Clone, Copy)]
+enum Low {
+    X = 5,
+    Y = 6,
+}
+
+#[derive(Clone, Copy)]
+enum UnderLow {
+    I(Low),
+    A,
+    B,
+}
+
+#[derive(Clone, Copy)]
+enum High {
+    X = 250,
+    Y = 251,
+}
+
+#[derive(Clone, Copy)]
+enum OverHigh {
+    I(High),
+    A,
+    B,
+}
+
+#[derive(Clone, Copy)]
+enum Signed {
+    A = -2,
+    B = -1,
+    C = 0,
+    D = 1,
+}
+
+#[derive(Clone, Copy)]
+enum OverSigned {
+    I(Signed),
+    E,
+    F,
+}
+
+#[derive(Clone, Copy)]
+enum SignedHigh {
+    A = 120,
+    B = 127,
+}
+
+#[derive(Clone, Copy)]
+enum WrapSigned {
+    I(SignedHigh),
+    E,
+    F,
+    G,
+    H,
+    J,
+    K,
+    L,
+    M,
+    N,
+}
+
+#[derive(Clone, Copy)]
+enum CharMany {
+    C(char),
+    A,
+    B,
+    D,
+}
+
+#[derive(Clone, Copy)]
+enum Over64 {
+    O(Option<u64>),
+    A,
+    B,
+}
+
+#[derive(Clone, Copy)]
+enum Over128 {
+    O(Option<u128>),
+    A,
+    B,
+}
+
+pub fn under_low(n: u8) -> u32 {
+    let e = match n {
+        0 => UnderLow::I(Low::X),
+        1 => UnderLow::I(Low::Y),
+        2 => UnderLow::A,
+        _ => UnderLow::B,
+    };
+    let kind = match e {
+        UnderLow::I(_) => 1,
+        UnderLow::A => 2,
+        UnderLow::B => 3,
+    };
+    let inner = match e {
+        UnderLow::I(Low::X) => 10,
+        UnderLow::I(Low::Y) => 20,
+        _ => 30,
+    };
+    kind + inner
+}
+
+pub fn over_high(n: u8) -> u32 {
+    let e = match n {
+        0 => OverHigh::I(High::X),
+        1 => OverHigh::I(High::Y),
+        2 => OverHigh::A,
+        _ => OverHigh::B,
+    };
+    match e {
+        OverHigh::I(High::X) => 1,
+        OverHigh::I(High::Y) => 2,
+        OverHigh::A => 3,
+        OverHigh::B => 4,
+    }
+}
+
+pub fn over_signed(n: u8) -> u32 {
+    let e = match n {
+        0 => OverSigned::I(Signed::A),
+        1 => OverSigned::I(Signed::B),
+        2 => OverSigned::I(Signed::C),
+        3 => OverSigned::I(Signed::D),
+        4 => OverSigned::E,
+        _ => OverSigned::F,
+    };
+    match e {
+        OverSigned::I(s) => 10 + (s as i32 + 2) as u32,
+        OverSigned::E => 5,
+        OverSigned::F => 6,
+    }
+}
+
+pub fn wrap_signed(n: u8) -> u32 {
+    let e = match n {
+        0 => WrapSigned::I(SignedHigh::A),
+        1 => WrapSigned::I(SignedHigh::B),
+        2 => WrapSigned::E,
+        3 => WrapSigned::H,
+        _ => WrapSigned::N,
+    };
+    match e {
+        WrapSigned::I(SignedHigh::A) => 1,
+        WrapSigned::I(SignedHigh::B) => 2,
+        WrapSigned::E => 3,
+        WrapSigned::H => 4,
+        WrapSigned::N => 5,
+        _ => 6,
+    }
+}
+
+pub fn char_many(c: char, n: u8) -> u32 {
+    let e = match n {
+        0 => CharMany::C(c),
+        1 => CharMany::A,
+        2 => CharMany::B,
+        _ => CharMany::D,
+    };
+    match e {
+        CharMany::C(c) => c as u32,
+        CharMany::A => 1,
+        CharMany::B => 2,
+        CharMany::D => 3,
+    }
+}
+
+pub fn over_wide(x: u64, n: u8) -> u64 {
+    let a = match n {
+        0 => Over64::O(Some(x)),
+        1 => Over64::O(None),
+        2 => Over64::A,
+        _ => Over64::B,
+    };
+    let b = match n {
+        0 => Over128::O(Some(x as u128 + 1)),
+        1 => Over128::O(None),
+        2 => Over128::A,
+        _ => Over128::B,
+    };
+    let p = match a {
+        Over64::O(Some(v)) => v,
+        Over64::O(None) => 1,
+        Over64::A => 2,
+        Over64::B => 3,
+    };
+    let q = match b {
+        Over128::O(Some(v)) => v as u64,
+        Over128::O(None) => 10,
+        Over128::A => 20,
+        Over128::B => 30,
+    };
+    p * 100 + q
+}
+
+// A valid range across 127 and 128, compared unsigned, and a signed tag
+// compared unsigned.
+#[derive(Clone, Copy)]
+enum Cross {
+    A = 120,
+    B = 130,
+}
+
+#[derive(Clone, Copy)]
+enum OverCross {
+    I(Cross),
+    X,
+    Y,
+}
+
+#[derive(Clone, Copy)]
+enum Minus {
+    A = -10,
+    B = -9,
+}
+
+#[derive(Clone, Copy)]
+enum OverMinus {
+    I(Minus),
+    X,
+    Y,
+}
+
+pub fn across(n: u8) -> u32 {
+    let a = match n {
+        0 => OverCross::I(Cross::A),
+        1 => OverCross::I(Cross::B),
+        2 => OverCross::X,
+        _ => OverCross::Y,
+    };
+    let b = match n {
+        0 => OverMinus::I(Minus::A),
+        1 => OverMinus::I(Minus::B),
+        2 => OverMinus::X,
+        _ => OverMinus::Y,
+    };
+    let x = match a {
+        OverCross::I(Cross::A) => 1,
+        OverCross::I(Cross::B) => 2,
+        OverCross::X => 3,
+        OverCross::Y => 4,
+    };
+    let y = match b {
+        OverMinus::I(Minus::A) => 10,
+        OverMinus::I(Minus::B) => 20,
+        OverMinus::X => 30,
+        OverMinus::Y => 40,
+    };
+    x + y
+}
+
+// run: across(0)
+// run: across(1)
+// run: across(2)
+// run: across(3)
+// run: under_low(0)
+// run: under_low(1)
+// run: under_low(2)
+// run: under_low(3)
+// run: over_high(0)
+// run: over_high(1)
+// run: over_high(2)
+// run: over_high(3)
+// run: over_signed(0)
+// run: over_signed(1)
+// run: over_signed(2)
+// run: over_signed(3)
+// run: over_signed(4)
+// run: over_signed(5)
+// run: wrap_signed(0)
+// run: wrap_signed(1)
+// run: wrap_signed(2)
+// run: wrap_signed(3)
+// run: wrap_signed(4)
+// run: char_many('q', 0)
+// run: char_many('q', 1)
+// run: char_many('q', 2)
+// run: char_many('q', 3)
+// run: over_wide(77, 0)
+// run: over_wide(18446744073709551615, 0)
+// run: over_wide(77, 1)
+// run: over_wide(77, 2)
+// run: over_wide(77, 3)
+
+#[derive(Clone, Copy)]
+enum In {
+    A = -100,
+    B = 20,
+}
+
+#[derive(Clone, Copy)]
+enum Many {
+    I(In),
+    V0, V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15,
+    V16, V17, V18, V19, V20, V21, V22, V23, V24, V25, V26, V27, V28, V29,
+    V30, V31, V32, V33, V34, V35, V36, V37, V38, V39, V40, V41, V42, V43,
+    V44, V45, V46, V47, V48, V49, V50, V51, V52, V53, V54, V55, V56, V57,
+    V58, V59, V60, V61, V62, V63, V64, V65, V66, V67, V68, V69, V70, V71,
+    V72, V73, V74, V75, V76, V77, V78, V79, V80, V81, V82, V83, V84, V85,
+    V86, V87, V88, V89, V90, V91, V92, V93, V94, V95, V96, V97, V98, V99,
+    V100, V101, V102, V103, V104, V105, V106, V107, V108, V109, V110, V111,
+    V112, V113, V114, V115, V116, V117, V118, V119,
+}
+
+fn many(n: u8) -> Many {
+    match n {
+        0 => Many::I(In::A),
+        1 => Many::I(In::B),
+        2 => Many::V0,
+        3 => Many::V1,
+        4 => Many::V64,
+        5 => Many::V100,
+        _ => Many::V119,
+    }
+}
+
+pub fn wraps_both_ways(n: u8) -> u32 {
+    match many(n) {
+        Many::I(In::A) => 1,
+        Many::I(In::B) => 2,
+        Many::V0 => 3,
+        Many::V1 => 4,
+        Many::V64 => 5,
+        Many::V100 => 6,
+        Many::V119 => 7,
+        _ => 8,
+    }
+}
+
+// run: wraps_both_ways(0)
+// run: wraps_both_ways(1)
+// run: wraps_both_ways(2)
+// run: wraps_both_ways(3)
+// run: wraps_both_ways(4)
+// run: wraps_both_ways(5)
+// run: wraps_both_ways(6)
+
+// Enums in memory: passed and returned by pointer, and as an integer.
+enum Big {
+    A(u64, u64, u32),
+    B(u8),
+    C,
+}
+
+fn big(n: u32) -> Big {
+    match n % 3 {
+        0 => Big::A(n as u64, 2, n + 1),
+        1 => Big::B(n as u8),
+        _ => Big::C,
+    }
+}
+
+fn weigh(b: Big) -> u64 {
+    match b {
+        Big::A(x, y, z) => x * 100 + y * 10 + z as u64,
+        Big::B(v) => v as u64 + 5000,
+        Big::C => 9,
+    }
+}
+
+pub fn big_enum(n: u32) -> u64 {
+    weigh(big(n))
+}
+
+enum Small {
+    A(u8, u8),
+    B(u16),
+}
+
+fn small(n: u16, a: bool) -> Small {
+    if a { Small::A(n as u8, (n >> 8) as u8) } else { Small::B(n) }
+}
+
+fn small_value(s: Small) -> u32 {
+    match s {
+        Small::A(x, y) => x as u32 * 1000 + y as u32,
+        Small::B(v) => v as u32 + 100000,
+    }
+}
+
+pub fn small_enum(n: u16, a: bool) -> u32 {
+    small_value(small(n, a))
+}
+
+// run: big_enum(30)
+// run: big_enum(31)
+// run: big_enum(32)
+// run: small_enum(0x1234, true)
+// run: small_enum(0x1234, false)
+
+// Variant constructors called as functions, and uninhabited variants.
+fn apply<T>(f: fn(u32) -> T, x: u32) -> T {
+    f(x)
+}
+
+enum Void {}
+
+pub fn constructors(x: u32) -> u32 {
+    let some: fn(u32) -> Option<u32> = Some;
+    let a = unwrap_or(some(x), 0);
+    let b = unwrap_or(apply(Some, x + 1), 0);
+    let ok: fn(u32) -> Result<u32, Void> = Ok;
+    let c = match ok(x + 2) {
+        Ok(v) => v,
+        Err(void) => match void {},
+    };
+    let r: Result<u32, u8> = apply(Ok, x + 3);
+    let d = match r {
+        Ok(v) => v,
+        Err(_) => 0,
+    };
+    a + b + c + d
+}
+
+// run: constructors(10)

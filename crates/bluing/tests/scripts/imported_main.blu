@@ -1,0 +1,11 @@
+// `main` may come from a module through `use`.
+// exit: 5
+mod app {
+    pub fn main() {
+        crate::report(5)
+    }
+}
+fn report(code: i32) {
+    std::process::exit(code)
+}
+use app::main;

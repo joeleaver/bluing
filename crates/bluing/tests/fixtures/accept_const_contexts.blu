@@ -1,0 +1,51 @@
+// bluing: ok
+// rustc: ok
+// options: allow-unsafe
+// What constants, statics and `const fn` bodies may do: call `const fn`s
+// and constructors, use built-in operators, loops and mutable references,
+// reify function items, cast integers to pointers, dereference raw
+// pointers, refer to statics.
+pub const fn one() -> u8 {
+    1
+}
+pub struct Wrapper(pub u8);
+impl Wrapper {
+    pub const fn get(&self) -> u8 {
+        self.0
+    }
+}
+pub enum Choice {
+    A(u8),
+}
+pub const CALLS: u8 = one() + Wrapper(2).get();
+pub const BUILT: Choice = Choice::A(1);
+pub static STATIC_CALL: u8 = one();
+pub const LOOPS: u8 = {
+    let mut i = 0;
+    while i < 10 {
+        i += 1;
+    }
+    let r = &mut i;
+    *r += 1;
+    loop {
+        break i;
+    }
+};
+pub const fn bump(x: &mut u8) {
+    *x += 1;
+}
+fn item() {}
+pub const POINTER: fn() = item;
+pub const ADDRESS: *const u8 = 4 as *const u8;
+pub const fn read(p: *const u8) -> u8 {
+    unsafe { *p }
+}
+pub static SOURCE: u8 = 1;
+pub const REFERENCE: &u8 = &SOURCE;
+pub const COPY: u8 = SOURCE;
+pub static mut COUNTER: u8 = 1;
+pub static FROM_MUT: u8 = unsafe { COUNTER };
+pub const fn by_reference<T>(x: &T) -> &T {
+    x
+}
+pub const fn copied<T: Copy>(_x: T) {}

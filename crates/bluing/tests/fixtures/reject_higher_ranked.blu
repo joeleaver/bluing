@@ -1,0 +1,29 @@
+// bluing: type-mismatch, type-mismatch, type-mismatch, type-mismatch, type-mismatch
+// rustc: error
+// A function pointer type binds its elided lifetimes: a function or
+// pointer whose lifetimes are less general does not coerce to it (rustc's
+// leak check: "one type is more general than the other", E0308). A
+// function's early-bound lifetimes are not bound by its signature.
+pub fn takes_static(_: &'static u8) {}
+
+pub fn from_item() {
+    let _f: fn(&u8) = takes_static;
+}
+
+pub fn from_pointer(g: fn(&'static u8)) {
+    let _f: fn(&u8) = g;
+}
+
+pub fn early<'a: 'a>(_: &'a u8) {}
+
+pub fn from_early() {
+    let _f: fn(&u8) = early;
+}
+
+pub fn from_parameter<'x>(g: fn(&'x u8)) -> fn(&u8) {
+    g
+}
+
+pub fn same_in_both<'x>(g: fn(&'x u8) -> &'x u8) {
+    let _f: fn(&u8) -> &u8 = g;
+}

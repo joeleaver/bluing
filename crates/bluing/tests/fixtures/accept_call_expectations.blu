@@ -1,0 +1,35 @@
+// bluing: ok
+// rustc: ok
+// What a call's context expects of its result tells what to expect of
+// its arguments, which are coerced to that: a function item to a
+// function pointer, an array reference to a slice, a mutable reference
+// to a shared one, through constructors, generic functions and methods.
+fn pointed() -> u8 {
+    3
+}
+fn id<T>(t: T) -> T {
+    t
+}
+pub struct Wrap<T>(pub T);
+impl<T> Wrap<T> {
+    pub fn with(&self, t: T) -> Wrap<T> {
+        Wrap(t)
+    }
+}
+pub static OPTION: Option<fn() -> u8> = Some(pointed);
+pub fn calls() -> u8 {
+    let f: Option<fn() -> u8> = Some(pointed);
+    let nested: Option<Option<fn() -> u8>> = Some(Some(pointed));
+    let g: fn() -> u8 = id(pointed);
+    let slice: Option<&[u8]> = Some(&[1, 2, 3]);
+    let mut five = 5;
+    let shared: Option<&u8> = Some(&mut five);
+    let w: Wrap<fn() -> u8> = Wrap(pointed);
+    let w2: Wrap<fn() -> u8> = w.with(pointed);
+    let _ = (nested, slice, shared);
+    let h = match f {
+        Some(h) => h,
+        None => g,
+    };
+    h() + (w2.0)()
+}

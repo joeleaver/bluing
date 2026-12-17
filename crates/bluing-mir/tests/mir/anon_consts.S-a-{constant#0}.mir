@@ -1,0 +1,25 @@
+S::a::{constant#0}: usize = {
+    let mut _0: usize;
+    let mut _1: usize;
+    let mut _2: (usize, bool);
+
+    bb0: {
+        StorageLive(_1);
+        _1 = double(const N) -> [return: bb1, unwind: bb3];
+    }
+
+    bb1: {
+        _2 = AddWithOverflow(copy _1, const 1_usize);
+        assert(!move (_2.1: bool), "attempt to compute `{} + {}`, which would overflow", move _1, const 1_usize) -> [success: bb2, unwind: bb3];
+    }
+
+    bb2: {
+        _0 = move (_2.0: usize);
+        StorageDead(_1);
+        return;
+    }
+
+    bb3 (cleanup): {
+        resume;
+    }
+}

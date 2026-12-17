@@ -3,6 +3,8 @@
 
 mod assoc;
 mod attrs;
+mod derive;
+mod foreign;
 mod items;
 mod types;
 mod use_tree;
@@ -19,7 +21,7 @@ use bluing_syntax::{
 };
 use la_arena::ArenaMap;
 
-use crate::files::{FileData, Files};
+use crate::files::{Expansion, FileData, Files};
 use crate::hir::{Hir, Loc, Module, ModuleItem, RawVisibility};
 use crate::{CrateGraph, CrateId, CrateKind, DefId, ModuleId, Name, SourceProvider, VfsPath};
 
@@ -29,7 +31,47 @@ pub(crate) use types::TypeLowerer;
 pub const EXTENSION: &str = "blu";
 
 /// The items the compiler knows by `#[lang = "..."]` name.
-const LANG_ITEMS: &[&str] = &["sized", "copy", "clone", "Option", "Some", "None"];
+const LANG_ITEMS: &[&str] = &[
+    "sized",
+    "copy",
+    "structural_peq",
+    "clone",
+    "Option",
+    "Some",
+    "None",
+    "panic",
+    "abort",
+    "termination",
+    "start",
+    "add",
+    "sub",
+    "mul",
+    "div",
+    "rem",
+    "bitand",
+    "bitor",
+    "bitxor",
+    "shl",
+    "shr",
+    "add_assign",
+    "sub_assign",
+    "mul_assign",
+    "div_assign",
+    "rem_assign",
+    "bitand_assign",
+    "bitor_assign",
+    "bitxor_assign",
+    "shl_assign",
+    "shr_assign",
+    "neg",
+    "not",
+    "deref",
+    "deref_mut",
+    "index",
+    "index_mut",
+    "eq",
+    "partial_ord",
+];
 
 /// Whether an item may carry a visibility qualifier.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -68,7 +110,7 @@ pub(crate) fn collect(
             .read(&data.root)
             .ok_or_else(|| MissingCrateRoot(data.root.clone()))?;
         let options = match data.kind {
-            CrateKind::Script { allow_unsafe } => Options {
+            CrateKind::Script { allow_unsafe, .. } => Options {
                 allow_unsafe,
                 library: false,
             },
@@ -132,6 +174,16 @@ impl Collector<'_> {
     }
 
     fn load(&mut self, path: VfsPath, text: String, options: &Options) -> FileId {
+        self.load_with_origin(path, text, options, None)
+    }
+
+    fn load_with_origin(
+        &mut self,
+        path: VfsPath,
+        text: String,
+        options: &Options,
+        origin: Option<Expansion>,
+    ) -> FileId {
         let file = self.files.next_id();
         let parsed = bluing_syntax::parse(file, &text, options);
         self.diagnostics.extend(parsed.diagnostics);
@@ -139,6 +191,7 @@ impl Collector<'_> {
             path,
             text,
             tree: parsed.tree,
+            origin,
         });
         debug_assert_eq!(added, file);
         file
@@ -150,6 +203,7 @@ impl Collector<'_> {
             path_count: &mut self.hir.path_count,
             lifetime_count: &mut self.hir.lifetime_count,
             diagnostics: &mut self.diagnostics,
+            anon_consts: None,
         }
     }
 
@@ -161,8 +215,16 @@ impl Collector<'_> {
                     self.use_item(ctx, use_item);
                     None
                 }
-                ast::Item::Struct(it) => self.struct_(ctx, it).map(ModuleItem::Struct),
-                ast::Item::Enum(it) => self.enum_(ctx, it).map(ModuleItem::Enum),
+                ast::Item::Struct(it) => {
+                    let id = self.struct_(ctx, it).map(ModuleItem::Struct);
+                    self.expand_derives(ctx, &derive::Input::of_struct(it));
+                    id
+                }
+                ast::Item::Enum(it) => {
+                    let id = self.enum_(ctx, it).map(ModuleItem::Enum);
+                    self.expand_derives(ctx, &derive::Input::of_enum(it));
+                    id
+                }
                 ast::Item::Fn(it) => self.module_fn(ctx, it).map(ModuleItem::Fn),
                 ast::Item::Trait(it) => self.trait_(ctx, it).map(ModuleItem::Trait),
                 ast::Item::Impl(it) => self.impl_(ctx, it).map(ModuleItem::Impl),
@@ -193,10 +255,15 @@ impl Collector<'_> {
                     }
                     None
                 }
-                // Already rejected by the subset check.
-                ast::Item::ExternBlock(_) | ast::Item::MacroRules(_) | ast::Item::AsmExpr(_) => {
+                // Outside library mode, rejected by the subset check.
+                ast::Item::ExternBlock(block) => {
+                    if ctx.library {
+                        self.extern_block(ctx, block);
+                    }
                     None
                 }
+                // Already rejected by the subset check.
+                ast::Item::MacroRules(_) | ast::Item::AsmExpr(_) => None,
             };
             if let Some(lowered) = lowered {
                 self.hir.modules[ctx.module].items.push(lowered);
@@ -237,7 +304,7 @@ impl Collector<'_> {
             items: Vec::new(),
         });
         self.hir.modules[ctx.module].children.push(id);
-        self.lang(ctx, module, Some(DefId::Module(id)));
+        self.library_attrs(ctx, module, Some(DefId::Module(id)));
         if let Some(items) = items {
             let child = ModCtx {
                 module: id,
@@ -290,8 +357,10 @@ impl Collector<'_> {
         }
     }
 
-    /// Records the `#[lang = "..."]` attributes on an item.
-    fn lang(&mut self, ctx: &ModCtx<'_>, node: &impl HasAttrs, def: Option<DefId>) {
+    /// Records the attributes of library crates on an item: its
+    /// `#[lang = "..."]` and `#[unstable(...)]`.
+    fn library_attrs(&mut self, ctx: &ModCtx<'_>, node: &impl HasAttrs, def: Option<DefId>) {
+        self.stability(ctx, node, def);
         for attr in attrs::lang(node) {
             let (name, range) = match attr {
                 Ok(found) => found,
@@ -322,6 +391,32 @@ impl Collector<'_> {
                 Entry::Occupied(entry) => {
                     let message = format!("lang item `{}` is defined more than once", entry.key());
                     self.error(ctx.file, range, Code::Duplicate, message);
+                }
+            }
+        }
+    }
+}
+
+impl Collector<'_> {
+    /// Records the feature of an item marked `#[unstable(feature = "...")]`
+    /// (outside library crates the syntax check rejected the attribute).
+    fn stability(&mut self, ctx: &ModCtx<'_>, node: &impl HasAttrs, def: Option<DefId>) {
+        if !ctx.library {
+            return;
+        }
+        for feature in attrs::unstable(node) {
+            match (feature, def) {
+                (Ok(feature), Some(def)) => {
+                    self.hir.unstable.insert(def, feature);
+                }
+                (Ok(_), None) => {
+                    let range = range_of(node);
+                    let message = "`#[unstable]` is not allowed on this item";
+                    self.error(ctx.file, range, Code::Attribute, message);
+                }
+                (Err(range), _) => {
+                    let message = "`#[unstable]` needs a `feature = \"...\"`";
+                    self.error(ctx.file, range, Code::Attribute, message);
                 }
             }
         }

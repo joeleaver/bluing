@@ -1,0 +1,41 @@
+// bluing: warning(lint), warning(lint), warning(lint)
+// rustc: ok
+// Lifetime arguments for a function with late-bound lifetimes that rustc
+// ignores, with the `late_bound_lifetime_arguments` lint: in a method
+// call, or giving each early-bound lifetime one; and functions whose
+// lifetimes are all early-bound (in a where clause, or only in the
+// output), which take them.
+pub struct S;
+
+impl S {
+    pub fn method<'a>(&self, x: &'a u8) -> &'a u8 {
+        x
+    }
+
+    pub fn early<'a: 'a>(&self, _: &u8, x: &'a u8) -> &'a u8 {
+        x
+    }
+}
+
+pub fn mixed<'a, 'b: 'b>(x: &'a u8, _: &'b u8) -> &'a u8 {
+    x
+}
+
+pub fn output_only<'a>() -> &'a u8 {
+    &0
+}
+
+pub fn bounded<'a, 'b>(x: &'a u8, _: &'b u8) -> &'a u8
+where
+    'a: 'b,
+{
+    x
+}
+
+pub fn calls(s: S) {
+    let _ = s.method::<'static>(&1);
+    let _ = s.early::<'static>(&1, &2);
+    let _ = mixed::<'static>(&1, &2);
+    let _ = output_only::<'static>();
+    let _ = bounded::<'static, 'static>(&1, &2);
+}

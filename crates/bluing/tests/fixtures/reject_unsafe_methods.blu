@@ -1,4 +1,4 @@
-// bluing: requires-unsafe, denied-lint
+// bluing: requires-unsafe, lint
 // rustc: error
 // options: allow-unsafe
 pub struct S;

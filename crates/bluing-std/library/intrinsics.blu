@@ -1,0 +1,6 @@
+//! Functions the compiler provides.
+
+/// Aborts the program: wasm's `unreachable`, as rustc's `abort` is on
+/// wasm targets.
+#[lang = "abort"]
+pub fn abort() -> !;

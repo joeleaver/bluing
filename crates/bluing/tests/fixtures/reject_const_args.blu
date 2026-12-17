@@ -1,4 +1,4 @@
-// bluing: wrong-kind, overflow, type-mismatch, type-mismatch, overflow, generic-args, generic-args
+// bluing: wrong-kind, lint, type-mismatch, type-mismatch, lint, generic-args, generic-args, type-mismatch, generic-args, generic-args, wrong-kind, generic-args, wrong-kind
 // rustc: error
 pub struct Float<const X: f32>;
 pub struct Small<const V: u8>;
@@ -9,3 +9,16 @@ pub fn huge(_: [u8; 5000000000]) {}
 pub fn type_for_const(_: Small<u8>) {}
 pub struct T<X>(X);
 pub fn const_for_type(_: T<3>) {}
+pub struct Buffer<const M: usize>;
+pub fn helper() -> usize {
+    3
+}
+pub fn function(_: Buffer<helper>) {}
+pub const K: usize = 1;
+pub fn constant_for_type(_: T<K>) {}
+pub fn function_for_type(_: T<helper>) {}
+pub mod m {
+    pub const C: usize = 1;
+}
+pub fn qualified(_: Buffer<m::C>) {}
+pub fn qualified_for_type(_: T<m::C>) {}

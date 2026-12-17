@@ -65,6 +65,30 @@ fn only_builtin_derives_are_accepted() {
 }
 
 #[test]
+fn derives_apply_only_to_structs_enums_and_unions() {
+    assert_eq!(
+        default_codes("#[derive(Clone)] fn f() {}"),
+        [Code::Attribute]
+    );
+    assert_eq!(default_codes("#[derive(Clone)] union U { a: u8 }"), []);
+    assert_eq!(default_codes("#[derive(Clone)] enum E { A }"), []);
+}
+
+#[test]
+fn default_marks_only_enum_variants() {
+    assert_eq!(default_codes("enum E { #[default] A }"), []);
+    assert_eq!(default_codes("#[default] struct S;"), [Code::Attribute]);
+    assert_eq!(
+        default_codes("struct S { #[default] a: u8 }"),
+        [Code::Attribute]
+    );
+    assert_eq!(
+        default_codes("enum E { #[default = 1] A }"),
+        [Code::Attribute]
+    );
+}
+
+#[test]
 fn derive_paths_are_not_supported_yet() {
     let codes = default_codes("#[derive(std::fmt::Debug)] struct S;");
     assert_eq!(codes, [Code::NotYetSupported]);

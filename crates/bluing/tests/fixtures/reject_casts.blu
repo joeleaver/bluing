@@ -1,0 +1,53 @@
+// bluing: cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, cast, lint
+// rustc: error
+pub struct S;
+pub enum E {
+    A,
+}
+pub fn to_char(x: u32, f: f64) {
+    let _ = x as char;
+    let _ = f as char;
+    // Casts are checked after the literal falls back to `i32`.
+    let y = 66;
+    let _ = y as char;
+}
+pub fn to_bool(x: u8) -> bool {
+    x as bool
+}
+pub fn to_float(b: bool, c: char) {
+    let _ = b as f32;
+    let _ = c as f32;
+    let _ = E::A as f32;
+}
+pub fn non_primitive<T>(s: S, x: u8, u: usize) {
+    let _ = s as u8;
+    let _ = x as S;
+    let _ = x as E;
+    let _ = x as T;
+    let _ = u as fn();
+    let _ = () as u8;
+}
+pub fn pointer_metadata<T: ?Sized, U: ?Sized>(w: *const [u8], p: *const u8, t: *const T, f: fn()) {
+    let _ = w as usize;
+    let _ = p as *const [u8];
+    let _ = t as *const [u8];
+    let _ = t as *const U;
+    let _ = f as *const [u8];
+}
+pub fn references(r: &u8, s: &S, a: &[u8; 2]) {
+    let _ = r as u8;
+    let _ = s as usize;
+    let _ = r as *mut u8;
+    let _ = a as *mut u8;
+    let _ = a as *const u16;
+}
+pub fn floats_and_pointers(f: f32, p: *const u8) {
+    let _ = f as *const u8;
+    let _ = p as f32;
+}
+pub fn unsized_target(x: &[u8]) {
+    let _ = *x as [u8];
+}
+pub fn overflowing() -> u8 {
+    256 as u8
+}

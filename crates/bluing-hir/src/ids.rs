@@ -20,6 +20,7 @@ pub type TypeAliasId = Idx<TypeAlias>;
 pub type ConstId = Idx<Const>;
 pub type StaticId = Idx<Static>;
 pub type ImportId = Idx<Import>;
+pub type AnonConstId = Idx<crate::body::AnonConst>;
 
 /// A definition that can be named by a path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -33,6 +34,16 @@ pub enum DefId {
     TypeAlias(TypeAliasId),
     Const(ConstId),
     Static(StaticId),
+}
+
+impl DefId {
+    /// Whether the definition is a value, of the value namespace only.
+    pub fn is_value(self) -> bool {
+        matches!(
+            self,
+            DefId::Fn(_) | DefId::Const(_) | DefId::Static(_) | DefId::Variant(_)
+        )
+    }
 }
 
 /// An item that declares generic parameters.

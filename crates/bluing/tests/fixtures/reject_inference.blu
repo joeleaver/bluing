@@ -1,8 +1,23 @@
-// bluing: inference, inference
+// bluing: inference, inference, inference, type-mismatch, type-mismatch
 // rustc: error
+// Types that cannot be inferred (E0282), reported once per body, and not at
+// all in a body that has other errors, as rustc's writeback reports them.
 pub fn unused() {
     let _x;
 }
 pub fn empty_array() {
     let _v = [];
+}
+pub fn two_unknown() {
+    let _x = None;
+    let _y = None;
+}
+pub fn after_mismatch() {
+    let x = None;
+    let _y: u8 = x;
+}
+pub const N: usize = 2;
+pub fn after_length_mismatch() {
+    let x = [None; N];
+    let _y: [Option<u8>; 3] = x;
 }

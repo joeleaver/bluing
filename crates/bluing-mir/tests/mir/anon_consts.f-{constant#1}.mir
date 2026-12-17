@@ -1,0 +1,34 @@
+f::{constant#1}: usize = {
+    let mut _0: usize;
+    let _1: usize;
+    let mut _2: usize;
+    let mut _3: usize;
+    let mut _4: (usize, bool);
+    scope 1 {
+        debug n => _1;
+    }
+
+    bb0: {
+        StorageLive(_1);
+        _1 = const N;
+        FakeRead(ForLet(None), _1);
+        StorageLive(_2);
+        _2 = copy _1;
+        StorageLive(_3);
+        _3 = copy _1;
+        _4 = AddWithOverflow(copy _2, copy _3);
+        assert(!move (_4.1: bool), "attempt to compute `{} + {}`, which would overflow", move _2, move _3) -> [success: bb1, unwind: bb2];
+    }
+
+    bb1: {
+        _0 = move (_4.0: usize);
+        StorageDead(_3);
+        StorageDead(_2);
+        StorageDead(_1);
+        return;
+    }
+
+    bb2 (cleanup): {
+        resume;
+    }
+}

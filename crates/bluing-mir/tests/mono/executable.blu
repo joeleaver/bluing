@@ -1,0 +1,21 @@
+// crate-type: bin
+// An executable's roots are its `main` (and `std`'s `lang_start` for it,
+// which is not the program's): nothing is exported, so public functions
+// and statics are compiled only if `main` uses them; generic instances
+// and constructors as `main` needs them.
+pub struct Pair(pub u8, pub u8);
+pub fn called() -> u8 {
+    generic(1u16) as u8
+}
+pub fn not_called() -> u8 {
+    2
+}
+pub static USED: u8 = 3;
+pub static UNUSED: u8 = 4;
+fn generic<T>(t: T) -> T {
+    t
+}
+fn main() {
+    let make: fn(u8, u8) -> Pair = Pair;
+    let _ = make(called(), USED);
+}

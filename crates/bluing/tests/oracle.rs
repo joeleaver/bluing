@@ -12,7 +12,8 @@ use std::{
     process::Command,
 };
 
-use support::{Fixture, check_files_with, codes, render};
+use bluing_base::{LineIndex, Severity};
+use support::{Fixture, check_files_with, expected, render};
 
 #[test]
 fn fixtures_agree_with_bluing_and_rustc() {
@@ -39,13 +40,17 @@ fn fixtures_agree_with_bluing_and_rustc() {
                 continue;
             }
         };
-        if fixture.bluing.is_empty() && !fixture.rustc_ok {
+        let rejects = fixture
+            .bluing
+            .iter()
+            .any(|&(severity, _)| severity == Severity::Error);
+        if !rejects && !fixture.rustc_ok {
             failures.push(format!(
                 "{name}: Bluing accepts a program rustc rejects, which breaks the subset rule"
             ));
         }
         let checked = check_files_with(&fixture.file_refs(), &fixture.options);
-        let actual = codes(&checked);
+        let actual = expected(&checked);
         if actual != fixture.bluing {
             failures.push(format!(
                 "{name}: Bluing reported {actual:?}, expected {:?}\n{}",
@@ -77,6 +82,7 @@ struct RustcOutcome {
     ok: bool,
     /// The first `error` line rustc printed, if it rejected the crate.
     first_error: Option<String>,
+    stderr: String,
 }
 
 /// Compiles the fixture as a Rust library: the same files with `.rs` in
@@ -93,13 +99,20 @@ fn run_rustc(name: &str, fixture: &Fixture) -> Result<RustcOutcome, String> {
         fs::write(&path, text).map_err(|err| format!("write {}: {err}", path.display()))?;
     }
     let root = Path::new(&fixture.files[0].0).with_extension("rs");
+    let crate_type = match fixture.options.crate_type {
+        bluing::CrateType::Bin => "bin",
+        bluing::CrateType::Lib => "lib",
+    };
     let output = Command::new("rustc")
         .args([
             "--edition",
             "2024",
             "--crate-type",
-            "lib",
-            "--emit=metadata",
+            crate_type,
+            // Code generation runs the lints that MIR passes report
+            // (`arithmetic_overflow`, `unconditional_panic`), which
+            // checking alone skips, and Bluing compiles to wasm too.
+            "--emit=obj",
             // Bluing targets wasm32, where `usize` is 32 bits.
             "--target",
             "wasm32-unknown-unknown",
@@ -112,12 +125,64 @@ fn run_rustc(name: &str, fixture: &Fixture) -> Result<RustcOutcome, String> {
         .output()
         .map_err(|err| format!("could not run rustc (is it on PATH?): {err}"))?;
     let _ = fs::remove_dir_all(&dir);
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     Ok(RustcOutcome {
         ok: output.status.success(),
         first_error: stderr
             .lines()
             .find(|line| line.starts_with("error"))
             .map(str::to_owned),
+        stderr,
     })
+}
+
+/// The lints MIR passes report are reported where rustc reports them:
+/// `long_running_const_eval` where the innermost function being evaluated
+/// is (here a loop in a `const fn`), though at the level where the
+/// evaluated constant is; the known-panics lint at each operation, also in
+/// constants promoted out of generic functions that code generation evaluates
+/// or other crates compile.
+#[test]
+fn mir_lints_are_where_rustcs_are() {
+    for name in [
+        "reject_long_running_const_eval",
+        "reject_known_panics",
+        "reject_known_panics_promoted",
+    ] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/fixtures/{name}.blu"));
+        let text = fs::read_to_string(path).expect("read the fixture");
+        let fixture = Fixture::parse(&text).expect("a fixture");
+        let checked = check_files_with(&fixture.file_refs(), &fixture.options);
+        let bluing: Vec<String> = (checked.diagnostics.iter())
+            .filter(|d| d.lint.is_some())
+            .map(|d| {
+                let pos = LineIndex::new(&checked.files.get(d.file).text).line_col(d.range.start());
+                format!("{}:{}", pos.line, pos.col)
+            })
+            .collect();
+        let rustc = run_rustc(name, &fixture).expect("run rustc");
+        let mut lines = rustc.stderr.lines();
+        let mut rustcs = Vec::new();
+        while lines.any(|line| line.starts_with("error: ") && !line.starts_with("error: aborting"))
+        {
+            let at = lines
+                .find_map(|line| line.trim().strip_prefix("--> "))
+                .expect("rustc says where");
+            let (_, pos) = at.split_once(':').expect("a position");
+            rustcs.push(pos.to_owned());
+        }
+        assert_eq!(bluing, rustcs, "{name}");
+    }
+}
+
+/// Scripts trust the standard library; this checks it, items and bodies,
+/// once.
+#[test]
+fn the_standard_library_checks_cleanly() {
+    let options = bluing::Options {
+        check_std: true,
+        ..Default::default()
+    };
+    let checked = check_files_with(&[("main.blu", "")], &options);
+    assert!(checked.diagnostics.is_empty(), "{}", render(&checked));
 }

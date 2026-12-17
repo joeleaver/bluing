@@ -5,7 +5,7 @@
 
 use bluing_base::Code;
 use bluing_hir::{
-    Analysis, CrateData, CrateGraph, CrateKind, MemoryProvider, Name, VfsPath, analyze,
+    Analysis, CrateData, CrateGraph, CrateKind, CrateType, MemoryProvider, Name, VfsPath, analyze,
 };
 
 /// The directory script files live under in tests.
@@ -35,7 +35,10 @@ pub fn analyze_with(files: &[(&str, &str)], allow_unsafe: bool) -> Analysis {
     graph.add(CrateData {
         name: Name::new("script"),
         root: VfsPath::new(format!("{ROOT_DIR}/{}", files[0].0)),
-        kind: CrateKind::Script { allow_unsafe },
+        kind: CrateKind::Script {
+            allow_unsafe,
+            crate_type: CrateType::Lib,
+        },
         deps: vec![std],
     });
     analyze(&graph, &provider).expect("crate roots exist")

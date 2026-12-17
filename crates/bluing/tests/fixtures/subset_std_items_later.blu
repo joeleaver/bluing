@@ -1,0 +1,15 @@
+// bluing: not-yet-supported, not-yet-supported, not-yet-supported
+// rustc: ok
+// Methods and associated items of the standard library's types, and its
+// trait impls for `str`, slices and function pointers (but `PartialEq` and
+// `Eq` for `str` and slices), arrive with the standard library of
+// milestone 6.
+pub fn method(x: Option<u8>) -> u8 {
+    x.unwrap()
+}
+pub fn associated() -> Option<u8> {
+    Option::from(1)
+}
+pub fn slice_order(a: &[u8], b: &[u8]) -> bool {
+    a < b
+}

@@ -3,9 +3,8 @@
 
 use bluing_base::Code;
 use bluing_hir::body::{Expr, ExprId, FloatSuffix, IntSuffix, Literal, PathExpr};
-use bluing_hir::resolve::Res;
-use bluing_ty::layout;
-use bluing_ty::ty::{Const, FloatTy, IntTy, Mutability, ParamIndex, Region, Ty, TyKind, UintTy};
+use bluing_hir::hir::ConstExprPtr;
+use bluing_ty::ty::{Const, FloatTy, IntTy, Mutability, Region, Ty, TyKind, UintTy};
 
 use crate::coerce::CoerceMany;
 use crate::fn_ctxt::{Expectation, FnCtxt};
@@ -29,36 +28,37 @@ impl FnCtxt<'_, '_> {
             Expr::Literal(literal) => self.check_literal(expr, literal, expected),
             Expr::Path(PathExpr::Local(local)) => self.local_ty(*local),
             Expr::Path(PathExpr::Item(path)) => self.check_value_path(expr, path),
-            Expr::Block(block) => self.check_block(block, expected),
+            Expr::Block(block) => self.check_block(expr, block, expected),
             Expr::If {
                 condition,
                 then_branch,
                 else_branch,
             } => self.check_if(*condition, *then_branch, *else_branch, expected),
-            Expr::Loop { body, target } => self.check_loop(*body, *target, expected),
-            Expr::While {
-                condition,
+            Expr::Let { pat, scrutinee } => self.check_let_expr(*pat, *scrutinee),
+            Expr::Match { scrutinee, arms } => self.check_match(*scrutinee, arms, expected),
+            Expr::Loop {
                 body,
                 target,
-            } => self.check_while(*condition, *body, *target),
+                source,
+            } => self.check_loop(*body, *target, *source, expected),
             Expr::Break { target, value } => self.check_break(expr, *target, *value),
             Expr::Continue { .. } => self.intern(TyKind::Never),
             Expr::Return(value) => self.check_return(expr, *value),
-            Expr::Call { callee, args } => self.check_call(expr, *callee, args),
+            Expr::Call { callee, args } => self.check_call(expr, *callee, args, expected),
             Expr::MethodCall {
                 receiver,
                 method,
                 method_range,
                 generic_args,
                 args,
-            } => self.check_method_call(
-                expr,
-                *receiver,
-                method,
-                *method_range,
-                generic_args.as_ref(),
-                args,
-            ),
+            } => {
+                let segment = crate::method::MethodSegment {
+                    name: method,
+                    range: *method_range,
+                    generic_args: generic_args.as_ref(),
+                };
+                self.check_method_call(expr, *receiver, segment, args, expected)
+            }
             Expr::Field {
                 base,
                 name,
@@ -69,13 +69,14 @@ impl FnCtxt<'_, '_> {
             }
             Expr::Tuple(elements) => self.check_tuple(elements, expected),
             Expr::Array(elements) => self.check_array(elements, expected),
-            Expr::Repeat { value, count } => self.check_repeat(*value, *count, expected),
+            Expr::Repeat { value, count } => self.check_repeat(*value, count, expected),
             Expr::Index { base, index } => self.check_index(expr, *base, *index),
             Expr::Ref {
                 mutable,
                 expr: inner,
             } => self.check_ref(*mutable, *inner, expected),
             Expr::Unary { op, expr: inner } => self.check_unary(expr, *op, *inner, expected),
+            Expr::Cast { expr: inner, ty } => self.check_cast(expr, *inner, ty),
             Expr::Binary { op, lhs, rhs } => self.check_binary(expr, *op, *lhs, *rhs, expected),
             Expr::Assign { lhs, rhs } => self.check_assign(*lhs, *rhs),
             Expr::CompoundAssign { op, lhs, rhs } => {
@@ -107,9 +108,14 @@ impl FnCtxt<'_, '_> {
                 self.int_literals.push((expr, *value, false));
                 match suffix {
                     Some(suffix) => self.intern(int_suffix_kind(*suffix)),
-                    None => match expected.ty().map(|ty| self.kind(ty)) {
-                        // An expected integer type decides the literal's type.
+                    None => match expected.hint().map(|ty| self.kind(ty)) {
+                        // An expected integer type decides the literal's type,
+                        // and so do the targets of casts from integers.
                         Some(kind @ (TyKind::Int(_) | TyKind::Uint(_))) => self.intern(kind),
+                        Some(TyKind::Char) => self.intern(TyKind::Uint(UintTy::U8)),
+                        Some(TyKind::RawPtr(..) | TyKind::FnDef(..) | TyKind::FnPtr(_)) => {
+                            self.cx.interner.usize()
+                        }
                         _ => self.infer.new_int_var(&mut self.cx.interner),
                     },
                 }
@@ -119,7 +125,7 @@ impl FnCtxt<'_, '_> {
                 match suffix {
                     Some(FloatSuffix::F32) => self.intern(TyKind::Float(FloatTy::F32)),
                     Some(FloatSuffix::F64) => self.intern(TyKind::Float(FloatTy::F64)),
-                    None => match expected.ty().map(|ty| self.kind(ty)) {
+                    None => match expected.hint().map(|ty| self.kind(ty)) {
                         Some(kind @ TyKind::Float(_)) => self.intern(kind),
                         _ => self.infer.new_float_var(&mut self.cx.interner),
                     },
@@ -129,7 +135,7 @@ impl FnCtxt<'_, '_> {
     }
 
     fn check_tuple(&mut self, elements: &[ExprId], expected: Expectation) -> Ty {
-        let expected_elements = match expected.ty().map(|ty| self.kind(ty)) {
+        let expected_elements = match expected.only_has_type().map(|ty| self.kind(ty)) {
             Some(TyKind::Tuple(list)) => Some(self.cx.interner.tys(list).to_vec()),
             _ => None,
         };
@@ -147,25 +153,24 @@ impl FnCtxt<'_, '_> {
         self.intern(TyKind::Tuple(list))
     }
 
-    /// The element type an expected array or slice type gives.
-    fn expected_element(&mut self, expected: Expectation) -> Option<Ty> {
-        match expected.ty().map(|ty| self.kind(ty)) {
+    /// The element type of an array or slice type.
+    fn element_of(&mut self, ty: Option<Ty>) -> Option<Ty> {
+        match ty.map(|ty| self.kind(ty)) {
             Some(TyKind::Array(element, _) | TyKind::Slice(element)) => Some(element),
             _ => None,
         }
     }
 
+    /// The elements coerce to the element type the context hints at, or to
+    /// a common type of their own, as in rustc.
     fn check_array(&mut self, elements: &[ExprId], expected: Expectation) -> Ty {
-        let expected_element = self.expected_element(expected);
         let element = if elements.is_empty() {
-            expected_element.unwrap_or_else(|| self.new_var())
+            self.new_var()
         } else {
-            let mut coerce = CoerceMany::new(expected_element);
+            let target = self.element_of(expected.hint());
+            let mut coerce = CoerceMany::new(self, target);
+            let hint = Expectation::Has(coerce.target());
             for &element in elements {
-                let hint = match coerce.target() {
-                    Some(ty) => Expectation::Has(ty),
-                    None => Expectation::None,
-                };
                 let ty = self.check_expr_with(element, hint);
                 let range = self.expr_range(element);
                 coerce.push(self, Some(element), ty, range);
@@ -175,97 +180,49 @@ impl FnCtxt<'_, '_> {
         self.intern(TyKind::Array(element, Const::Value(elements.len() as u128)))
     }
 
-    fn check_repeat(&mut self, value: ExprId, count: ExprId, expected: Expectation) -> Ty {
+    fn check_repeat(&mut self, value: ExprId, count: &ConstExprPtr, expected: Expectation) -> Ty {
+        // The count is an anonymous constant of type `usize`, normalized as
+        // rustc's `check_expr_repeat` does.
         let usize_ty = self.cx.interner.usize();
-        let length = self.array_length(count);
-        self.results.expr_tys.insert(count, usize_ty);
-        let element = match self.expected_element(expected) {
+        let length = self.cx.lower_const_expr(count, usize_ty);
+        let length = self.solver().normalize_const(length);
+        // Still unevaluated, its value depends on the function's parameters
+        // (rustc's failing `ConstEvaluatable` obligation).
+        if let Const::Unevaluated(id) = length {
+            let range = self.cx.anon_consts[id].range;
+            let message = "constant expression depends on a generic parameter";
+            self.error(range, Code::ConstEval, message);
+        }
+        let element = match self.element_of(expected.only_has_type()) {
             Some(expected) => self.check_expr_coercible(value, expected),
             None => self.check_expr(value),
         };
         // Repeating a value more than once copies it.
         let copies = !matches!(length, Const::Value(0 | 1) | Const::Error);
-        if copies && !self.is_trivially_copy(element) {
+        if copies {
             let range = self.expr_range(value);
-            let message = "repeat expressions with elements that are not of a primitive type are not supported yet";
-            self.error(range, Code::NotYetSupported, message);
+            self.require_lang(element, "copy", range);
         }
         self.intern(TyKind::Array(element, length))
     }
 
-    /// The constant length of a repeat expression: an integer literal or a
-    /// `usize` const parameter, so far.
-    fn array_length(&mut self, count: ExprId) -> Const {
-        let range = self.expr_range(count);
-        let body = self.body;
-        match &body.exprs[count] {
-            Expr::Literal(Literal::Int { value, suffix }) => {
-                if !matches!(suffix, None | Some(IntSuffix::Usize)) {
-                    self.error(
-                        range,
-                        Code::TypeMismatch,
-                        "mismatched types: expected `usize`",
-                    );
-                    return Const::Error;
-                }
-                if !layout::int_fits(&TyKind::Uint(UintTy::Usize), *value) {
-                    self.error(range, Code::Overflow, "literal out of range for `usize`");
-                    return Const::Error;
-                }
-                Const::Value(*value)
-            }
-            Expr::Path(PathExpr::Item(path)) => match body.path_res(path).map(|res| res.base) {
-                Some(Res::GenericParam(id)) => Const::Param(ParamIndex(
-                    bluing_ty::generics::param_index(self.cx.hir, id).0,
-                )),
-                Some(Res::Error) | None => Const::Error,
-                Some(_) => {
-                    let message =
-                        "only literals and const parameters are supported as array lengths so far";
-                    self.error(range, Code::NotYetSupported, message);
-                    Const::Error
-                }
-            },
-            Expr::Missing => Const::Error,
-            _ => {
-                let message =
-                    "only literals and const parameters are supported as array lengths so far";
-                self.error(range, Code::NotYetSupported, message);
-                Const::Error
-            }
-        }
-    }
-
-    /// Whether `ty` is `Copy` by the language's built-in rules, without
-    /// consulting trait impls (which milestone 3c adds).
-    pub fn is_trivially_copy(&mut self, ty: Ty) -> bool {
-        match self.kind(ty) {
-            TyKind::Bool
-            | TyKind::Char
-            | TyKind::Int(_)
-            | TyKind::Uint(_)
-            | TyKind::Float(_)
-            | TyKind::Never
-            | TyKind::RawPtr(..)
-            | TyKind::FnPtr(_)
-            | TyKind::FnDef(..)
-            | TyKind::Error
-            | TyKind::Ref(_, _, Mutability::Not) => true,
-            TyKind::Tuple(list) => {
-                let tys = self.cx.interner.tys(list).to_vec();
-                tys.into_iter().all(|ty| self.is_trivially_copy(ty))
-            }
-            TyKind::Array(element, _) => self.is_trivially_copy(element),
-            _ => false,
-        }
-    }
-
     fn check_ref(&mut self, mutable: bool, inner: ExprId, expected: Expectation) -> Ty {
-        let hint = match expected.ty().map(|ty| self.kind(ty)) {
-            Some(TyKind::Ref(_, pointee, _)) => Expectation::Has(pointee),
+        // A place is borrowed as it is; another value may be borrowed to be
+        // unsized (`&[1, 2]` as `&[u8]`), which its type only hints at.
+        let hint = match expected.only_has_type().map(|ty| self.kind(ty)) {
+            Some(TyKind::Ref(_, pointee, _) | TyKind::RawPtr(pointee, _)) => {
+                if self.is_syntactic_place(inner) {
+                    Expectation::Has(pointee)
+                } else {
+                    self.rvalue_hint(pointee)
+                }
+            }
             _ => Expectation::None,
         };
         let inner_ty = self.check_expr_with(inner, hint);
+        if mutable {
+            self.mark_mutable_place(inner);
+        }
         let range = self.expr_range(inner);
         self.reject_static_mut_ref(range, inner);
         let mutability = if mutable {
@@ -273,7 +230,20 @@ impl FnCtxt<'_, '_> {
         } else {
             Mutability::Not
         };
-        self.intern(TyKind::Ref(Region::Erased, inner_ty, mutability))
+        let region = self.infer.new_region();
+        self.intern(TyKind::Ref(region, inner_ty, mutability))
+    }
+}
+
+impl FnCtxt<'_, '_> {
+    /// The expectation for a value that will be borrowed as `ty`: only a
+    /// hint when `ty` ends in a slice or `str`, which no value has.
+    pub(crate) fn rvalue_hint(&mut self, ty: Ty) -> Expectation {
+        let tail = self.struct_tail(ty);
+        match self.kind(tail) {
+            TyKind::Slice(_) | TyKind::Str => Expectation::RvalueLikeUnsized(ty),
+            _ => Expectation::Has(ty),
+        }
     }
 }
 

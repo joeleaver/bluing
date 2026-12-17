@@ -1,0 +1,12 @@
+// `std::process::abort` traps before `exit` can run.
+// trap
+fn main() {
+    let mut done = false;
+    while !done {
+        done = true;
+    }
+    if done {
+        std::process::abort();
+    }
+    std::process::exit(1)
+}

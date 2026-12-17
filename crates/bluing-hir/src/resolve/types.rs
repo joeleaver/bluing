@@ -4,14 +4,53 @@ use bluing_base::{Code, Diagnostic, FileId, TextRange};
 
 use super::env::NameEnv;
 use super::paths::{Expect, find_generic_param};
-use super::{LifetimeRes, PathRes, SelfTyOf};
+use super::signatures::SigScope;
+use super::{LifetimeRes, PathRes, Res, SelfTyOf};
+use crate::body::{AnonConstKind, BodyOwner};
 use crate::hir::{
-    AssocBindingValue, GenericArg, GenericArgs, GenericParamKind, GenericParams, LifetimeRef, Path,
-    TypeBound, TypeRef, TypeRefKind, WherePredicate,
+    AssocBindingValue, ConstExprPtr, GenericArg, GenericArgs, GenericParamKind, GenericParams,
+    LifetimeRef, Path, PathKind, TypeBound, TypeRef, TypeRefKind, WherePredicate,
 };
 use crate::{GenericOwner, ModuleId};
 
+/// Where the paths of a scope are written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ScopeOrigin {
+    /// Nowhere in particular: a module's scope, before an item sets it.
+    Module,
+    Signature(SigScope),
+    Body(BodyOwner),
+}
+
+/// What the body of an anonymous constant may name of the generic
+/// parameters around it, as rustc's constant ribs decide.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AnonConstRules {
+    /// The constant is a lone name, maybe in braces (`N`, `{ N }`): it may
+    /// name a const parameter, and is then that parameter.
+    pub trivial: bool,
+    pub kind: AnonConstKind,
+}
+
+/// A constant expression found while resolving: an anonymous constant to
+/// lower as a body of its own, in the scope it is written in.
+#[derive(Clone, Debug)]
+pub(crate) struct AnonConstSource {
+    pub syntax: AnonConstSyntax,
+    pub origin: ScopeOrigin,
+    pub kind: AnonConstKind,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum AnonConstSyntax {
+    Expr(ConstExprPtr),
+    /// A constant argument written as a type, a path to a constant
+    /// (`Buffer<SIZE>`), as rustc makes it a constant whose body is the path.
+    TypePath(bluing_base::FileId, TextRange),
+}
+
 /// The lexical context of a signature.
+#[derive(Clone)]
 pub(crate) struct LexScope<'h> {
     pub module: ModuleId,
     pub file: FileId,
@@ -21,6 +60,34 @@ pub(crate) struct LexScope<'h> {
     pub self_ty: Option<SelfTyOf>,
     /// Resolving the self type of an impl, where `Self` is not allowed.
     pub in_impl_self_type: bool,
+    pub origin: ScopeOrigin,
+    /// In the body of an anonymous constant: what it may name.
+    pub anon_const: Option<AnonConstRules>,
+}
+
+/// What a value path resolves to, without recording the resolution or
+/// reporting errors (the path is resolved again, for real, later). Body
+/// lowering uses it where Rust's syntax depends on resolution: whether an
+/// assignee `S(a, b)` destructures a tuple struct or names a place.
+pub(crate) fn peek_value_path(
+    env: &NameEnv<'_>,
+    scope: &LexScope<'_>,
+    path: &Path,
+    path_count: usize,
+    lifetime_count: usize,
+) -> PathRes {
+    let mut diagnostics = Vec::new();
+    let mut paths = vec![None; path_count];
+    let mut lifetimes = vec![None; lifetime_count];
+    let mut resolver = TypeResolver {
+        env,
+        diagnostics: &mut diagnostics,
+        paths: &mut paths,
+        lifetimes: &mut lifetimes,
+        anon_consts: &mut Vec::new(),
+        locals: None,
+    };
+    resolver.path_res(scope, path, Expect::Value)
 }
 
 /// Resolves the paths and lifetimes in types, recording each resolution in
@@ -30,6 +97,11 @@ pub(crate) struct TypeResolver<'e, 'o> {
     pub diagnostics: &'o mut Vec<Diagnostic>,
     pub paths: &'o mut [Option<PathRes>],
     pub lifetimes: &'o mut [Option<LifetimeRes>],
+    /// The anonymous constants found, to lower once resolving is done.
+    pub(crate) anon_consts: &'o mut Vec<AnonConstSource>,
+    /// In a body: the local variables around each constant argument, which
+    /// it may not use.
+    pub(crate) locals: Option<&'o crate::body::OuterLocals>,
 }
 
 impl TypeResolver<'_, '_> {
@@ -58,7 +130,12 @@ impl TypeResolver<'_, '_> {
             TypeRefKind::RawPtr { inner, .. } | TypeRefKind::Slice(inner) => {
                 self.resolve_type(scope, inner)
             }
-            TypeRefKind::Array { elem, .. } => self.resolve_type(scope, elem),
+            TypeRefKind::Array { elem, len } => {
+                self.resolve_type(scope, elem);
+                if let Some(len) = len {
+                    self.anon_const(scope, len, AnonConstKind::ConstArg);
+                }
+            }
             TypeRefKind::Tuple(types) => {
                 for ty in types {
                     self.resolve_type(scope, ty);
@@ -94,7 +171,7 @@ impl TypeResolver<'_, '_> {
     pub(crate) fn resolve_generics(&mut self, scope: &LexScope<'_>, generics: &GenericParams) {
         for param in &generics.params {
             match &param.kind {
-                GenericParamKind::Lifetime { bounds } => {
+                GenericParamKind::Lifetime { bounds, .. } => {
                     for lifetime in bounds {
                         self.resolve_lifetime(scope, lifetime);
                     }
@@ -107,7 +184,12 @@ impl TypeResolver<'_, '_> {
                         self.resolve_type(scope, default);
                     }
                 }
-                GenericParamKind::Const { ty, .. } => self.resolve_type(scope, ty),
+                GenericParamKind::Const { ty, default } => {
+                    self.resolve_type(scope, ty);
+                    if let Some(default) = default {
+                        self.anon_const(scope, default, AnonConstKind::ConstArg);
+                    }
+                }
             }
         }
         for predicate in &generics.where_predicates {
@@ -135,6 +217,11 @@ impl TypeResolver<'_, '_> {
             _ => match find_generic_param(scope, &lifetime.name, |kind| {
                 matches!(kind, GenericParamKind::Lifetime { .. })
             }) {
+                Some(_) if scope.anon_const.is_some() => {
+                    let message = "generic parameters may not be used in const operations";
+                    self.error(scope.file, lifetime.range, Code::NonConst, message);
+                    LifetimeRes::Error
+                }
                 Some(id) => LifetimeRes::Param(id),
                 None => {
                     let message = format!("use of undeclared lifetime `'{}`", lifetime.name);
@@ -156,14 +243,27 @@ impl TypeResolver<'_, '_> {
             match arg {
                 GenericArg::Type(TypeRef {
                     kind: TypeRefKind::Path(path),
-                    ..
+                    range,
                 }) => {
                     self.resolve_path(scope, path, Expect::GenericArg);
+                    // A lone name of a value: an anonymous constant whose body
+                    // is the path. A const parameter is the parameter.
+                    let res = self.paths[path.id.0 as usize].map(|res| res.base);
+                    if let Some(Res::Def(def)) = res
+                        && def.is_value()
+                        && is_lone_name(path)
+                    {
+                        self.anon_consts.push(AnonConstSource {
+                            syntax: AnonConstSyntax::TypePath(scope.file, *range),
+                            origin: scope.origin,
+                            kind: AnonConstKind::ConstArg,
+                        });
+                    }
                 }
                 GenericArg::Type(ty) => self.resolve_type(scope, ty),
                 GenericArg::Lifetime(lifetime) => self.resolve_lifetime(scope, lifetime),
-                // Constant expressions are resolved with bodies.
-                GenericArg::Const(_) => {}
+                // Constant expressions are bodies of their own.
+                GenericArg::Const(expr) => self.anon_const(scope, expr, AnonConstKind::ConstArg),
             }
         }
         for binding in &args.bindings {
@@ -179,6 +279,20 @@ impl TypeResolver<'_, '_> {
                 }
             }
         }
+    }
+
+    /// Records the anonymous constant `expr`, written in `scope`.
+    pub(crate) fn anon_const(
+        &mut self,
+        scope: &LexScope<'_>,
+        expr: &ConstExprPtr,
+        kind: AnonConstKind,
+    ) {
+        self.anon_consts.push(AnonConstSource {
+            syntax: AnonConstSyntax::Expr(expr.clone()),
+            origin: scope.origin,
+            kind,
+        });
     }
 
     /// Resolves a path in a value position: `f`, `Enum::Variant`, `CONST`.
@@ -200,4 +314,13 @@ impl TypeResolver<'_, '_> {
             }
         }
     }
+}
+
+/// Whether `path` is a lone name without generic arguments, which as a
+/// constant may name a const parameter (rustc's
+/// `is_potential_trivial_const_arg`).
+pub(crate) fn is_lone_name(path: &Path) -> bool {
+    path.kind == PathKind::Plain
+        && path.qself.is_none()
+        && matches!(path.segments.as_slice(), [segment] if segment.args.is_none())
 }

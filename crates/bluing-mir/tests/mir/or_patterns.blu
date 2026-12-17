@@ -1,0 +1,9 @@
+// Or-patterns binding in each alternative, with a guard, over values that are dropped.
+// mir: f
+pub fn f<T>(o: Result<(T, u8), (u8, T)>, c: bool) -> u8 {
+    match o {
+        Ok((_, x)) | Err((x, _)) if c => x,
+        Ok((t, 1)) | Err((1, t)) => { let _u = t; 2 }
+        _ => 0,
+    }
+}

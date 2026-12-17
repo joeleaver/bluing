@@ -1,0 +1,25 @@
+E::B::{constant#0}: isize = {
+    let mut _0: isize;
+    let mut _1: isize;
+    let mut _2: (isize, bool);
+
+    bb0: {
+        StorageLive(_1);
+        _1 = two() -> [return: bb1, unwind: bb3];
+    }
+
+    bb1: {
+        _2 = MulWithOverflow(copy _1, const 5_isize);
+        assert(!move (_2.1: bool), "attempt to compute `{} * {}`, which would overflow", move _1, const 5_isize) -> [success: bb2, unwind: bb3];
+    }
+
+    bb2: {
+        _0 = move (_2.0: isize);
+        StorageDead(_1);
+        return;
+    }
+
+    bb3 (cleanup): {
+        resume;
+    }
+}

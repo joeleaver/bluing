@@ -1,0 +1,158 @@
+// Global memory: constants in memory (copied where they go, a copy passed
+// by pointer), promoted references, statics and mutable statics, and the
+// pointers stored in them relocated (to other global memory, and to
+// functions' table slots). Addresses are each compiler's own, so only
+// what is read through pointers, and their equality, are run.
+
+#[derive(Clone, Copy)]
+struct Three {
+    a: u32,
+    b: u32,
+    c: u32,
+}
+
+const T: [u32; 4] = [1, 2, 3, 40];
+const THREE: Three = Three { a: 5, b: 6, c: 7 };
+
+fn at(p: *const u32, i: usize) -> u32 {
+    unsafe { *((p as usize + i * 4) as *const u32) }
+}
+
+fn weigh(t: Three) -> u32 {
+    t.a + t.b * 3 + t.c * 7
+}
+
+// The callee's copy of a constant is its own.
+fn bump(mut t: Three) -> u32 {
+    t.a += 100;
+    t.a
+}
+
+pub fn constant_array(i: u32) -> u32 {
+    let a = T;
+    let p = &a as *const [u32; 4] as *const u32;
+    at(p, i as usize % 4)
+}
+
+pub fn constant_struct() -> u32 {
+    bump(THREE) + bump(THREE) + weigh(THREE)
+}
+
+pub fn repeated_constant() -> u32 {
+    let a = [THREE; 3];
+    let p = &a as *const [Three; 3] as *const u32;
+    at(p, 6) + at(p, 8)
+}
+
+// run: constant_array(0)
+// run: constant_array(3)
+// run: constant_struct()
+// run: repeated_constant()
+
+pub fn promoted(x: u32) -> u32 {
+    let r: &u32 = &5;
+    let s: &[u8; 3] = &[1, 2, 3];
+    let t: &(u64, u32) = &(1 << 40, 9);
+    let p = s as *const [u8; 3] as *const u8;
+    let second = unsafe { *((p as usize + 1) as *const u8) };
+    *r + x + second as u32 + t.1 + (t.0 >> 40) as u32
+}
+
+const R: &u32 = &42;
+const NESTED: &&u32 = &&9;
+
+pub fn constant_pointers() -> u32 {
+    *R + **NESTED
+}
+
+// Pointers into the middle of global memory: in code and in data.
+const MIDDLE: &u32 = &THREE.c;
+static S_PAIR: (u32, u32) = (11, 12);
+static TO_SECOND: &u32 = &S_PAIR.1;
+
+pub fn middle_pointers() -> u32 {
+    *MIDDLE * 100 + *TO_SECOND
+}
+
+// run: promoted(10)
+// run: constant_pointers()
+// run: middle_pointers()
+
+static S: u32 = 7;
+static ARRAY: [u16; 3] = [10, 20, 30];
+static P: &u32 = &S;
+static TO_ARRAY: &[u16; 3] = &ARRAY;
+
+pub fn statics(x: u32) -> u32 {
+    let p = &ARRAY as *const [u16; 3] as *const u16;
+    let last = unsafe { *((p as usize + 4) as *const u16) };
+    S + x + last as u32 + *P * 100
+}
+
+pub fn same_static() -> bool {
+    let a = &S as *const u32;
+    let b = *(&P) as *const u32;
+    let c = TO_ARRAY as *const [u16; 3];
+    let d = &ARRAY as *const [u16; 3];
+    a == b && c == d
+}
+
+// run: statics(1)
+// run: same_static()
+
+fn double(x: u32) -> u32 {
+    x * 2
+}
+
+fn square(x: u32) -> u32 {
+    x * x
+}
+
+static F: fn(u32) -> u32 = square;
+const OPS: [fn(u32) -> u32; 2] = [double, square];
+
+pub fn function_pointers(x: u32) -> u32 {
+    let ops = OPS;
+    let p = &ops as *const [fn(u32) -> u32; 2] as *const fn(u32) -> u32;
+    let second = unsafe { *((p as usize + 4) as *const fn(u32) -> u32) };
+    let first = unsafe { *p };
+    F(x) + first(x) * 1000 + second(x + 1) * 1000000
+}
+
+// run: function_pointers(3)
+
+static mut COUNTER: u32 = 3;
+static mut PAIR: (u8, u64) = (1, 2);
+
+pub fn mutable_statics(x: u32) -> u64 {
+    unsafe {
+        COUNTER += x;
+        COUNTER *= 2;
+        PAIR.1 += COUNTER as u64;
+        PAIR.0 = 9;
+        PAIR.1 * 10 + PAIR.0 as u64
+    }
+}
+
+// run: mutable_statics(4)
+
+// A constant whose bytes are not all initialized: `None`'s payload.
+const MAYBE: [Option<u16>; 3] = [Some(1), None, Some(3)];
+
+pub fn partly_uninit() -> u32 {
+    let a = MAYBE;
+    let p = &a as *const [Option<u16>; 3] as *const Option<u16>;
+    let last = unsafe { *((p as usize + 8) as *const Option<u16>) };
+    let middle = unsafe { *((p as usize + 4) as *const Option<u16>) };
+    let x = match last {
+        Some(v) => v as u32,
+        None => 0,
+    };
+    let y = match middle {
+        Some(_) => 1,
+        None => 2,
+    };
+    x * 10 + y
+}
+
+// run: partly_uninit()

@@ -1,0 +1,5 @@
+// An `if`, and a `match` with a guard: fake borrows, false edges.
+// mir: f
+pub fn f(x: Option<u8>, c: bool) -> u8 {
+    if c { 1 } else { match x { Some(y) if y > 2 => y, _ => 0 } }
+}

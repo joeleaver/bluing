@@ -1,0 +1,67 @@
+fn keep(_1: T, _2: T, _3: bool) -> T {
+    debug x => _1;
+    debug y => _2;
+    debug c => _3;
+    let mut _0: T;
+    let _4: ();
+    let mut _5: bool;
+    let _6: ();
+    let mut _7: T;
+    let mut _8: bool;
+    let mut _9: bool;
+
+    bb0: {
+        _9 = const false;
+        _8 = const false;
+        _9 = const true;
+        _8 = const true;
+        StorageLive(_4);
+        StorageLive(_5);
+        _5 = copy _3;
+        switchInt(move _5) -> [0: bb3, otherwise: bb1];
+    }
+
+    bb1: {
+        StorageLive(_6);
+        StorageLive(_7);
+        _8 = const false;
+        _7 = move _2;
+        _6 = consume::<T>(move _7) -> [return: bb2, unwind unreachable];
+    }
+
+    bb2: {
+        StorageDead(_7);
+        StorageDead(_6);
+        _4 = const ();
+        goto -> bb4;
+    }
+
+    bb3: {
+        _4 = const ();
+        goto -> bb4;
+    }
+
+    bb4: {
+        StorageDead(_5);
+        StorageDead(_4);
+        _9 = const false;
+        _0 = move _1;
+        goto -> bb8;
+    }
+
+    bb5: {
+        goto -> bb6;
+    }
+
+    bb6: {
+        return;
+    }
+
+    bb7: {
+        drop(_2) -> [return: bb5, unwind unreachable];
+    }
+
+    bb8: {
+        switchInt(copy _8) -> [0: bb5, otherwise: bb7];
+    }
+}

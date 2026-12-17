@@ -1,0 +1,7 @@
+// bluing: not-yet-supported
+// rustc: ok
+// options: bin
+// A `main` returning `!` needs `std`'s impls for `!` (milestone 6).
+fn main() -> ! {
+    std::process::exit(0)
+}

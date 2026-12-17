@@ -1,0 +1,170 @@
+fn calls() -> u8 {
+    let mut _0: u8;
+    let _1: Option<fn() -> u8>;
+    let mut _2: fn() -> u8;
+    let mut _4: fn() -> u8;
+    let mut _6: &[u8];
+    let mut _7: &[u8; 3];
+    let _8: &[u8; 3];
+    let _9: [u8; 3];
+    let mut _12: &u8;
+    let _13: &mut u8;
+    let mut _15: fn() -> u8;
+    let mut _17: &Wrap<fn() -> u8>;
+    let mut _18: fn() -> u8;
+    let mut _19: (Option<fn() -> u8>, Option<&[u8]>, Option<&u8>);
+    let mut _20: Option<fn() -> u8>;
+    let mut _21: Option<&[u8]>;
+    let mut _22: Option<&u8>;
+    let mut _23: u8;
+    let mut _24: fn() -> u8;
+    let mut _25: u8;
+    let mut _26: fn() -> u8;
+    let mut _27: (u8, bool);
+    scope 1 {
+        debug f => _1;
+        let _3: fn() -> u8;
+        scope 2 {
+            debug g => _3;
+            let _5: Option<&[u8]>;
+            scope 3 {
+                debug slice => _5;
+                let mut _10: u8;
+                scope 4 {
+                    debug five => _10;
+                    let _11: Option<&u8>;
+                    scope 5 {
+                        debug shared => _11;
+                        let _14: Wrap<fn() -> u8>;
+                        scope 6 {
+                            debug w => _14;
+                            let _16: Wrap<fn() -> u8>;
+                            scope 7 {
+                                debug w2 => _16;
+                                scope 8 {
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    bb0: {
+        StorageLive(_1);
+        StorageLive(_2);
+        _2 = pointed as fn() -> u8 (PointerCoercion(ReifyFnPointer(Safe), Implicit));
+        _1 = Option::<fn() -> u8>::Some(move _2);
+        StorageDead(_2);
+        FakeRead(ForLet(None), _1);
+        StorageLive(_3);
+        StorageLive(_4);
+        _4 = pointed as fn() -> u8 (PointerCoercion(ReifyFnPointer(Safe), Implicit));
+        _3 = id::<fn() -> u8>(move _4) -> [return: bb1, unwind: bb7];
+    }
+
+    bb1: {
+        StorageDead(_4);
+        FakeRead(ForLet(None), _3);
+        StorageLive(_5);
+        StorageLive(_6);
+        StorageLive(_7);
+        StorageLive(_8);
+        StorageLive(_9);
+        _9 = [const 1_u8, const 2_u8, const 3_u8];
+        _8 = &_9;
+        _7 = &(*_8);
+        _6 = move _7 as &[u8] (PointerCoercion(Unsize, Implicit));
+        StorageDead(_7);
+        _5 = Option::<&[u8]>::Some(move _6);
+        StorageDead(_6);
+        FakeRead(ForLet(None), _5);
+        StorageDead(_8);
+        StorageLive(_10);
+        _10 = const 5_u8;
+        FakeRead(ForLet(None), _10);
+        StorageLive(_11);
+        StorageLive(_12);
+        StorageLive(_13);
+        _13 = &mut _10;
+        _12 = &(*_13);
+        _11 = Option::<&u8>::Some(move _12);
+        StorageDead(_12);
+        FakeRead(ForLet(None), _11);
+        StorageDead(_13);
+        StorageLive(_14);
+        StorageLive(_15);
+        _15 = pointed as fn() -> u8 (PointerCoercion(ReifyFnPointer(Safe), Implicit));
+        _14 = Wrap::<fn() -> u8>(move _15);
+        StorageDead(_15);
+        FakeRead(ForLet(None), _14);
+        StorageLive(_16);
+        StorageLive(_17);
+        _17 = &_14;
+        StorageLive(_18);
+        _18 = pointed as fn() -> u8 (PointerCoercion(ReifyFnPointer(Safe), Implicit));
+        _16 = Wrap::<fn() -> u8>::with(move _17, move _18) -> [return: bb2, unwind: bb7];
+    }
+
+    bb2: {
+        StorageDead(_18);
+        StorageDead(_17);
+        FakeRead(ForLet(None), _16);
+        StorageLive(_19);
+        StorageLive(_20);
+        _20 = copy _1;
+        StorageLive(_21);
+        _21 = copy _5;
+        StorageLive(_22);
+        _22 = copy _11;
+        _19 = (move _20, move _21, move _22);
+        StorageDead(_22);
+        StorageDead(_21);
+        StorageDead(_20);
+        PlaceMention(_19);
+        StorageDead(_19);
+        StorageLive(_23);
+        StorageLive(_24);
+        _24 = copy _3;
+        _23 = move _24() -> [return: bb4, unwind: bb7];
+    }
+
+    bb3: {
+        FakeRead(ForMatchedPlace(None), _19);
+        unreachable;
+    }
+
+    bb4: {
+        StorageDead(_24);
+        StorageLive(_25);
+        StorageLive(_26);
+        _26 = copy (_16.0: fn() -> u8);
+        _25 = move _26() -> [return: bb5, unwind: bb7];
+    }
+
+    bb5: {
+        StorageDead(_26);
+        _27 = AddWithOverflow(copy _23, copy _25);
+        assert(!move (_27.1: bool), "attempt to compute `{} + {}`, which would overflow", move _23, move _25) -> [success: bb6, unwind: bb7];
+    }
+
+    bb6: {
+        _0 = move (_27.0: u8);
+        StorageDead(_25);
+        StorageDead(_23);
+        StorageDead(_16);
+        StorageDead(_14);
+        StorageDead(_11);
+        StorageDead(_10);
+        StorageDead(_9);
+        StorageDead(_5);
+        StorageDead(_3);
+        StorageDead(_1);
+        return;
+    }
+
+    bb7 (cleanup): {
+        resume;
+    }
+}

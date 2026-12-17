@@ -1,0 +1,99 @@
+// bluing: const-eval, pattern, pattern, non-exhaustive, non-exhaustive, pattern, pattern, pattern, pattern, pattern, non-exhaustive
+// rustc: error
+// Constants in patterns: one that fails to evaluate is reported once,
+// where it is; one that depends on generic parameters (E0158) or is NaN
+// cannot be a pattern; exhaustiveness sees their values; a range of
+// constants that is empty is E0030; and a constant of a struct or enum
+// must have a derived `PartialEq` (with `StructuralPartialEq`), also
+// inside, and its type must implement `PartialEq`.
+pub trait Tr {
+    const X: u8;
+}
+pub const FAILS: u8 = 1 / 0;
+pub fn failing(x: u8) -> u8 {
+    match x {
+        FAILS => 1,
+        _ => 0,
+    }
+}
+pub fn generic<T: Tr>(x: u8) -> u8 {
+    match x {
+        T::X => 1,
+        _ => 0,
+    }
+}
+pub const NAN: f64 = 0.0 / 0.0;
+pub fn nan(x: f64) -> u8 {
+    match x {
+        NAN => 1,
+        _ => 0,
+    }
+}
+pub const LO: u8 = 2 + 3;
+pub fn uncovered(x: u8) -> u8 {
+    match x {
+        0..=LO => 1,
+    }
+}
+pub const YES: bool = true;
+pub fn uncovered_bool(x: bool) -> u8 {
+    match x {
+        YES => 1,
+    }
+}
+pub fn empty(x: u8) -> u8 {
+    match x {
+        LO..=1 => 1,
+        _ => 0,
+    }
+}
+pub struct NoEq(pub u8);
+pub const NO_EQ: NoEq = NoEq(1);
+pub fn without_partial_eq(x: NoEq) {
+    match x {
+        NO_EQ => {}
+        _ => {}
+    }
+}
+pub struct Manual(pub u8);
+impl PartialEq for Manual {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+pub const MANUAL: Manual = Manual(1);
+pub fn manual_partial_eq(x: Manual) {
+    match x {
+        MANUAL => {}
+        _ => {}
+    }
+}
+#[derive(PartialEq)]
+pub struct Pair<T>(pub u8, pub T);
+pub const INNER: Pair<Manual> = Pair(1, Manual(2));
+pub fn inner_manual(x: Pair<Manual>) {
+    match x {
+        INNER => {}
+        _ => {}
+    }
+}
+#[derive(PartialEq)]
+pub enum Either<T> {
+    Neither,
+    One(T),
+}
+pub const NEITHER: Either<NoEq> = Either::Neither;
+pub fn not_partial_eq(x: Either<NoEq>) {
+    match x {
+        NEITHER => {}
+        _ => {}
+    }
+}
+#[derive(PartialEq)]
+pub struct P(pub u8, pub u8);
+pub const ZERO: P = P(0, 0);
+pub fn uncovered_struct(x: P) {
+    match x {
+        ZERO => {}
+    }
+}

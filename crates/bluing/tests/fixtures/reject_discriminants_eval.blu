@@ -1,0 +1,18 @@
+// bluing: const-eval, const-eval, const-eval
+// rustc: error
+// A written discriminant whose evaluation fails is E0080; the variants
+// after it count from the previous one, as in rustc.
+pub enum Divided {
+    A = 1 / 0,
+    B,
+    C = 2,
+}
+pub enum Overflowed {
+    A = 2147483647 + 1,
+}
+pub const fn twice(x: isize) -> isize {
+    x * 2
+}
+pub enum Called {
+    A = twice(1073741824),
+}

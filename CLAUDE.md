@@ -18,30 +18,37 @@ decisions and the roadmap; update it when a decision changes.
 - Behavior changes come with tests. Language behavior is tested against rustc
   where possible: add a fixture to `crates/bluing/tests/fixtures` (see
   "Testing" in DESIGN.md) rather than guessing what rustc does.
+- **Port from rustc, keep its shape.** MIR (`bluing-mir/src/mir/`) is built
+  from THIR as `rustc_mir_build` builds it; borrow checking must agree with
+  NLL, which depends on MIR's exact shape. Type checking keeps rustc's region
+  variables (`Region::Infer`). Where MIR needs something type checking did
+  not record, record it in `TypeckResults`, don't recompute it.
+- Lowering MIR to wasm is Bluing's own, so its correctness is checked by
+  running (`tests/run.rs`, against rustc's `wasm32-wasip1` output).
+- **Dependencies and steps.** The compiler writes wasm modules itself;
+  `wasmparser` and `wasmi` are dev-dependencies only, agreed with the user.
+  Each milestone step is one commit after the checks; propose a split
+  into commits when a step is big, and wait for the user.
+- **Landing.** Work mostly goes straight to `main` with no PR (see "Checks");
+  the global rule for PRs and `develop` applies once the project has users.
+- **Compare MIR with rustc's:** `crates/bluing-mir/tests/mir/rustc-mir.py`
+  (details in `docs/internals.md`, "MIR").
 
 ## Where things stand
 
-The roadmap in DESIGN.md marks what is done. As of 2026-10-25: milestones 1,
-2 and 3a are done; **next is 3b, patterns and `match`** ("Milestone 3:
-type checking" in DESIGN.md lists its scope): every pattern kind, `match`,
-`if let`, `while let`, `let ... else`, and exhaustiveness and refutability
-checking. Pattern lowering lives in `crates/bluing-hir/src/body/pat.rs`
-(today it reports everything beyond 3a's binding patterns as not supported
-yet) and pattern checking in `crates/bluing-typeck/src/pat.rs`.
+As of 2026-10-29, milestones 1 to 4 are done (wasm codegen, `blu build`, `blu run`).
+Milestone 5, borrow checking, is under way: part 1 (moves, initialization,
+mutability) is done; part 2 (regions) is in progress. The roadmap in
+DESIGN.md is current; the running narrative is in `docs/status.md`.
 
-## How the compiler fits together
+## Read before you touch
 
-`bluing` (the driver, `crates/bluing/src/lib.rs`) runs the phases in order:
-
-1. `bluing-syntax`: parse with rust-analyzer's parser, subset and attribute
-   checks.
-2. `bluing-hir`: module tree and item lowering (`lower/`), name resolution
-   (`resolve/`), body lowering with local names resolved (`body/`).
-3. `bluing-ty`: types, generics and every item's signature, impl checks.
-4. `bluing-typeck`: inference and checking of bodies.
-
-`bluing-std` embeds the standard library's Bluing sources; `bluing-base`
-holds file ids and the one list of diagnostic codes.
+- `DESIGN.md`: scope, decisions, roadmap, testing. First, always.
+- `docs/status.md`: what each milestone part landed and where its code is.
+- `docs/internals.md`: the phase pipeline and notes per area (MIR building
+  and passes, constants in types and exhaustiveness, collector and
+  reachability, ABI and memory, the stackifier, lowering and builtins, test
+  harnesses). Read the area's section before changing it.
 
 ## Working practices
 
@@ -51,8 +58,16 @@ holds file ids and the one list of diagnostic codes.
   yet is not "no method found").
 - **Ask rustc before implementing a rule.** When unsure how rustc behaves,
   write a tiny file and compile it with
-  `rustc --edition 2024 --crate-type lib --emit=metadata --target wasm32-unknown-unknown`,
+  `rustc --edition 2024 --crate-type lib --emit=obj --target wasm32-unknown-unknown`
+  (code generation, so MIR lints run too),
   then encode the answer as a fixture.
+- **Port from rustc's source, not from memory.** The MIR passes, the
+  interpreter and the lints are ports of rustc's code at the nightly
+  Bluing follows (commit `57d06900fd7d9ee06d3a7f323bb77f17ab3cfaf8`);
+  fetch the file into the scratchpad with
+  `curl -sfL https://raw.githubusercontent.com/rust-lang/rust/<commit>/<path>`
+  and follow it function by function, keeping rustc's order of visits and
+  side effects (they decide numbering, diagnostics and lint results).
 - **Fixtures move as features land.** `accept_*` fixtures use only what is
   implemented; constructs from later milestones go in `subset_*` fixtures,
   which pin them as not supported yet. When a feature lands, move its cases
@@ -63,11 +78,23 @@ holds file ids and the one list of diagnostic codes.
 
 ## Checks
 
-CI runs these; run them before committing:
+Run all of these on the final head before pushing:
 
 ```bash
 cargo fmt --all --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 cargo build -p bluing --target wasm32-unknown-unknown --locked
+for f in examples/*.blu; do cargo run -q -p bluing-cli -- check "$f" && rustc --edition 2024 --crate-type bin -o /tmp/example "$f"; done
 ```
+
+- **Per PR and per landing:** CI (`.github/workflows/ci.yml`, on pull requests
+  and every push to `main`) runs the same list: `cargo fmt`, clippy,
+  `cargo test`, the wasm build, and each `examples/*.blu` through
+  `bluing-cli check` and `rustc --edition 2024`. There is
+  no batching and there are no release-only checks.
+- The full local suite takes about 8 minutes (the fixture oracle about 5).
+  While working run single binaries: `cargo test -p bluing-codegen`,
+  `--test mono`.
+- CI uses the latest stable Rust, so a new stable release can turn an oracle
+  test red with no change of ours.

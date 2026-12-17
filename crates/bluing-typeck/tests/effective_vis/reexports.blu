@@ -1,0 +1,27 @@
+// Re-exports: single imports, chains of them, globs, and traits imported
+// as `_`.
+mod a { // ev
+    pub fn f() {} // ev
+    pub struct S { pub x: u8 } // ev
+    pub mod b { // ev
+        pub fn g() {} // ev
+        pub(crate) fn h() {} // ev
+        pub trait Tr {} // ev
+    }
+}
+mod c { // ev
+    pub use crate::a::f; // ev
+    pub use crate::a::b::*; // ev
+}
+pub use c::f; // ev
+pub use c::g as renamed; // ev
+pub use a::S; // ev
+pub(crate) use a::b::h; // ev
+pub use a::b::Tr as _; // ev
+mod d { // ev
+    pub enum Kind { // ev
+        One, // ev
+        Two(u8), // ev
+    }
+}
+pub use d::Kind::*; // ev

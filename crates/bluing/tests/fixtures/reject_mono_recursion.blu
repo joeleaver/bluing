@@ -1,0 +1,10 @@
+// bluing: recursion-limit
+// rustc: error
+// A generic function that calls itself with an ever bigger type needs
+// instances without end: past the recursion limit, the collector stops.
+fn grow<T>(n: u32) -> u32 {
+    if n == 0 { 0 } else { grow::<(T, T)>(n - 1) }
+}
+pub fn start() -> u32 {
+    grow::<u8>(3)
+}

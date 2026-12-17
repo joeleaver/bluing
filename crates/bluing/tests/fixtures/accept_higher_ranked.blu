@@ -1,0 +1,39 @@
+// bluing: ok
+// rustc: ok
+// Function pointer types bind their elided lifetimes: a function item
+// reifies to one binding its late-bound lifetimes, a more general pointer
+// coerces to a less general one, and pointers to functions whose
+// signatures differ only in lifetimes make one type.
+pub fn id(x: &u8) -> &u8 {
+    x
+}
+
+pub fn named<'a>(x: &'a u8) -> &'a u8 {
+    x
+}
+
+pub fn pick<'a, 'b>(x: &'a u8, _: &'b u8) -> &'a u8 {
+    x
+}
+
+pub fn takes_static(_: &'static u8) {}
+
+pub fn reified() -> u8 {
+    let f: fn(&u8) -> &u8 = id;
+    let g: fn(&u8) -> &u8 = named;
+    let h: fn(&'static u8, &u8) -> &'static u8 = pick;
+    *f(&1) + *g(&2) + *h(&3, &4)
+}
+
+pub fn less_general(f: fn(&u8)) -> fn(&'static u8) {
+    let g: fn(&'static u8) = f;
+    g
+}
+
+pub fn to_parameter<'x>(f: fn(&u8) -> &u8) -> fn(&'x u8) -> &'x u8 {
+    f
+}
+
+pub fn either(c: bool) -> fn(&u8) -> &u8 {
+    if c { id } else { named }
+}

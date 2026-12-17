@@ -1,0 +1,38 @@
+// What the passes after borrow checking do to bodies without drops: fake
+// reads and borrows go, false edges become gotos, places dereferencing a
+// pointer they reach through a projection read it into a temporary
+// first, a call's return edge to a block other edges reach gets one of
+// its own, and nothing unwinds (`panic=abort` on wasm32), but in a
+// constant, which keeps its cleanup blocks.
+// runtime: guards, derefs, calls, C
+pub fn guards(x: Option<u32>, y: u32) -> u32 {
+    match x {
+        Some(v) if v > y => v,
+        Some(_) => 1,
+        None => 0,
+    }
+}
+pub struct S<'a> {
+    pub r: &'a (u32, u32),
+    pub q: &'a &'a u32,
+}
+pub fn derefs(s: &S<'_>) -> u32 {
+    s.r.1 + **s.q
+}
+pub fn id(x: u32) -> u32 {
+    x
+}
+pub fn calls(c: bool) -> u32 {
+    let x = if c { id(1) } else { 2 };
+    let mut total = 0;
+    let mut i = 0;
+    while i < x {
+        total += id(i);
+        i += 1;
+    }
+    total
+}
+pub const fn twice(x: u32) -> u32 {
+    x * 2
+}
+pub const C: u32 = twice(3) + [1, 2][1];

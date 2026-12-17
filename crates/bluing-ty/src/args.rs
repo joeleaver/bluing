@@ -2,18 +2,17 @@
 //! types: array lengths and const generic arguments.
 
 use bluing_base::{Code, TextRange};
-use bluing_hir::body::{IntSuffix, Literal, LiteralError, lower_literal};
+use bluing_hir::GenericOwner;
 use bluing_hir::hir::{
     ConstExprPtr, GenericArg as HirArg, GenericArgs, GenericParamKind, TypeRef, TypeRefKind,
 };
-use bluing_hir::ra_ap_syntax::{AstNode, ast};
+use bluing_hir::ra_ap_syntax::AstNode;
 use bluing_hir::resolve::Res;
-use bluing_hir::{DefId, GenericOwner};
 
 use crate::TyCx;
 use crate::generics::{ParamKind, generics_of, hir_params};
 use crate::lower::LowerCtx;
-use crate::ty::{Const, GenericArg, ParamIndex, Region, Substs, Ty, TyKind, UintTy};
+use crate::ty::{Const, GenericArg, Region, Substs, Ty, TyKind, UintTy};
 
 impl TyCx<'_> {
     /// The arguments of a path to a struct, enum or type alias, checking
@@ -56,7 +55,8 @@ impl TyCx<'_> {
             }
         }
         let lifetime_params = own.iter().filter(|p| p.kind == ParamKind::Lifetime).count();
-        let lifetimes_ok = lifetimes.is_empty() || lifetimes.len() == lifetime_params;
+        let lifetimes_ok =
+            lifetimes.is_empty() || lifetimes.len() == lifetime_params || cx.explicit_late_bound;
         if !lifetimes_ok {
             let message = format!(
                 "`{name}` takes {lifetime_params} lifetime argument{} but {} were supplied",
@@ -95,14 +95,20 @@ impl TyCx<'_> {
 
         let mut out: Vec<GenericArg> = prefix;
         let (mut next_lifetime, mut next_other) = (0, 0);
-        for (local, param) in own.iter().enumerate() {
+        for param in &own {
+            // The parameter's index among its owner's in the HIR.
+            let local = param.id.map_or(0, |id| id.index as usize);
             let arg = match param.kind {
                 ParamKind::Lifetime => {
                     let region = if lifetimes.is_empty() {
                         self.elided_region(cx, range)
                     } else if lifetimes_ok {
-                        let lifetime = lifetimes[next_lifetime];
-                        self.region(cx, Some(lifetime), lifetime.range)
+                        match lifetimes.get(next_lifetime) {
+                            Some(lifetime) => self.region(cx, Some(lifetime), lifetime.range),
+                            // Fewer than the early-bound lifetimes, beside
+                            // late-bound ones: the rest are inferred.
+                            None => self.elided_region(cx, range),
+                        }
                     } else {
                         Region::Error
                     };
@@ -133,9 +139,8 @@ impl TyCx<'_> {
     ) -> GenericArg {
         match (kind, arg) {
             (ParamKind::Type { .. }, HirArg::Type(ty)) => {
-                let names_constant =
-                    matches!(single_path_res(cx, ty), Some(Res::Def(DefId::Const(_))))
-                        || is_const_param(self, cx, ty);
+                let names_constant = matches!(single_path_res(cx, ty), Some(Res::Def(def)) if def.is_value())
+                    || is_const_param(self, cx, ty);
                 if names_constant {
                     let message = "a constant was provided where a type was expected";
                     self.error(cx.file, ty.range, Code::GenericArgs, message);
@@ -155,10 +160,8 @@ impl TyCx<'_> {
                     Some(Res::GenericParam(id)) if is_const_param(self, cx, ty) => {
                         GenericArg::Const(Const::Param(crate::generics::param_index(self.hir, id)))
                     }
-                    Some(Res::Def(DefId::Const(_))) => {
-                        let message = "constant items as generic arguments are not supported yet";
-                        self.error(cx.file, ty.range, Code::NotYetSupported, message);
-                        GenericArg::Const(Const::Error)
+                    Some(Res::Def(def)) if def.is_value() => {
+                        GenericArg::Const(self.lower_anon_const(cx.file, ty.range, expected))
                     }
                     _ => {
                         let message = format!(
@@ -172,7 +175,7 @@ impl TyCx<'_> {
             }
             (ParamKind::Const { .. }, HirArg::Const(expr)) => {
                 let expected = self.const_param_ty(owner, local);
-                GenericArg::Const(self.lower_const_expr(cx, expr, expected))
+                GenericArg::Const(self.lower_const_expr(expr, expected))
             }
             (ParamKind::Lifetime, _) | (_, HirArg::Lifetime(_)) => {
                 unreachable!("lifetimes are matched separately")
@@ -210,7 +213,9 @@ impl TyCx<'_> {
     pub(crate) fn mentions_param_from(&self, ty: Ty, from: usize) -> bool {
         match self.interner.kind(ty) {
             TyKind::Param(index) => index.0 as usize >= from,
-            TyKind::Adt(_, substs) | TyKind::FnDef(_, substs) => {
+            TyKind::Adt(_, substs)
+            | TyKind::FnDef(_, substs)
+            | TyKind::Alias(crate::ty::AliasTy { substs, .. }) => {
                 self.interner.args(*substs).iter().any(|arg| match arg {
                     GenericArg::Ty(ty) => self.mentions_param_from(*ty, from),
                     GenericArg::Const(Const::Param(index)) => index.0 as usize >= from,
@@ -238,101 +243,6 @@ impl TyCx<'_> {
         }
     }
 
-    /// Lowers a constant in a type: an array length or a const argument.
-    /// Supports literals and const parameters so far.
-    pub fn lower_const_expr(
-        &mut self,
-        cx: &mut LowerCtx<'_>,
-        expr: &ConstExprPtr,
-        expected: Ty,
-    ) -> Const {
-        let root = self.files.get(expr.file).tree.syntax().clone();
-        let node = expr.value.to_node(&root);
-        let range = node.syntax().text_range();
-        match &node {
-            ast::Expr::Literal(literal) => match lower_literal(literal) {
-                Ok(literal) => self.const_literal(cx, range, &literal, expected),
-                Err(LiteralError::Reported) => Const::Error,
-                Err(LiteralError::Error(code, message)) => {
-                    self.error(cx.file, range, code, message);
-                    Const::Error
-                }
-            },
-            ast::Expr::PathExpr(path) => {
-                let name = path
-                    .path()
-                    .and_then(|path| path.as_single_name_ref())
-                    .map(|name| bluing_hir::Name::new(name.text()));
-                let param = name.and_then(|name| {
-                    cx.generics.and_then(|generics| {
-                        generics.params.iter().rposition(|p| {
-                            p.name == name && matches!(p.kind, ParamKind::Const { .. })
-                        })
-                    })
-                });
-                match param {
-                    Some(index) => Const::Param(ParamIndex(index as u32)),
-                    None => {
-                        let message = "only literals and const parameters are supported in constants in types so far";
-                        self.error(cx.file, range, Code::NotYetSupported, message);
-                        Const::Error
-                    }
-                }
-            }
-            _ => {
-                let message =
-                    "only literals and const parameters are supported in constants in types so far";
-                self.error(cx.file, range, Code::NotYetSupported, message);
-                Const::Error
-            }
-        }
-    }
-
-    fn const_literal(
-        &mut self,
-        cx: &mut LowerCtx<'_>,
-        range: TextRange,
-        literal: &Literal,
-        expected: Ty,
-    ) -> Const {
-        let expected_kind = self.interner.kind(expected).clone();
-        let value = match (literal, &expected_kind) {
-            (Literal::Int { value, suffix }, TyKind::Int(_) | TyKind::Uint(_)) => {
-                if let Some(suffix) = suffix
-                    && suffix_ty(self, *suffix) != expected
-                {
-                    self.mismatch(cx, range, expected);
-                    return Const::Error;
-                }
-                if !crate::layout::int_fits(&expected_kind, *value) {
-                    let message = format!(
-                        "literal out of range for `{}`",
-                        self.display(expected, None)
-                    );
-                    self.error(cx.file, range, Code::Overflow, message);
-                    return Const::Error;
-                }
-                *value
-            }
-            (Literal::Bool(value), TyKind::Bool) => u128::from(*value),
-            (Literal::Char(c), TyKind::Char) => u128::from(u32::from(*c)),
-            (_, TyKind::Error) => return Const::Error,
-            _ => {
-                self.mismatch(cx, range, expected);
-                return Const::Error;
-            }
-        };
-        Const::Value(value)
-    }
-
-    fn mismatch(&mut self, cx: &LowerCtx<'_>, range: TextRange, expected: Ty) {
-        let message = format!(
-            "mismatched types: expected a constant of type `{}`",
-            self.display(expected, None)
-        );
-        self.error(cx.file, range, Code::TypeMismatch, message);
-    }
-
     /// The declared type of a const parameter (`usize` for array lengths).
     pub fn const_param_ty(&mut self, owner: GenericOwner, local: usize) -> Ty {
         let id = bluing_hir::GenericParamId {
@@ -352,25 +262,6 @@ impl TyCx<'_> {
 
 fn plural(count: usize) -> &'static str {
     if count == 1 { "" } else { "s" }
-}
-
-fn suffix_ty(cx: &mut TyCx<'_>, suffix: IntSuffix) -> Ty {
-    use crate::ty::IntTy;
-    let kind = match suffix {
-        IntSuffix::I8 => TyKind::Int(IntTy::I8),
-        IntSuffix::I16 => TyKind::Int(IntTy::I16),
-        IntSuffix::I32 => TyKind::Int(IntTy::I32),
-        IntSuffix::I64 => TyKind::Int(IntTy::I64),
-        IntSuffix::I128 => TyKind::Int(IntTy::I128),
-        IntSuffix::Isize => TyKind::Int(IntTy::Isize),
-        IntSuffix::U8 => TyKind::Uint(UintTy::U8),
-        IntSuffix::U16 => TyKind::Uint(UintTy::U16),
-        IntSuffix::U32 => TyKind::Uint(UintTy::U32),
-        IntSuffix::U64 => TyKind::Uint(UintTy::U64),
-        IntSuffix::U128 => TyKind::Uint(UintTy::U128),
-        IntSuffix::Usize => TyKind::Uint(UintTy::Usize),
-    };
-    cx.interner.intern(kind)
 }
 
 /// The resolution of a type argument written as a lone path.

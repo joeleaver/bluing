@@ -1,0 +1,200 @@
+// Integer, `bool` and `char` operators and casts, at the edges of each
+// width and signedness. Overflow, division by zero and shifts by the
+// width or more panic, which traps.
+// run: add_u8(200, 55)
+// run: add_u8(200, 56)
+// run: add_i8(-100, -28)
+// run: add_i8(-100, -29)
+// run: add_i8(100, 27)
+// run: add_i8(100, 28)
+// run: sub_u16(5, 6)
+// run: sub_u16(65535, 65535)
+// run: sub_i16(-32768, 1)
+// run: sub_i16(32767, -1)
+// run: sub_i16(-1, 32767)
+// run: mul_u32(65536, 65535)
+// run: mul_u32(65536, 65536)
+// run: mul_i32(-2, 1073741824)
+// run: mul_i32(2, 1073741824)
+// run: mul_i32(-1, -2147483648)
+// run: add_u64(18446744073709551615, 0)
+// run: add_u64(18446744073709551615, 1)
+// run: add_i64(9223372036854775807, -1)
+// run: add_i64(9223372036854775807, 1)
+// run: add_i64(-9223372036854775808, -1)
+// run: sub_u64(0, 1)
+// run: sub_i64(-9223372036854775808, 1)
+// run: sub_i64(0, -9223372036854775807)
+// run: sub_i64(-1, 9223372036854775807)
+// run: mul_u64(4294967296, 4294967295)
+// run: mul_u64(4294967296, 4294967296)
+// run: mul_u64(0, 18446744073709551615)
+// run: mul_i64(-1, -9223372036854775808)
+// run: mul_i64(-9223372036854775808, -1)
+// run: mul_i64(-1, 9223372036854775807)
+// run: mul_i64(3037000499, 3037000499)
+// run: mul_i64(3037000500, 3037000500)
+// run: mul_i64(-3037000500, 3037000500)
+// run: mul_i64(0, -9223372036854775808)
+// run: div_i8(-128, -1)
+// run: div_i8(-128, 2)
+// run: div_i8(7, 0)
+// run: div_u32(4294967295, 2)
+// run: rem_i32(-7, 2)
+// run: rem_i32(-2147483648, -1)
+// run: rem_u64(18446744073709551615, 10)
+// run: div_i64(-9223372036854775808, -1)
+// run: div_i64(-9223372036854775807, 10)
+// run: bits_u8(240, 60)
+// run: bits_i16(-21846, 13107)
+// run: bits_u64(18446744073709551615, 81985529216486895)
+// run: not_u8(15)
+// run: not_i32(0)
+// run: not_u64(1)
+// run: not_bool(true)
+// run: bool_ops(true, false)
+// run: bool_ops(true, true)
+// run: neg_i8(-127)
+// run: neg_i8(-128)
+// run: neg_i64(-9223372036854775807)
+// run: neg_i64(-9223372036854775808)
+// run: shl_u8(1, 7)
+// run: shl_u8(1, 8)
+// run: shl_i8(3, 6)
+// run: shr_i8(-128, 7)
+// run: shr_u8(128, 7)
+// run: shl_u32_by_i64(1, 31)
+// run: shl_u32_by_i64(1, 32)
+// run: shl_u32_by_i64(1, -1)
+// run: shr_i64_by_u8(-9223372036854775808, 63)
+// run: shr_i64_by_u8(-9223372036854775808, 64)
+// run: compare_u8(200, 100)
+// run: compare_i8(-56, 100)
+// run: compare_i64(-1, 1)
+// run: compare_u64(18446744073709551615, 1)
+// run: compare_char('a', 'é')
+// run: compare_bool(false, true)
+// run: cast_u8_i8(200)
+// run: cast_i8_u16(-1)
+// run: cast_i8_u64(-1)
+// run: cast_u8_i64(255)
+// run: cast_i64_u8(-1)
+// run: cast_u64_i16(98304)
+// run: cast_u32_i8(383)
+// run: cast_i16_u32(-2)
+// run: cast_i32_u64(-2147483648)
+// run: cast_u32_i64(4294967295)
+// run: cast_bool_u8(true)
+// run: cast_bool_i64(true)
+// run: cast_char_u8('é')
+// run: cast_char_u32('é')
+// run: cast_u8_char(233)
+// run: cast_i64_i32(4294967297)
+// run: sum_to(10)
+// run: sum_to(65535)
+// run: sum_to(4000000000)
+// run: collatz(27)
+// run: collatz(97)
+
+pub fn add_u8(a: u8, b: u8) -> u8 { a + b }
+pub fn add_i8(a: i8, b: i8) -> i8 { a + b }
+pub fn sub_u16(a: u16, b: u16) -> u16 { a - b }
+pub fn sub_i16(a: i16, b: i16) -> i16 { a - b }
+pub fn mul_u32(a: u32, b: u32) -> u32 { a * b }
+pub fn mul_i32(a: i32, b: i32) -> i32 { a * b }
+pub fn add_u64(a: u64, b: u64) -> u64 { a + b }
+pub fn add_i64(a: i64, b: i64) -> i64 { a + b }
+pub fn sub_u64(a: u64, b: u64) -> u64 { a - b }
+pub fn sub_i64(a: i64, b: i64) -> i64 { a - b }
+pub fn mul_u64(a: u64, b: u64) -> u64 { a * b }
+pub fn mul_i64(a: i64, b: i64) -> i64 { a * b }
+pub fn div_i8(a: i8, b: i8) -> i8 { a / b }
+pub fn div_u32(a: u32, b: u32) -> u32 { a / b }
+pub fn rem_i32(a: i32, b: i32) -> i32 { a % b }
+pub fn rem_u64(a: u64, b: u64) -> u64 { a % b }
+pub fn div_i64(a: i64, b: i64) -> i64 { a / b }
+
+pub fn bits_u8(a: u8, b: u8) -> u8 { (a & b) | (a ^ b) ^ (a | b) }
+pub fn bits_i16(a: i16, b: i16) -> i16 { (a & b) ^ ((a | b) & !a) }
+pub fn bits_u64(a: u64, b: u64) -> u64 { (a & b) ^ (a | !b) }
+pub fn not_u8(a: u8) -> u8 { !a }
+pub fn not_i32(a: i32) -> i32 { !a }
+pub fn not_u64(a: u64) -> u64 { !a }
+pub fn not_bool(a: bool) -> bool { !a }
+pub fn bool_ops(a: bool, b: bool) -> u8 {
+    let mut n = 0;
+    if a & b { n = n + 1; }
+    if a | b { n = n + 2; }
+    if a ^ b { n = n + 4; }
+    if a == b { n = n + 8; }
+    n
+}
+pub fn neg_i8(a: i8) -> i8 { -a }
+pub fn neg_i64(a: i64) -> i64 { -a }
+
+pub fn shl_u8(a: u8, b: u32) -> u8 { a << b }
+pub fn shl_i8(a: i8, b: u32) -> i8 { a << b }
+pub fn shr_i8(a: i8, b: u32) -> i8 { a >> b }
+pub fn shr_u8(a: u8, b: u32) -> u8 { a >> b }
+pub fn shl_u32_by_i64(a: u32, b: i64) -> u32 { a << b }
+pub fn shr_i64_by_u8(a: i64, b: u8) -> i64 { a >> b }
+
+/// The six comparisons' results as bits.
+fn bits(lt: bool, le: bool, gt: bool, ge: bool, eq: bool, ne: bool) -> u8 {
+    let mut n = 0;
+    if lt { n = n + 1; }
+    if le { n = n + 2; }
+    if gt { n = n + 4; }
+    if ge { n = n + 8; }
+    if eq { n = n + 16; }
+    if ne { n = n + 32; }
+    n
+}
+pub fn compare_u8(a: u8, b: u8) -> u8 { bits(a < b, a <= b, a > b, a >= b, a == b, a != b) }
+pub fn compare_i8(a: i8, b: i8) -> u8 { bits(a < b, a <= b, a > b, a >= b, a == b, a != b) }
+pub fn compare_i64(a: i64, b: i64) -> u8 { bits(a < b, a <= b, a > b, a >= b, a == b, a != b) }
+pub fn compare_u64(a: u64, b: u64) -> u8 { bits(a < b, a <= b, a > b, a >= b, a == b, a != b) }
+pub fn compare_char(a: char, b: char) -> u8 { bits(a < b, a <= b, a > b, a >= b, a == b, a != b) }
+pub fn compare_bool(a: bool, b: bool) -> u8 { bits(a < b, a <= b, a > b, a >= b, a == b, a != b) }
+
+pub fn cast_u8_i8(a: u8) -> i8 { a as i8 }
+pub fn cast_i8_u16(a: i8) -> u16 { a as u16 }
+pub fn cast_i8_u64(a: i8) -> u64 { a as u64 }
+pub fn cast_u8_i64(a: u8) -> i64 { a as i64 }
+pub fn cast_i64_u8(a: i64) -> u8 { a as u8 }
+pub fn cast_u64_i16(a: u64) -> i16 { a as i16 }
+pub fn cast_u32_i8(a: u32) -> i8 { a as i8 }
+pub fn cast_i16_u32(a: i16) -> u32 { a as u32 }
+pub fn cast_i32_u64(a: i32) -> u64 { a as u64 }
+pub fn cast_u32_i64(a: u32) -> i64 { a as i64 }
+pub fn cast_bool_u8(a: bool) -> u8 { a as u8 }
+pub fn cast_bool_i64(a: bool) -> i64 { a as i64 }
+pub fn cast_char_u8(a: char) -> u8 { a as u8 }
+pub fn cast_char_u32(a: char) -> u32 { a as u32 }
+pub fn cast_u8_char(a: u8) -> char { a as char }
+pub fn cast_i64_i32(a: i64) -> i32 { a as i32 }
+
+/// A loop with a counter: overflows past `u32`'s range.
+pub fn sum_to(n: u32) -> u32 {
+    let mut sum = 0;
+    let mut i = 0;
+    while i < n {
+        i = i + 1;
+        sum = sum + i;
+    }
+    sum
+}
+
+pub fn collatz(start: u64) -> u32 {
+    let mut n = start;
+    let mut steps = 0;
+    while n != 1 {
+        if n % 2 == 0 {
+            n = n / 2;
+        } else {
+            n = 3 * n + 1;
+        }
+        steps = steps + 1;
+    }
+    steps
+}

@@ -1,0 +1,13 @@
+// bluing: not-yet-supported
+// rustc: ok
+// Cloning an array of a type that is not `Copy` calls Rust's core impl
+// for arrays, which Bluing's standard library does not have yet (one of
+// `Copy` elements is copied, as that impl does).
+#[derive(Clone)]
+pub struct K;
+pub fn clones(a: &[K; 2]) -> [K; 2] {
+    a.clone()
+}
+pub fn copies(a: &[u8; 2]) -> [u8; 2] {
+    a.clone()
+}

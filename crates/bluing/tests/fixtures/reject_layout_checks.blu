@@ -1,0 +1,49 @@
+// bluing: attribute, attribute, attribute, attribute, lint, lint, lint, lint, lint
+// rustc: error
+// options: allow-unsafe
+// What needs layouts: `repr(transparent)` with two fields that are not
+// zero-sized of alignment 1 (E0690, also when one is `repr(C)`), with two
+// variants (E0731), `repr` on an enum without variants (E0084); a static
+// without values; a dereference of a null pointer; and writing through,
+// or borrowing mutably, a shared reference cast to a mutable pointer, or
+// borrowing through a pointer to more than the allocation.
+#[repr(transparent)]
+pub struct TwoFields(u32, u8);
+
+#[repr(C)]
+pub struct CZero;
+
+#[repr(transparent)]
+pub struct WithCZero(u32, CZero);
+
+#[repr(transparent)]
+pub enum TwoVariants {
+    A(u32),
+    B(u32),
+}
+
+#[repr(C)]
+pub enum NoVariants {}
+
+pub enum Void {}
+
+pub static NOTHING: (u8, Void) = loop {};
+
+pub fn null() -> u8 {
+    unsafe { *(0 as *const u8) }
+}
+
+pub fn write_shared(r: &u8) {
+    unsafe {
+        *(r as *const u8 as *mut u8) = 1;
+    }
+}
+
+pub fn borrow_shared(r: &u8) -> &mut u8 {
+    unsafe { &mut *(r as *const u8 as *mut u8) }
+}
+
+pub fn borrow_more(x: u8) -> &'static u32 {
+    let r = &x;
+    unsafe { &*(r as *const u8 as *const u32) }
+}

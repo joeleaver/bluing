@@ -1,0 +1,50 @@
+// bluing: type-mismatch, const-eval, const-eval, non-const, type-mismatch, type-mismatch, const-eval, type-mismatch, type-mismatch, const-eval, cycle, cycle
+// rustc: error
+// Anonymous constants that fail: lengths that differ once evaluated,
+// evaluation errors (E0080, also of a constant item they use, reported
+// once), calls of functions that are not `const`, constants of the wrong
+// type, a repeat count whose value depends on a type parameter, and a
+// constant whose evaluation needs itself (E0391), also through the type of
+// the field it is in.
+pub const N: usize = 2;
+pub struct S {
+    pub a: [u8; N * 2],
+}
+pub fn mismatch(s: S) -> [u8; 5] {
+    s.a
+}
+pub fn divide() -> [u8; 1 / 0] {
+    loop {}
+}
+pub fn overflow() -> [u8; N - 3] {
+    loop {}
+}
+pub fn helper() -> usize {
+    3
+}
+pub fn not_const() -> [u8; helper()] {
+    loop {}
+}
+pub struct Buffer<const M: usize>;
+pub const B: bool = true;
+pub fn wrong_type(_: Buffer<B>) {}
+pub fn expr_type(_: Buffer<{ N == 2 }>) {}
+pub const BAD: usize = 1 - 2;
+pub fn uses_bad() -> [u8; BAD] {
+    loop {}
+}
+pub fn arg_mismatch(b: Buffer<{ N + 1 }>) -> Buffer<4> {
+    b
+}
+pub fn repeat_mismatch() -> [u8; 2] {
+    [0; N + 1]
+}
+pub fn depends<T: Copy>() {
+    let _a = [0u8; { let _x: Option<T> = None; 1 }];
+}
+pub const fn own_length() -> [u8; { own_length(); 1 }] {
+    [0]
+}
+pub struct Own {
+    pub a: [u8; { let _x = Own { a: [] }; 0 }],
+}

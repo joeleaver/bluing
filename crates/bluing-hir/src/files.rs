@@ -1,7 +1,8 @@
 use bluing_base::FileId;
 use bluing_syntax::ra_ap_syntax::ast;
 
-use crate::VfsPath;
+use crate::hir::Loc;
+use crate::{Name, VfsPath};
 
 /// Every source file loaded during a compilation.
 #[derive(Default)]
@@ -13,6 +14,20 @@ pub struct FileData {
     pub path: VfsPath,
     pub text: String,
     pub tree: ast::SourceFile,
+    /// For generated source, where it came from.
+    pub origin: Option<Expansion>,
+}
+
+/// Where a file of generated source (a derive's impl) came from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Expansion {
+    /// The derived trait.
+    pub derive: Name,
+    /// The derive's name in its attribute, where problems in the generated
+    /// code are reported.
+    pub site: Loc,
+    /// The item the derive is on, after its attributes.
+    pub item: Loc,
 }
 
 impl Files {

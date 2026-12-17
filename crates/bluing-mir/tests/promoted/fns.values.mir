@@ -1,0 +1,245 @@
+fn values() -> u32 {
+    let mut _0: u32;
+    let _1: &u32;
+    let _2: u32;
+    let mut _4: &[u8; 3];
+    let _5: &[u8; 3];
+    let _6: [u8; 3];
+    let _8: u32;
+    let mut _9: (u32, bool);
+    let _11: &u32;
+    let _12: u32;
+    let _14: u32;
+    let mut _15: bool;
+    let _17: &Option<u8>;
+    let _18: Option<u8>;
+    let mut _20: &mut [i32; 0];
+    let mut _21: &mut [i32; 0];
+    let mut _22: [i32; 0];
+    let mut _23: u32;
+    let mut _24: u32;
+    let mut _25: u32;
+    let mut _26: u32;
+    let mut _27: (u32, bool);
+    let mut _28: u32;
+    let mut _29: (u32, bool);
+    let mut _30: u32;
+    let mut _31: (u32, bool);
+    let mut _38: &u32;
+    scope 1 {
+        debug a => _1;
+        let _3: &[u8];
+        let mut _37: &[u8; 3];
+        scope 2 {
+            debug b => _3;
+            let _7: &u32;
+            let mut _36: &u32;
+            scope 3 {
+                debug c => _7;
+                let _10: &&u32;
+                let mut _35: &&u32;
+                scope 4 {
+                    debug d => _10;
+                    let _13: &u32;
+                    let mut _34: &u32;
+                    scope 5 {
+                        debug e => _13;
+                        let _16: &Option<u8>;
+                        let mut _33: &Option<u8>;
+                        scope 6 {
+                            debug f => _16;
+                            let _19: &mut [i32];
+                            let mut _32: &mut [i32; 0];
+                            scope 7 {
+                                debug g => _19;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    bb0: {
+        StorageLive(_1);
+        _38 = const values::promoted[6];
+        _1 = &(*_38);
+        FakeRead(ForLet(None), _1);
+        StorageLive(_3);
+        StorageLive(_4);
+        StorageLive(_5);
+        _37 = const values::promoted[5];
+        _5 = &(*_37);
+        _4 = &(*_5);
+        _3 = move _4 as &[u8] (PointerCoercion(Unsize, Implicit));
+        StorageDead(_4);
+        FakeRead(ForLet(None), _3);
+        StorageDead(_5);
+        StorageLive(_7);
+        _9 = AddWithOverflow(const 1_u32, const 2_u32);
+        assert(!move (_9.1: bool), "attempt to compute `{} + {}`, which would overflow", const 1_u32, const 2_u32) -> [success: bb1, unwind: bb6];
+    }
+
+    bb1: {
+        _36 = const values::promoted[4];
+        _7 = &(*_36);
+        FakeRead(ForLet(None), _7);
+        StorageLive(_10);
+        _35 = const values::promoted[3];
+        _10 = &(*_35);
+        FakeRead(ForLet(None), _10);
+        StorageLive(_13);
+        _15 = Eq(const 2_u32, const 0_u32);
+        assert(!move _15, "attempt to divide `{}` by zero", const 7_u32) -> [success: bb2, unwind: bb6];
+    }
+
+    bb2: {
+        _34 = const values::promoted[2];
+        _13 = &(*_34);
+        FakeRead(ForLet(None), _13);
+        StorageLive(_16);
+        StorageLive(_17);
+        _33 = const values::promoted[1];
+        _17 = &(*_33);
+        _16 = &(*_17);
+        FakeRead(ForLet(None), _16);
+        StorageDead(_17);
+        StorageLive(_19);
+        StorageLive(_20);
+        StorageLive(_21);
+        _32 = const values::promoted[0];
+        _21 = &mut (*_32);
+        _20 = &mut (*_21);
+        _19 = move _20 as &mut [i32] (PointerCoercion(Unsize, Implicit));
+        StorageDead(_20);
+        FakeRead(ForLet(None), _19);
+        StorageDead(_21);
+        StorageLive(_23);
+        StorageLive(_24);
+        StorageLive(_25);
+        _25 = copy (*_1);
+        StorageLive(_26);
+        _26 = copy (*_7);
+        _27 = AddWithOverflow(copy _25, copy _26);
+        assert(!move (_27.1: bool), "attempt to compute `{} + {}`, which would overflow", move _25, move _26) -> [success: bb3, unwind: bb6];
+    }
+
+    bb3: {
+        _24 = move (_27.0: u32);
+        StorageDead(_26);
+        StorageDead(_25);
+        StorageLive(_28);
+        _28 = copy (*(*_10));
+        _29 = AddWithOverflow(copy _24, copy _28);
+        assert(!move (_29.1: bool), "attempt to compute `{} + {}`, which would overflow", move _24, move _28) -> [success: bb4, unwind: bb6];
+    }
+
+    bb4: {
+        _23 = move (_29.0: u32);
+        StorageDead(_28);
+        StorageDead(_24);
+        StorageLive(_30);
+        _30 = copy (*_13);
+        _31 = AddWithOverflow(copy _23, copy _30);
+        assert(!move (_31.1: bool), "attempt to compute `{} + {}`, which would overflow", move _23, move _30) -> [success: bb5, unwind: bb6];
+    }
+
+    bb5: {
+        _0 = move (_31.0: u32);
+        StorageDead(_30);
+        StorageDead(_23);
+        StorageDead(_19);
+        StorageDead(_16);
+        StorageDead(_13);
+        StorageDead(_10);
+        StorageDead(_7);
+        StorageDead(_3);
+        StorageDead(_1);
+        return;
+    }
+
+    bb6 (cleanup): {
+        resume;
+    }
+}
+
+const values::promoted[0]: &mut [i32; 0] = {
+    let mut _0: &mut [i32; 0];
+    let mut _1: [i32; 0];
+
+    bb0: {
+        _1 = [];
+        _0 = &mut _1;
+        return;
+    }
+}
+
+const values::promoted[1]: &Option<u8> = {
+    let mut _0: &Option<u8>;
+    let mut _1: Option<u8>;
+
+    bb0: {
+        _1 = Option::<u8>::None;
+        _0 = &_1;
+        return;
+    }
+}
+
+const values::promoted[2]: &u32 = {
+    let mut _0: &u32;
+    let mut _1: u32;
+
+    bb0: {
+        _1 = Div(const 7_u32, const 2_u32);
+        _0 = &_1;
+        return;
+    }
+}
+
+const values::promoted[3]: &&u32 = {
+    let mut _0: &&u32;
+    let mut _1: &u32;
+    let mut _2: u32;
+
+    bb0: {
+        _2 = const 4_u32;
+        _1 = &_2;
+        _0 = &_1;
+        return;
+    }
+}
+
+const values::promoted[4]: &u32 = {
+    let mut _0: &u32;
+    let mut _1: u32;
+    let mut _2: (u32, bool);
+
+    bb0: {
+        _2 = AddWithOverflow(const 1_u32, const 2_u32);
+        _1 = move (_2.0: u32);
+        _0 = &_1;
+        return;
+    }
+}
+
+const values::promoted[5]: &[u8; 3] = {
+    let mut _0: &[u8; 3];
+    let mut _1: [u8; 3];
+
+    bb0: {
+        _1 = [const 1_u8, const 2_u8, const 3_u8];
+        _0 = &_1;
+        return;
+    }
+}
+
+const values::promoted[6]: &u32 = {
+    let mut _0: &u32;
+    let mut _1: u32;
+
+    bb0: {
+        _1 = const 5_u32;
+        _0 = &_1;
+        return;
+    }
+}

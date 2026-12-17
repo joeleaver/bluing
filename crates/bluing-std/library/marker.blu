@@ -9,3 +9,33 @@ pub trait Sized {}
 /// Types whose values can be duplicated by copying their bits.
 #[lang = "copy"]
 pub trait Copy: Clone {}
+
+// Primitive types are `Copy`; tuples, arrays and function types are by
+// the compiler's built-in rules.
+impl Copy for bool {}
+impl Copy for char {}
+impl Copy for i8 {}
+impl Copy for i16 {}
+impl Copy for i32 {}
+impl Copy for i64 {}
+impl Copy for i128 {}
+impl Copy for isize {}
+impl Copy for u8 {}
+impl Copy for u16 {}
+impl Copy for u32 {}
+impl Copy for u64 {}
+impl Copy for u128 {}
+impl Copy for usize {}
+impl Copy for f32 {}
+impl Copy for f64 {}
+
+impl<T: ?Sized> Copy for &T {}
+impl<T: ?Sized> Copy for *const T {}
+impl<T: ?Sized> Copy for *mut T {}
+
+/// Types whose `PartialEq` compares their fields, as `#[derive(PartialEq)]`
+/// writes it, so a constant of the type can be a pattern. The derive
+/// implements it; scripts cannot name it.
+#[lang = "structural_peq"]
+#[unstable(feature = "structural_match", issue = "31434")]
+pub trait StructuralPartialEq {}

@@ -1,0 +1,5 @@
+//! Panics.
+
+/// Stops the program with `message`. The compiler provides it.
+#[lang = "panic"]
+pub fn panic(message: &'static str) -> !;

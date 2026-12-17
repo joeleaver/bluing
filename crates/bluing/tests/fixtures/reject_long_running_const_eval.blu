@@ -1,0 +1,12 @@
+// bluing: lint
+// rustc: error
+// `long_running_const_eval` is denied by default, which stops the
+// evaluation.
+pub const fn spin(n: u32) -> u32 {
+    let mut i = 0;
+    while i < n {
+        i += 1;
+    }
+    i
+}
+pub const LONG: u32 = spin(3_000_000);

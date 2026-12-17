@@ -1,0 +1,36 @@
+// The shape of a body after promotion, with its control-flow graph
+// simplified (chains of blocks merged, blocks nothing reaches removed):
+// branches, loops, a match with a guard (whose fake borrows are not
+// promoted), a binding's reference in a guard, and code after a return.
+// promoted: branches, looping, matching, returning
+pub fn branches(x: bool) -> u32 {
+    let r = if x { &1 } else { &2 };
+    *r
+}
+pub fn looping(n: u32) -> u32 {
+    let mut i = 0;
+    let mut total = 0;
+    while i < n {
+        let r = &(3, 4);
+        total += r.0;
+        i += 1;
+    }
+    let found = loop {
+        break &5;
+    };
+    total + *found
+}
+pub fn matching(x: Option<u32>) -> u32 {
+    match x {
+        Some(v) if v > *&10 => *&v,
+        Some(_) => *&6,
+        None => 0,
+    }
+}
+pub fn returning(x: u32) -> u32 {
+    if x > 0 {
+        return *&7;
+    }
+    let r = &8;
+    *r
+}

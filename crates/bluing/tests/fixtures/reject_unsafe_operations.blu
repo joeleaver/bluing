@@ -1,4 +1,4 @@
-// bluing: requires-unsafe, requires-unsafe, requires-unsafe, requires-unsafe, denied-lint
+// bluing: requires-unsafe, requires-unsafe, requires-unsafe, requires-unsafe, lint
 // rustc: error
 // options: allow-unsafe
 static mut COUNTER: u64 = 0;

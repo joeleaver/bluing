@@ -1,0 +1,19 @@
+// bluing: const-eval, const-eval
+// rustc: error
+// A constant that fails only for some generic arguments fails where code
+// generation evaluates it for them: in an instance a public function
+// calls, and in one it only mentions (a call that cannot run), whose
+// required constants are evaluated too. Each failure is reported once.
+pub struct Idx<const N: usize>;
+impl<const N: usize> Idx<N> {
+    pub const V: u8 = [1u8, 2][N];
+}
+fn get<const N: usize>() -> u8 {
+    Idx::<N>::V
+}
+pub fn uses() -> u8 {
+    if false {
+        return get::<7>();
+    }
+    get::<1>() + get::<5>() + get::<5>()
+}

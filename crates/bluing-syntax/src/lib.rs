@@ -8,9 +8,11 @@
 mod attrs;
 mod subset;
 
+pub use attrs::{LintAttr, LintAttrName, lint_attr};
 pub use ra_ap_syntax;
 pub use subset::{Options, is_inline_asm_call};
 
+use bluing_base::lint::Lint;
 use bluing_base::{Code, Diagnostic, FileId};
 use ra_ap_syntax::{Edition, SourceFile};
 
@@ -52,5 +54,10 @@ impl<'a> Sink<'a> {
     fn error(&mut self, range: ra_ap_syntax::TextRange, code: Code, message: impl Into<String>) {
         self.out
             .push(Diagnostic::new(self.file, range, code, message));
+    }
+
+    fn lint(&mut self, range: ra_ap_syntax::TextRange, lint: Lint, message: impl Into<String>) {
+        self.out
+            .push(Diagnostic::lint(self.file, range, lint, message));
     }
 }

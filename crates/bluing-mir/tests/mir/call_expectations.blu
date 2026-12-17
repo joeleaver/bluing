@@ -1,0 +1,26 @@
+// Arguments coerced to what a call's expected result implies: function
+// items to pointers, an array reference to a slice, `&mut` to `&`.
+// mir: calls
+fn pointed() -> u8 {
+    3
+}
+fn id<T>(t: T) -> T {
+    t
+}
+pub struct Wrap<T>(pub T);
+impl<T> Wrap<T> {
+    pub fn with(&self, t: T) -> Wrap<T> {
+        Wrap(t)
+    }
+}
+pub fn calls() -> u8 {
+    let f: Option<fn() -> u8> = Some(pointed);
+    let g: fn() -> u8 = id(pointed);
+    let slice: Option<&[u8]> = Some(&[1, 2, 3]);
+    let mut five = 5;
+    let shared: Option<&u8> = Some(&mut five);
+    let w: Wrap<fn() -> u8> = Wrap(pointed);
+    let w2: Wrap<fn() -> u8> = w.with(pointed);
+    let _ = (f, slice, shared);
+    g() + (w2.0)()
+}

@@ -1,0 +1,139 @@
+fn f(_1: &str, _2: &[u8]) -> u8 {
+    debug s => _1;
+    debug b => _2;
+    let mut _0: u8;
+    let mut _3: &str;
+    let mut _4: bool;
+    let mut _5: usize;
+    let mut _6: usize;
+    let mut _7: usize;
+    let mut _8: bool;
+    let mut _9: usize;
+    let mut _10: usize;
+    let mut _11: usize;
+    let mut _12: bool;
+    let _13: &u8;
+    scope 1 {
+        debug first => _13;
+    }
+
+    bb0: {
+        PlaceMention(_1);
+        _3 = &(*_1);
+        _4 = <str as PartialEq>::eq(copy _3, const "ab") -> [return: bb4, unwind: bb24];
+    }
+
+    bb1: {
+        PlaceMention(_2);
+        _6 = PtrMetadata(copy _2);
+        _5 = move _6;
+        _7 = const 2_usize;
+        _8 = Eq(move _5, move _7);
+        switchInt(move _8) -> [0: bb7, otherwise: bb8];
+    }
+
+    bb2: {
+        falseEdge -> [real: bb6, imaginary: bb1];
+    }
+
+    bb3: {
+        goto -> bb1;
+    }
+
+    bb4: {
+        switchInt(move _4) -> [0: bb1, otherwise: bb2];
+    }
+
+    bb5: {
+        FakeRead(ForMatchedPlace(None), _1);
+        unreachable;
+    }
+
+    bb6: {
+        _0 = const 1_u8;
+        goto -> bb23;
+    }
+
+    bb7: {
+        _10 = PtrMetadata(copy _2);
+        _9 = move _10;
+        _11 = const 2_usize;
+        _12 = Ge(move _9, move _11);
+        switchInt(move _12) -> [0: bb14, otherwise: bb15];
+    }
+
+    bb8: {
+        switchInt(copy (*_2)[0 of 2]) -> [120: bb10, otherwise: bb9];
+    }
+
+    bb9: {
+        goto -> bb7;
+    }
+
+    bb10: {
+        switchInt(copy (*_2)[1 of 2]) -> [121: bb12, otherwise: bb11];
+    }
+
+    bb11: {
+        goto -> bb9;
+    }
+
+    bb12: {
+        falseEdge -> [real: bb21, imaginary: bb7];
+    }
+
+    bb13: {
+        goto -> bb11;
+    }
+
+    bb14: {
+        _0 = const 0_u8;
+        goto -> bb22;
+    }
+
+    bb15: {
+        switchInt(copy (*_2)[-1 of 2]) -> [0: bb17, otherwise: bb16];
+    }
+
+    bb16: {
+        goto -> bb14;
+    }
+
+    bb17: {
+        falseEdge -> [real: bb20, imaginary: bb14];
+    }
+
+    bb18: {
+        goto -> bb16;
+    }
+
+    bb19: {
+        FakeRead(ForMatchedPlace(None), _2);
+        unreachable;
+    }
+
+    bb20: {
+        StorageLive(_13);
+        _13 = &(*_2)[0 of 2];
+        _0 = copy (*_13);
+        StorageDead(_13);
+        goto -> bb22;
+    }
+
+    bb21: {
+        _0 = const 2_u8;
+        goto -> bb22;
+    }
+
+    bb22: {
+        goto -> bb23;
+    }
+
+    bb23: {
+        return;
+    }
+
+    bb24 (cleanup): {
+        resume;
+    }
+}

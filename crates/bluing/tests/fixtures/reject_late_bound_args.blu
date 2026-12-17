@@ -1,0 +1,36 @@
+// bluing: generic-args, generic-args, generic-args, warning(lint)
+// rustc: error
+// Lifetime arguments for a function with late-bound lifetimes (E0794)
+// in a path that does not give one to each early-bound lifetime: those
+// in its inputs, outside where clauses, are bound by its signature. An
+// elided lifetime is late-bound too: giving the one early-bound lifetime
+// is only the `late_bound_lifetime_arguments` lint.
+pub fn named<'a>(x: &'a u8) -> &'a u8 {
+    x
+}
+
+pub fn elided<'a: 'a>(_: &u8, x: &'a u8) -> &'a u8 {
+    x
+}
+
+pub fn mixed<'a, 'b: 'b>(x: &'a u8, _: &'b u8) -> &'a u8 {
+    x
+}
+
+pub struct S;
+
+impl S {
+    pub fn method<'a>(&self, x: &'a u8) -> &'a u8 {
+        x
+    }
+}
+
+pub fn calls(s: S) {
+    let _ = named::<'static>(&1);
+    let _ = mixed::<'static, 'static>(&1, &2);
+    let _ = S::method::<'static>(&s, &1);
+}
+
+pub fn elided_only() {
+    let _ = elided::<'static>;
+}

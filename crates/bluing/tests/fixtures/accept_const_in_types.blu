@@ -1,0 +1,84 @@
+// bluing: warning(lint)
+// rustc: ok
+// Anonymous constants (array lengths, const arguments and defaults, repeat
+// counts) evaluated when type checking needs them: expressions, constant
+// items and `const fn` calls, in signatures, fields and bodies. A repeat
+// count may mention its function's type parameters when its value does
+// not depend on them, which rustc warns about (`const_evaluatable_unchecked`).
+pub const N: usize = 2;
+pub const fn double(x: usize) -> usize {
+    x * 2
+}
+pub struct S {
+    pub a: [u8; N * 2],
+    pub b: [u16; double(N)],
+}
+pub fn fields(s: S) -> ([u8; 4], [u16; 4]) {
+    (s.a, s.b)
+}
+pub struct Buffer<const M: usize>;
+pub fn by_item(b: Buffer<N>) -> Buffer<2> {
+    b
+}
+pub fn by_expr(b: Buffer<{ N + 1 }>) -> Buffer<3> {
+    b
+}
+pub fn braced<const M: usize>(b: Buffer<{ M }>) -> Buffer<M> {
+    b
+}
+pub fn repeat() -> [u8; 3] {
+    [0; 1 + 2]
+}
+pub fn repeat_item() -> [i32; N] {
+    [7; N]
+}
+pub fn annotated() -> u8 {
+    let a: [u8; N + 1] = [1, 2, 3];
+    a[2]
+}
+pub fn generic<T: Copy>(t: T) -> [T; 2] {
+    [t; 1 + 1]
+}
+pub fn unchecked<T>() -> [u8; 1] {
+    [0u8; { let _x: Option<&T> = None; 1 }]
+}
+pub struct Wrapper<const M: usize = { 2 * 2 }>;
+pub fn defaulted(w: Wrapper) -> Wrapper<4> {
+    w
+}
+pub struct Small<const V: u8>;
+pub fn subtracted(s: Small<{ 255 - 5 }>) -> Small<250> {
+    s
+}
+pub struct Flag<const B: bool>;
+pub fn flag(f: Flag<{ N == 2 }>) -> Flag<true> {
+    f
+}
+pub fn make<const M: usize>() -> Buffer<M> {
+    Buffer
+}
+pub fn turbofish() -> Buffer<6> {
+    make::<{ N * 3 }>()
+}
+pub fn nested() -> [u8; { let a: [u8; N] = [0; N]; a[0] as usize + 3 }] {
+    [0; 3]
+}
+pub struct T;
+impl T {
+    pub const LEN: usize = 5;
+    pub fn get() -> [u8; Self::LEN] {
+        [0; T::LEN]
+    }
+}
+// `Sized` of a struct does not evaluate its last field's array length, so
+// the length's `const fn` may use the struct behind a reference.
+pub struct Tail {
+    pub a: [u8; size()],
+}
+pub const fn size() -> usize {
+    let s: Option<&Tail> = None;
+    match s {
+        Some(_) => 1,
+        None => 2,
+    }
+}

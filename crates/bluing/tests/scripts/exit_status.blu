@@ -1,0 +1,26 @@
+// `std::process::exit` ends the process with its status, from anywhere:
+// here from a function called through a pointer.
+// exit: 42
+struct Counter {
+    count: i32,
+}
+impl Counter {
+    fn bump(&mut self, by: i32) {
+        self.count += by;
+    }
+}
+fn finish(code: i32) -> ! {
+    std::process::exit(code)
+}
+fn main() {
+    let mut counter = Counter { count: 0 };
+    let mut i = 0;
+    while i < 6 {
+        counter.bump(i + 4);
+        i += 1;
+    }
+    let end: fn(i32) -> ! = finish;
+    if counter.count == 39 {
+        end(counter.count + 3);
+    }
+}

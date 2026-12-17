@@ -1,0 +1,8 @@
+fn E::C(_1: T, _2: bool) -> E<T> {
+    let mut _0: E<T>;
+
+    bb0: {
+        _0 = E::<T>::C(move _1, move _2);
+        return;
+    }
+}

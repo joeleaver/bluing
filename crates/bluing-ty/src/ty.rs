@@ -1,7 +1,7 @@
 //! The type representation. Types, type lists and generic argument lists are
 //! interned, so they are small `Copy` handles compared by identity.
 
-use bluing_hir::{EnumId, FnId, StructId, VariantId};
+use bluing_hir::{EnumId, FnId, StructId, TypeAliasId, VariantId};
 use rustc_hash::FxHashMap;
 
 /// An interned type.
@@ -71,25 +71,83 @@ pub enum FloatTy {
 pub struct ParamIndex(pub u32);
 
 /// A lifetime as far as types are concerned. Type checking does not infer
-/// lifetimes inside bodies (they are [`Region::Erased`]); borrow checking
-/// does.
+/// lifetimes inside bodies (borrow checking does): it only tells them apart
+/// ([`Region::Infer`]), and its results erase them ([`Region::Erased`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Region {
     Static,
-    /// A lifetime parameter of the item.
+    /// An early-bound lifetime parameter of the item (rustc's
+    /// `ReEarlyParam`): a generic parameter, given by generic arguments.
     Param(ParamIndex),
-    /// An elided or `'_` lifetime in a signature: a distinct, unnamed
-    /// lifetime, numbered within the signature.
-    Anon(u32),
+    /// A lifetime bound by a binder (rustc's `ReBound`): a late-bound or
+    /// elided lifetime of a function's signature, bound by it, or one of a
+    /// function pointer type, bound by the type. The index counts the
+    /// binders between the lifetime and the one binding it.
+    Bound(DebruijnIndex, BoundRegion),
+    /// A late-bound lifetime of the function whose body this is, freed from
+    /// its signature's binder (rustc's `ReLateParam`).
+    LateParam(BoundRegion),
+    /// A lifetime a binder binds, standing for any lifetime while relating
+    /// higher-ranked types (rustc's `RePlaceholder`): in a universe of its
+    /// own.
+    Placeholder(PlaceholderRegion),
     /// A lifetime inside a body, left for borrow checking.
     Erased,
+    /// A lifetime inside a body while type checking it, where rustc's type
+    /// checking has a region variable: each one made is new. Type checking
+    /// only tells them apart, as rustc's decides by it whether a coercion of
+    /// a reference reborrows.
+    Infer(u32),
     Error,
 }
 
-/// The value of a constant generic argument: so far, array lengths.
+/// A bound lifetime made a placeholder in `universe`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PlaceholderRegion {
+    pub universe: u32,
+    pub bound: BoundRegion,
+}
+
+/// How many binders out a bound lifetime's binder is: 0 for the innermost.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DebruijnIndex(pub u32);
+
+impl DebruijnIndex {
+    pub const INNERMOST: DebruijnIndex = DebruijnIndex(0);
+
+    pub fn shifted_in(self) -> DebruijnIndex {
+        DebruijnIndex(self.0 + 1)
+    }
+
+    pub fn shifted_out(self) -> DebruijnIndex {
+        DebruijnIndex(self.0 - 1)
+    }
+}
+
+/// A lifetime a binder binds: its variable, numbered within the binder,
+/// and what it was written as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct BoundRegion {
+    pub var: u32,
+    pub kind: BoundRegionKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum BoundRegionKind {
+    /// Elided, or bound by a function pointer type (whose lifetimes are
+    /// anonymous, so equal types are equal).
+    Anon,
+    /// A late-bound lifetime parameter of a function.
+    Named(bluing_hir::GenericParamId),
+}
+
+/// The value of a constant generic argument or array length.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Const {
+    /// The bits of an integer, `bool` or `char`.
     Value(u128),
+    /// An anonymous constant not evaluated yet: normalizing evaluates it.
+    Unevaluated(bluing_hir::AnonConstId),
     Param(ParamIndex),
     Infer(u32),
     Error,
@@ -113,11 +171,30 @@ pub enum InferTy {
     Float(u32),
 }
 
+/// An associated type of a trait, for arguments of the trait (its `Self`
+/// first): `<T as Iterator>::Item`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct AliasTy {
+    /// The associated type in the trait.
+    pub item: TypeAliasId,
+    pub substs: Substs,
+}
+
 /// A function signature: parameter types and the return type, last.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FnSig {
     pub inputs_and_output: TyList,
     pub is_unsafe: bool,
+    pub abi: Abi,
+}
+
+/// A function's calling convention (rustc's `ExternAbi`): Rust's, or C's
+/// for the functions `std` imports from the host (`extern "C"` blocks).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Abi {
+    #[default]
+    Rust,
+    C,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -139,15 +216,78 @@ pub enum TyKind {
     FnDef(CallableId, Substs),
     FnPtr(FnSig),
     Param(ParamIndex),
+    /// An associated type that is not known to be any other type: one of a
+    /// generic parameter, or not normalized yet.
+    Alias(AliasTy),
     Infer(InferTy),
     /// A type that could not be determined; a diagnostic was reported.
     Error,
 }
 
 /// Owns every interned type and list.
+/// What a type contains, computed when it is interned (rustc's
+/// `TypeFlags`), so folders and visitors skip what they would not change.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TypeFlags(u16);
+
+impl TypeFlags {
+    pub const HAS_TY_PARAM: TypeFlags = TypeFlags(1 << 0);
+    pub const HAS_RE_PARAM: TypeFlags = TypeFlags(1 << 1);
+    pub const HAS_CT_PARAM: TypeFlags = TypeFlags(1 << 2);
+    /// A lifetime that is not erased.
+    pub const HAS_FREE_REGIONS: TypeFlags = TypeFlags(1 << 3);
+    pub const HAS_ALIAS: TypeFlags = TypeFlags(1 << 4);
+    pub const HAS_TY_INFER: TypeFlags = TypeFlags(1 << 5);
+    pub const HAS_CT_INFER: TypeFlags = TypeFlags(1 << 6);
+    pub const HAS_CT_UNEVALUATED: TypeFlags = TypeFlags(1 << 7);
+    pub const HAS_ERROR: TypeFlags = TypeFlags(1 << 8);
+    /// A lifetime bound by a binder: in a function pointer type, or a
+    /// signature's.
+    pub const HAS_RE_BOUND: TypeFlags = TypeFlags(1 << 9);
+    pub const HAS_PARAM: TypeFlags =
+        TypeFlags(Self::HAS_TY_PARAM.0 | Self::HAS_RE_PARAM.0 | Self::HAS_CT_PARAM.0);
+    pub const HAS_INFER: TypeFlags = TypeFlags(Self::HAS_TY_INFER.0 | Self::HAS_CT_INFER.0);
+
+    pub const fn union(self, other: TypeFlags) -> TypeFlags {
+        TypeFlags(self.0 | other.0)
+    }
+
+    /// Whether any of `other`'s flags is set.
+    pub fn intersects(self, other: TypeFlags) -> bool {
+        self.0 & other.0 != 0
+    }
+
+    fn add(&mut self, other: TypeFlags) {
+        self.0 |= other.0;
+    }
+
+    fn of_region(region: Region) -> TypeFlags {
+        match region {
+            Region::Erased => TypeFlags::default(),
+            Region::Param(_) => TypeFlags(Self::HAS_RE_PARAM.0 | Self::HAS_FREE_REGIONS.0),
+            Region::Error => TypeFlags(Self::HAS_ERROR.0 | Self::HAS_FREE_REGIONS.0),
+            Region::Bound(..) => Self::HAS_RE_BOUND,
+            Region::Static | Region::LateParam(_) | Region::Placeholder(_) | Region::Infer(_) => {
+                Self::HAS_FREE_REGIONS
+            }
+        }
+    }
+
+    fn of_const(value: Const) -> TypeFlags {
+        match value {
+            Const::Value(_) => TypeFlags::default(),
+            Const::Unevaluated(_) => Self::HAS_CT_UNEVALUATED,
+            Const::Param(_) => Self::HAS_CT_PARAM,
+            Const::Infer(_) => Self::HAS_CT_INFER,
+            Const::Error => Self::HAS_ERROR,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Interner {
     tys: Vec<TyKind>,
+    flags: Vec<TypeFlags>,
     ty_map: FxHashMap<TyKind, Ty>,
     ty_lists: Vec<Vec<Ty>>,
     ty_list_map: FxHashMap<Vec<Ty>, TyList>,
@@ -161,6 +301,8 @@ impl Interner {
             return ty;
         }
         let ty = Ty(u32::try_from(self.tys.len()).expect("fewer than u32::MAX types"));
+        let flags = self.compute_flags(&kind);
+        self.flags.push(flags);
         self.tys.push(kind.clone());
         self.ty_map.insert(kind, ty);
         ty
@@ -168,6 +310,64 @@ impl Interner {
 
     pub fn kind(&self, ty: Ty) -> &TyKind {
         &self.tys[ty.0 as usize]
+    }
+
+    /// What `ty` contains.
+    pub fn flags(&self, ty: Ty) -> TypeFlags {
+        self.flags[ty.0 as usize]
+    }
+
+    /// What the arguments in `substs` contain.
+    pub fn substs_flags(&self, substs: Substs) -> TypeFlags {
+        let mut flags = TypeFlags::default();
+        for &arg in self.args(substs) {
+            flags.add(match arg {
+                GenericArg::Ty(ty) => self.flags(ty),
+                GenericArg::Region(region) => TypeFlags::of_region(region),
+                GenericArg::Const(value) => TypeFlags::of_const(value),
+            });
+        }
+        flags
+    }
+
+    fn compute_flags(&self, kind: &TyKind) -> TypeFlags {
+        let mut flags = TypeFlags::default();
+        let list = |flags: &mut TypeFlags, list: TyList| {
+            for &ty in self.tys(list) {
+                flags.add(self.flags(ty));
+            }
+        };
+        match *kind {
+            TyKind::Bool
+            | TyKind::Char
+            | TyKind::Str
+            | TyKind::Never
+            | TyKind::Int(_)
+            | TyKind::Uint(_)
+            | TyKind::Float(_) => {}
+            TyKind::Param(_) => flags.add(TypeFlags::HAS_TY_PARAM),
+            TyKind::Infer(_) => flags.add(TypeFlags::HAS_TY_INFER),
+            TyKind::Error => flags.add(TypeFlags::HAS_ERROR),
+            TyKind::Adt(_, substs) | TyKind::FnDef(_, substs) => {
+                flags.add(self.substs_flags(substs))
+            }
+            TyKind::Alias(alias) => {
+                flags.add(TypeFlags::HAS_ALIAS);
+                flags.add(self.substs_flags(alias.substs));
+            }
+            TyKind::Ref(region, ty, _) => {
+                flags.add(TypeFlags::of_region(region));
+                flags.add(self.flags(ty));
+            }
+            TyKind::RawPtr(ty, _) | TyKind::Slice(ty) => flags.add(self.flags(ty)),
+            TyKind::Array(ty, len) => {
+                flags.add(self.flags(ty));
+                flags.add(TypeFlags::of_const(len));
+            }
+            TyKind::Tuple(tys) => list(&mut flags, tys),
+            TyKind::FnPtr(sig) => list(&mut flags, sig.inputs_and_output),
+        }
+        flags
     }
 
     pub fn ty_list(&mut self, tys: Vec<Ty>) -> TyList {

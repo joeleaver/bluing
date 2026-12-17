@@ -1,0 +1,227 @@
+// Aggregates: structs, tuples and arrays built as values (in wasm locals)
+// and into places in memory, `[x; N]` (filling memory or a loop), and
+// constructors called as functions. Arrays are read through pointers
+// until indexing (step 5.5).
+
+// A pair, whose fields rustc's layout orders by size.
+#[derive(Clone, Copy)]
+struct P {
+    a: u8,
+    b: u32,
+}
+
+#[derive(Clone, Copy)]
+struct W(u64);
+
+// A pair as one field, beside one without data.
+struct Wrap((u32, u16), ());
+
+#[derive(Clone, Copy)]
+struct Three {
+    a: u32,
+    b: u32,
+    c: u32,
+}
+
+struct Outer {
+    k: u64,
+    inner: Three,
+    p: (u8, u16),
+    w: W,
+}
+
+fn make_p(a: u8, b: u32) -> P {
+    P { a, b }
+}
+
+pub fn pair_struct(a: u8, b: u32) -> u32 {
+    let p = make_p(a, b);
+    let q = P { b: p.b + 1, a: p.a / 2 };
+    q.a as u32 * 1000 + q.b
+}
+
+pub fn newtype(x: u64) -> u64 {
+    let w = W(x);
+    let v = W(w.0 * 3);
+    v.0
+}
+
+pub fn pair_field(a: u32, b: u16) -> u32 {
+    let w = Wrap((a, b), ());
+    let inner = w.0;
+    inner.0 + inner.1 as u32
+}
+
+pub fn tuple(a: i64, b: bool) -> (bool, i64) {
+    let t = (a, b);
+    (!t.1, t.0 - 1)
+}
+
+fn make_three(a: u32, b: u32, c: u32) -> Three {
+    Three { a, b, c }
+}
+
+fn weigh(t: Three) -> u32 {
+    t.a + t.b * 3 + t.c * 7
+}
+
+pub fn in_memory(a: u32, b: u32) -> u32 {
+    let t = make_three(a, b, a + b);
+    let mut u = Three { a: 1, ..t };
+    u.c = 100;
+    weigh(t) * 1000 + weigh(u)
+}
+
+pub fn nested(x: u32) -> u64 {
+    let o = Outer {
+        k: x as u64 * 7,
+        inner: make_three(x, x + 1, x + 2),
+        p: (x as u8, x as u16),
+        w: W(5),
+    };
+    let r = &o;
+    r.k + r.inner.b as u64 + r.inner.c as u64 * 10 + r.p.0 as u64 + r.p.1 as u64 + r.w.0
+}
+
+// run: pair_struct(200, 70000)
+// run: newtype(12345678901)
+// run: pair_field(4000000000, 65535)
+// run: tuple(-5, true)
+// run: in_memory(3, 4)
+// run: nested(300)
+
+// Arrays, read through pointers.
+fn at(p: *const u32, i: usize) -> u32 {
+    unsafe { *((p as usize + i * 4) as *const u32) }
+}
+
+fn at16(p: *const u16, i: usize) -> u16 {
+    unsafe { *((p as usize + i * 2) as *const u16) }
+}
+
+fn at8(p: *const u8, i: usize) -> u8 {
+    unsafe { *((p as usize + i) as *const u8) }
+}
+
+pub fn array(a: u32, b: u32) -> u32 {
+    let xs = [a, b, a + b, 9];
+    let p = &xs as *const [u32; 4] as *const u32;
+    at(p, 0) + at(p, 1) * 10 + at(p, 2) * 100 + at(p, 3) * 1000
+}
+
+// `[x; N]` of a value stored element by element.
+pub fn repeated(x: u32) -> u32 {
+    let xs = [x; 5];
+    let p = &xs as *const [u32; 5] as *const u32;
+    at(p, 0) + at(p, 2) + at(p, 4)
+}
+
+// Constants whose bytes are all one value fill memory; one whose bytes
+// differ is stored element by element.
+pub fn constant_bytes() -> u32 {
+    let a = [7u8; 16];
+    let b = [0x0101u16; 4];
+    let c = [0x0102u16; 3];
+    let d = [true; 3];
+    let pa = &a as *const [u8; 16] as *const u8;
+    let pb = &b as *const [u16; 4] as *const u16;
+    let pc = &c as *const [u16; 3] as *const u16;
+    let pd = &d as *const [bool; 3] as *const u8;
+    at8(pa, 15) as u32 + at16(pb, 3) as u32 + at16(pc, 2) as u32 + at8(pd, 2) as u32
+}
+
+// A byte fills memory with itself.
+pub fn byte_fill(x: u8) -> u32 {
+    let a = [x; 9];
+    let p = &a as *const [u8; 9] as *const u8;
+    at8(p, 0) as u32 + at8(p, 8) as u32 * 256
+}
+
+pub fn floats(x: f32) -> f32 {
+    let a = [1.5f32; 3];
+    let b = [x; 2];
+    let pa = &a as *const [f32; 3] as *const f32;
+    let pb = &b as *const [f32; 2] as *const f32;
+    unsafe { *pa + *((pb as usize + 4) as *const f32) }
+}
+
+pub fn pairs_repeated(x: u32, y: u8) -> u32 {
+    let a = [P { a: y, b: x }; 3];
+    let r = &a as *const [P; 3] as *const P;
+    let last = unsafe { *((r as usize + 16) as *const P) };
+    last.a as u32 + last.b
+}
+
+pub fn memory_repeated(x: u32) -> u32 {
+    let a = [make_three(x, 2, 3); 4];
+    let r = &a as *const [Three; 4] as *const Three;
+    let last = unsafe { *((r as usize + 36) as *const Three) };
+    weigh(last)
+}
+
+// Elements past the array are left be.
+#[repr(C)]
+struct Guard {
+    a: [u16; 3],
+    g: u16,
+}
+
+pub fn ends_at_array(x: u16) -> u32 {
+    let mut g = Guard { a: [1; 3], g: 0xbeef };
+    g.a = [x; 3];
+    let p = &g.a as *const [u16; 3] as *const u16;
+    at16(p, 2) as u32 + g.g as u32 * 65536
+}
+
+pub fn empty_and_one(x: u32) -> u32 {
+    let none = [x; 0];
+    let one = [x; 1];
+    let _ = none;
+    let p = &one as *const [u32; 1] as *const u32;
+    at(p, 0)
+}
+
+// run: array(3, 4)
+// run: repeated(42)
+// run: constant_bytes()
+// run: byte_fill(201)
+// run: floats(-2.25)
+// run: pairs_repeated(70000, 9)
+// run: memory_repeated(5)
+// run: ends_at_array(77)
+// run: empty_and_one(31)
+
+// Constructors called as functions.
+fn apply<T>(f: fn(u32) -> T, x: u32) -> T {
+    f(x)
+}
+
+struct Wide(u32);
+
+enum Only {
+    It(u32, u8),
+}
+
+pub fn constructors(x: u32) -> u32 {
+    let p: fn(u8, u32) -> (u8, u32) = pair_of;
+    let t = p(1, x);
+    let w = apply(Wide, x + 1);
+    let o: fn(u32, u8) -> Only = Only::It;
+    let Only::It(a, b) = o(x, 7);
+    t.1 + w.0 + a + b as u32
+}
+
+fn pair_of(a: u8, b: u32) -> (u8, u32) {
+    (a, b)
+}
+
+struct Tri(u32, u32, u32);
+
+pub fn constructor_in_memory(x: u32) -> u32 {
+    let f: fn(u32, u32, u32) -> Tri = Tri;
+    let t = f(x, x * 2, x * 3);
+    t.0 + t.1 * 10 + t.2 * 100
+}
+
+// run: constructors(10)
+// run: constructor_in_memory(4)

@@ -1,0 +1,29 @@
+// mir: casts, generic, matched, E-B-{constant#0}, E-D-{constant#0}
+pub const fn two() -> isize {
+    2
+}
+pub enum E {
+    A,
+    B = two() * 5,
+    C,
+    D = -3,
+    F,
+}
+pub enum G<const N: usize> {
+    A = 1,
+    B,
+}
+pub fn casts() -> (isize, isize, isize, isize, isize, u8) {
+    (E::A as isize, E::B as isize, E::C as isize, E::D as isize, E::F as isize, E::C as u8)
+}
+pub fn generic<const N: usize>() -> i64 {
+    G::<N>::B as i64
+}
+pub fn matched(e: E) -> u8 {
+    match e {
+        E::B => 1,
+        E::D => 2,
+        E::F => 3,
+        _ => 4,
+    }
+}

@@ -1,0 +1,10 @@
+// bluing: not-yet-supported, not-yet-supported
+// rustc: ok
+// `derive(Debug)` and `derive(Hash)` need `std::fmt` and `std::hash`, which
+// come with the standard library (milestone 6).
+#[derive(Debug, Clone)]
+pub struct Shown(u8);
+#[derive(Hash, PartialEq, Eq)]
+pub enum Hashed {
+    A,
+}

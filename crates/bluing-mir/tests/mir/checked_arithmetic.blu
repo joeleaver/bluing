@@ -1,0 +1,7 @@
+// Overflow, negation, division and shift checks.
+// mir: f
+pub fn f(x: u8, y: i32, s: u32) -> i32 {
+    let a = x + 1;
+    let b = -y;
+    (a as i32) / b << s
+}

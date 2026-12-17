@@ -1,0 +1,83 @@
+// bluing: move-out, move-out, move-out, move-out, move-out, move-out, move-out, move-out, move-out, move-out, move-out, move-out, move-out, move-out
+// rustc: error
+// options: allow-unsafe
+// Moves out of what cannot be moved out of (E0507, E0508), one error per
+// pattern; in promoted constants too.
+struct S;
+
+fn take(_: S) {}
+
+fn behind_a_shared_reference(r: &S) {
+    take(*r);
+}
+
+fn behind_a_mutable_reference(r: &mut S) {
+    let _s = *r;
+}
+
+fn behind_a_raw_pointer(p: *const S) {
+    unsafe {
+        take(*p);
+    }
+}
+
+struct Pair {
+    a: S,
+    b: S,
+}
+
+fn a_field_behind_a_reference(p: &Pair) {
+    take(p.a);
+}
+
+fn grouped_in_one_pattern(p: &(S, S)) {
+    let &(ref _x, _) = p;
+    let (a, b) = *p;
+    take(a);
+    take(b);
+}
+
+fn in_match_arms(o: &Option<S>) {
+    match *o {
+        Some(s) => take(s),
+        None => {}
+    }
+}
+
+fn by_index(a: [S; 2], i: usize) {
+    let _s = a[i];
+}
+
+fn out_of_a_slice(v: &[S]) {
+    let _s = v[0];
+}
+
+fn a_slice_pattern(v: &[S]) {
+    if let [a, ..] = *v {
+        take(a);
+    }
+}
+
+fn an_array_behind_a_reference(a: &[S; 2]) {
+    let _b = *a;
+}
+
+fn from_a_variant(o: &Option<S>) {
+    if let Some(s) = *o {
+        take(s);
+    }
+}
+
+static G: S = S;
+
+fn out_of_a_static() {
+    take(G);
+}
+
+fn in_a_promoted_constant() {
+    let _r = &{ [S][0] };
+}
+
+fn in_another_promoted_constant() {
+    let _r: &S = &{ [S, S][0] };
+}

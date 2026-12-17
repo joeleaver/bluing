@@ -1,0 +1,8 @@
+fn P(_1: u32, _2: u8) -> P {
+    let mut _0: P;
+
+    bb0: {
+        _0 = P(move _1, move _2);
+        return;
+    }
+}

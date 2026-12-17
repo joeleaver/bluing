@@ -1,0 +1,7 @@
+// bluing: cycle, cycle
+// rustc: error
+// Constants and statics whose evaluation needs their own value (E0391).
+pub const A: u32 = B + 1;
+pub const B: u32 = A + 1;
+pub static C: u32 = D + 1;
+pub static D: u32 = C + 1;

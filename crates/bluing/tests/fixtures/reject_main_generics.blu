@@ -1,0 +1,5 @@
+// bluing: main-signature
+// rustc: error
+// options: bin
+// `main` has no generic parameters, lifetimes included (E0131).
+fn main<'a>() {}

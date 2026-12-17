@@ -1,0 +1,84 @@
+// bluing: ok
+// rustc: ok
+// The built-in derives Clone, Copy, PartialEq, Eq, PartialOrd, Ord and
+// Default on structs and enums of every shape, generic ones included.
+pub trait Tr {
+    type A;
+}
+impl Tr for u8 {
+    type A = u16;
+}
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub struct Unit;
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Record<'a, T: Tr, const N: usize> {
+    a: &'a u8,
+    b: [T; N],
+    // A path through a type parameter is bounded like the parameter.
+    c: T::A,
+    r#type: u8,
+}
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub struct Pair(u8, i32);
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub enum Fieldless {
+    A = 3,
+    #[default]
+    B,
+    C = -1,
+    D,
+}
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Data<T> {
+    A(T, u8),
+    B { x: T },
+    C,
+}
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Empty {}
+#[derive(Clone, PartialEq, Default)]
+pub enum One {
+    Only(u8),
+    #[default]
+    Other,
+}
+// Without `T: Default`: an enum's derived `Default` has no bounds.
+pub struct NoDefault;
+#[derive(Default)]
+pub enum Maybe<T> {
+    #[default]
+    Nothing,
+    Just(T),
+}
+#[derive(Clone, Default)]
+pub struct Wrapper<T>(T);
+// The generated code is hygienic: these items cannot capture its bindings.
+#[allow(non_upper_case_globals)]
+pub const __self_0: u8 = 1;
+#[allow(non_upper_case_globals)]
+pub const other: u8 = 2;
+#[allow(non_camel_case_types)]
+pub struct cmp(pub u8);
+pub fn use_them(u: Unit, p: Pair, f: Fieldless, d: &Data<u8>) -> bool {
+    let _ = u.clone();
+    let r: Record<'static, u8, 2> = Record {
+        a: &1,
+        b: [1, 2],
+        c: 3,
+        r#type: 4,
+    };
+    let _ = r.clone() == r;
+    let _ = r.clone() < r;
+    let _ = p < p.clone();
+    let _ = *d >= d.clone();
+    let _: Maybe<NoDefault> = Maybe::default();
+    let _ = One::default() == One::Only(1);
+    f == Fieldless::default() && p.cmp(&p) == std::cmp::Ordering::Equal
+}
+pub fn generic<T: Clone + Default>(w: &Wrapper<T>) -> Wrapper<T> {
+    let _: Wrapper<T> = Default::default();
+    w.clone()
+}
+pub fn empty(e: &Empty) -> Empty {
+    *e
+}

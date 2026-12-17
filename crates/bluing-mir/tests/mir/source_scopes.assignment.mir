@@ -1,0 +1,70 @@
+fn assignment(_1: u8, _2: u8) -> u8 {
+    debug a => _1;
+    debug b => _2;
+    let mut _0: u8;
+    let _3: ();
+    let _4: u8;
+    let _5: u8;
+    let mut _6: (u8, u8);
+    let mut _7: u8;
+    let mut _8: u8;
+    let mut _9: u8;
+    let mut _10: u8;
+    let mut _11: u8;
+    let mut _12: u8;
+    let mut _13: (u8, bool);
+    scope 1 {
+    }
+
+    bb0: {
+        StorageLive(_3);
+        StorageLive(_6);
+        StorageLive(_7);
+        _7 = copy _2;
+        StorageLive(_8);
+        _8 = copy _1;
+        _6 = (move _7, move _8);
+        StorageDead(_8);
+        StorageDead(_7);
+        PlaceMention(_6);
+        StorageLive(_4);
+        _4 = copy (_6.0: u8);
+        StorageLive(_5);
+        _5 = copy (_6.1: u8);
+        StorageDead(_6);
+        StorageLive(_9);
+        _9 = copy _4;
+        _1 = move _9;
+        StorageDead(_9);
+        StorageLive(_10);
+        _10 = copy _5;
+        _2 = move _10;
+        StorageDead(_10);
+        _3 = const ();
+        StorageDead(_5);
+        StorageDead(_4);
+        StorageDead(_3);
+        StorageLive(_11);
+        _11 = copy _1;
+        StorageLive(_12);
+        _12 = copy _2;
+        _13 = SubWithOverflow(copy _11, copy _12);
+        assert(!move (_13.1: bool), "attempt to compute `{} - {}`, which would overflow", move _11, move _12) -> [success: bb2, unwind: bb3];
+    }
+
+    bb1: {
+        FakeRead(ForMatchedPlace(None), _6);
+        unreachable;
+    }
+
+    bb2: {
+        _0 = move (_13.0: u8);
+        StorageDead(_12);
+        StorageDead(_11);
+        return;
+    }
+
+    bb3 (cleanup): {
+        resume;
+    }
+}

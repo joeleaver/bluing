@@ -1,0 +1,58 @@
+// Roots: exported functions that are not generic, every static, and impl
+// methods; what they call, also private functions and generic instances,
+// and what constants' and statics' values point to.
+pub fn exported() -> u32 {
+    private() + generic::<u8>(1) as u32 + generic(2u64) as u32
+}
+fn private() -> u32 {
+    3
+}
+fn unused() -> u32 {
+    4
+}
+fn generic<T>(t: T) -> T {
+    t
+}
+pub fn generic_unused<T>(t: T) -> T {
+    t
+}
+#[inline]
+pub fn inlined() -> u32 {
+    private()
+}
+pub fn calls_inlined() -> u32 {
+    inlined()
+}
+fn pointed() -> u8 {
+    7
+}
+fn in_const() -> u8 {
+    8
+}
+pub static POINTER: fn() -> u8 = pointed;
+const C: fn() -> u8 = in_const;
+pub fn uses_const() -> u8 {
+    C()
+}
+static PRIVATE: u8 = 1;
+pub fn reads_static() -> u8 {
+    PRIVATE
+}
+mod hidden {
+    pub fn not_exported() -> u8 {
+        1
+    }
+    pub(crate) fn crate_only() -> u8 {
+        super::private() as u8
+    }
+}
+pub use hidden::not_exported as reexported_name;
+pub fn uses_crate_only() -> u8 {
+    hidden::crate_only()
+}
+pub fn dead_branch() -> u32 {
+    if false { unused_but_mentioned() } else { 0 }
+}
+fn unused_but_mentioned() -> u32 {
+    5
+}

@@ -40,24 +40,18 @@ impl Lowerer<'_, '_> {
                 let (target, body) = self.with_target(label, TargetKind::Loop, |this| {
                     this.block_opt(e.loop_body())
                 });
-                return self.finish_target(target, Expr::Loop { body, target }, range);
-            }
-            ast::Expr::WhileExpr(e) => {
-                if matches!(e.condition(), Some(ast::Expr::LetExpr(_))) {
-                    return self.not_yet(range, "`while let` loops");
-                }
-                let condition = self.expr(e.condition());
-                let label = label_name(e.label());
-                let (target, body) = self.with_target(label, TargetKind::While, |this| {
-                    this.block_opt(e.loop_body())
-                });
-                let lowered = Expr::While {
-                    condition,
-                    body,
+                let source = super::LoopSource::Loop;
+                return self.finish_target(
                     target,
-                };
-                return self.finish_target(target, lowered, range);
+                    Expr::Loop {
+                        body,
+                        target,
+                        source,
+                    },
+                    range,
+                );
             }
+            ast::Expr::WhileExpr(e) => return self.while_expr(e, range),
             ast::Expr::BreakExpr(e) => self.break_expr(e, range),
             ast::Expr::ContinueExpr(e) => self.continue_expr(e, range),
             ast::Expr::ReturnExpr(e) => {
@@ -79,7 +73,7 @@ impl Lowerer<'_, '_> {
                 let receiver = self.expr(e.receiver());
                 let generic_args = e
                     .generic_arg_list()
-                    .map(|list| self.types().generic_args(&list));
+                    .map(|list| self.with_types(|types| types.generic_args(&list)));
                 let args = self.exprs(e.arg_list().into_iter().flat_map(|list| list.args()));
                 Expr::MethodCall {
                     receiver,
@@ -109,7 +103,10 @@ impl Lowerer<'_, '_> {
                     repeat,
                 } => {
                     let value = self.expr(initializer);
-                    let count = self.expr(repeat);
+                    // A missing count is a syntax error the parser reported.
+                    let Some(count) = self.with_types(|types| types.expr(repeat)) else {
+                        return Lowered::New(Expr::Missing);
+                    };
                     Expr::Repeat { value, count }
                 }
             },
@@ -144,16 +141,23 @@ impl Lowerer<'_, '_> {
             }
             ast::Expr::BinExpr(e) => self.bin_expr(e),
             ast::Expr::ForExpr(_) => return self.not_yet(range, "`for` loops"),
-            ast::Expr::MatchExpr(_) => return self.not_yet(range, "`match` expressions"),
-            ast::Expr::LetExpr(_) => return self.not_yet(range, "`let` expressions"),
+            ast::Expr::MatchExpr(e) => return self.match_expr(e),
+            ast::Expr::LetExpr(e) => self.misplaced_let(e, range),
             ast::Expr::ClosureExpr(_) => return self.not_yet(range, "closures"),
             ast::Expr::AwaitExpr(_) => return self.not_yet(range, "`.await` expressions"),
             ast::Expr::RangeExpr(_) => return self.not_yet(range, "range expressions"),
-            ast::Expr::CastExpr(_) => return self.not_yet(range, "`as` casts"),
+            ast::Expr::CastExpr(e) => {
+                let expr = self.expr(e.expr());
+                let ty = self.with_types(|types| types.ty_opt(e.ty()));
+                Expr::Cast { expr, ty }
+            }
             ast::Expr::TryExpr(_) => return self.not_yet(range, "`?` expressions"),
             ast::Expr::MacroExpr(_) => return self.not_yet(range, "macro calls in expressions"),
             ast::Expr::UnderscoreExpr(_) => {
-                return self.not_yet(range, "destructuring assignments");
+                let message =
+                    "in expressions, `_` can only be used on the left-hand side of an assignment";
+                self.error(range, Code::Syntax, message);
+                Expr::Missing
             }
             ast::Expr::YieldExpr(_) | ast::Expr::YeetExpr(_) | ast::Expr::BecomeExpr(_) => {
                 return self.unsupported(range, "`yield`, `do yeet` and `become` expressions");
@@ -187,44 +191,29 @@ impl Lowerer<'_, '_> {
                 }
             };
         }
-        let Some(lowered) = self.types().path(path) else {
+        let Some(lowered) = self.with_types(|types| types.path(path)) else {
             return Expr::Missing;
         };
         if let [segment] = lowered.segments.as_slice()
             && lowered.kind == PathKind::Plain
             && lowered.qself.is_none()
             && segment.args.is_none()
-            && let Some(local) = self.local(&segment.name)
         {
-            return Expr::Path(PathExpr::Local(local));
+            if let Some(local) = self.local(&segment.name) {
+                return Expr::Path(PathExpr::Local(local));
+            }
+            if self.outer_local(&segment.name, segment.range) {
+                return Expr::Missing;
+            }
         }
         Expr::Path(PathExpr::Item(lowered))
     }
 
-    pub(super) fn if_expr(&mut self, e: &ast::IfExpr) -> Lowered {
-        let range = e.syntax().text_range();
-        if matches!(e.condition(), Some(ast::Expr::LetExpr(_))) {
-            return self.not_yet(range, "`if let` expressions");
-        }
-        let condition = self.expr(e.condition());
-        let then_branch = self.block_opt(e.then_branch());
-        let else_branch = e.else_branch().map(|branch| match branch {
-            ast::ElseBranch::Block(block) => self.block_expr(&block),
-            ast::ElseBranch::IfExpr(nested) => {
-                let range = nested.syntax().text_range();
-                let lowered = self.if_expr(&nested);
-                self.finish(lowered, range)
-            }
-        });
-        Lowered::New(Expr::If {
-            condition,
-            then_branch,
-            else_branch,
-        })
-    }
-
     pub(super) fn record_expr(&mut self, e: &ast::RecordExpr, range: TextRange) -> Lowered {
-        let Some(path) = e.path().and_then(|path| self.types().path(&path)) else {
+        let Some(path) = e
+            .path()
+            .and_then(|path| self.with_types(|types| types.path(&path)))
+        else {
             return Lowered::New(Expr::Missing);
         };
         let list = e.record_expr_field_list();
@@ -241,6 +230,7 @@ impl Lowerer<'_, '_> {
                     let name = Name::new(name.text());
                     let expr = match self.local(&name) {
                         Some(local) => Expr::Path(PathExpr::Local(local)),
+                        None if self.outer_local(&name, field_range) => Expr::Missing,
                         None => {
                             Expr::Path(PathExpr::Item(self.single_name_path(name, field_range)))
                         }
@@ -270,10 +260,13 @@ impl Lowerer<'_, '_> {
         let Some(op) = e.op_kind() else {
             return Expr::Missing;
         };
+        if op == (ast::BinaryOp::Assignment { op: None }) {
+            return self.assign(e.lhs(), e.rhs());
+        }
         let lhs = self.expr(e.lhs());
         let rhs = self.expr(e.rhs());
         let op = match op {
-            ast::BinaryOp::Assignment { op: None } => return Expr::Assign { lhs, rhs },
+            ast::BinaryOp::Assignment { op: None } => unreachable!("lowered above"),
             ast::BinaryOp::Assignment { op: Some(op) } => {
                 return Expr::CompoundAssign {
                     op: arith_op(op),

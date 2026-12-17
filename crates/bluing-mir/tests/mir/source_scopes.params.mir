@@ -1,0 +1,99 @@
+fn params(_1: u8, _2: (u8, u8), _3: u8, _4: (u8, u8)) -> u8 {
+    debug a => _1;
+    debug d => _3;
+    let mut _0: u8;
+    let _5: u8;
+    let _6: u8;
+    let _7: u8;
+    let mut _8: u8;
+    let mut _9: u8;
+    let mut _10: u8;
+    let mut _11: u8;
+    let mut _12: u8;
+    let mut _13: (u8, bool);
+    let mut _14: u8;
+    let mut _15: (u8, bool);
+    let mut _16: u8;
+    let mut _17: (u8, bool);
+    let mut _18: u8;
+    let mut _19: (u8, bool);
+    scope 1 {
+        debug b => _5;
+        debug c => _6;
+        debug e => _7;
+    }
+    scope 2 {
+    }
+
+    bb0: {
+        StorageLive(_5);
+        _5 = copy (_2.0: u8);
+        StorageLive(_6);
+        _6 = copy (_2.1: u8);
+        StorageLive(_7);
+        _7 = copy (_4.0: u8);
+        StorageLive(_8);
+        StorageLive(_9);
+        StorageLive(_10);
+        StorageLive(_11);
+        _11 = copy _1;
+        StorageLive(_12);
+        _12 = copy _5;
+        _13 = AddWithOverflow(copy _11, copy _12);
+        assert(!move (_13.1: bool), "attempt to compute `{} + {}`, which would overflow", move _11, move _12) -> [success: bb3, unwind: bb7];
+    }
+
+    bb1: {
+        FakeRead(ForMatchedPlace(None), _2);
+        unreachable;
+    }
+
+    bb2: {
+        FakeRead(ForMatchedPlace(None), _4);
+        unreachable;
+    }
+
+    bb3: {
+        _10 = move (_13.0: u8);
+        StorageDead(_12);
+        StorageDead(_11);
+        StorageLive(_14);
+        _14 = copy _6;
+        _15 = AddWithOverflow(copy _10, copy _14);
+        assert(!move (_15.1: bool), "attempt to compute `{} + {}`, which would overflow", move _10, move _14) -> [success: bb4, unwind: bb7];
+    }
+
+    bb4: {
+        _9 = move (_15.0: u8);
+        StorageDead(_14);
+        StorageDead(_10);
+        StorageLive(_16);
+        _16 = copy _3;
+        _17 = AddWithOverflow(copy _9, copy _16);
+        assert(!move (_17.1: bool), "attempt to compute `{} + {}`, which would overflow", move _9, move _16) -> [success: bb5, unwind: bb7];
+    }
+
+    bb5: {
+        _8 = move (_17.0: u8);
+        StorageDead(_16);
+        StorageDead(_9);
+        StorageLive(_18);
+        _18 = copy _7;
+        _19 = AddWithOverflow(copy _8, copy _18);
+        assert(!move (_19.1: bool), "attempt to compute `{} + {}`, which would overflow", move _8, move _18) -> [success: bb6, unwind: bb7];
+    }
+
+    bb6: {
+        _0 = move (_19.0: u8);
+        StorageDead(_18);
+        StorageDead(_8);
+        StorageDead(_7);
+        StorageDead(_6);
+        StorageDead(_5);
+        return;
+    }
+
+    bb7 (cleanup): {
+        resume;
+    }
+}

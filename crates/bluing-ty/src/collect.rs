@@ -11,7 +11,7 @@ use la_arena::ArenaMap;
 use crate::TyCx;
 use crate::generics::generics_of;
 use crate::lower::{LowerCtx, PathSource, Placeholder, RegionMode, single_region};
-use crate::ty::{AdtId, FnSig, GenericArg, Mutability, ParamIndex, Ty, TyKind};
+use crate::ty::{Abi, AdtId, FnSig, GenericArg, Mutability, ParamIndex, Ty, TyKind};
 
 /// The types in every item's signature.
 #[derive(Debug, Default)]
@@ -26,6 +26,10 @@ pub struct ItemTypes {
     /// The defaults of type and const parameters, in terms of the owner's
     /// parameters.
     pub param_defaults: BTreeMap<GenericParamId, GenericArg>,
+    /// Where each variant's discriminant comes from.
+    pub variant_discrs: ArenaMap<bluing_hir::VariantId, crate::VariantDiscr>,
+    /// Each item's own bounds and where clauses.
+    pub predicates: BTreeMap<GenericOwner, Vec<crate::predicates::Clause>>,
 }
 
 /// Progress of lowering something computed on demand (a type alias, a
@@ -97,6 +101,12 @@ impl TyCx<'_> {
                 self.check_params_used(GenericOwner::TypeAlias(id), alias.loc.file);
             }
         }
+        for &owner in &owners {
+            self.own_predicates(owner);
+        }
+        for (id, _) in hir.enums.iter() {
+            self.collect_discriminants(id);
+        }
     }
 
     fn collect_fields(&mut self, adt: GenericOwner, owner: FieldOwner, fields: &Fields) {
@@ -123,6 +133,9 @@ impl TyCx<'_> {
         let generics = generics_of(hir, GenericOwner::Fn(id));
         let mut cx = self.signature_ctx(f.loc.file, &generics, RegionMode::FnInputs, "functions");
         cx.self_ty = self.container_self_ty(f.container);
+        // The signature binds the late-bound lifetimes, then the elided ones.
+        cx.sig_of = Some(id);
+        cx.anon_start = crate::generics::late_bound_lifetimes(hir, id).len() as u32;
         let mut tys = Vec::new();
         let mut self_region = None;
         if let Some(param) = &f.self_param {
@@ -159,11 +172,38 @@ impl TyCx<'_> {
         cx.regions = RegionMode::FnOutput(elided);
         let output = self.lower_ret_ty(&mut cx, f.ret.as_ref());
         tys.push(output);
+        if f.foreign.is_some() && !tys.iter().all(|&ty| self.is_import_scalar(ty)) {
+            // WASI's functions take and give scalars; the C ABI of
+            // aggregates waits for an import that needs it.
+            let message = "an imported function takes and gives only integers, floats, \
+                           `bool`, `char`, raw pointers, `()` or `!`";
+            self.error(f.loc.file, f.loc.range, Code::Ffi, message);
+        }
         let sig = FnSig {
             inputs_and_output: self.interner.ty_list(tys),
             is_unsafe: f.is_unsafe,
+            abi: if f.foreign.is_some() {
+                Abi::C
+            } else {
+                Abi::Rust
+            },
         };
         self.items.fn_sigs.insert(id, sig);
+    }
+
+    /// Whether `ty` is a type a function `std` imports may take or give.
+    fn is_import_scalar(&self, ty: Ty) -> bool {
+        match self.interner.kind(ty) {
+            TyKind::Bool
+            | TyKind::Char
+            | TyKind::Int(_)
+            | TyKind::Uint(_)
+            | TyKind::Float(_)
+            | TyKind::RawPtr(..)
+            | TyKind::Never => true,
+            TyKind::Tuple(tys) => self.interner.tys(*tys).is_empty(),
+            _ => false,
+        }
     }
 
     fn collect_value_ty(
@@ -190,6 +230,25 @@ impl TyCx<'_> {
         self.lower_ty(&mut cx, ty)
     }
 
+    /// The type `Self` stands for in the signature and bounds of `owner`.
+    pub(crate) fn owner_self_ty(&mut self, owner: GenericOwner) -> Option<Ty> {
+        let hir = self.hir;
+        match owner {
+            GenericOwner::Struct(id) => {
+                let substs = self.identity_substs(owner);
+                Some(self.interner.intern(TyKind::Adt(AdtId::Struct(id), substs)))
+            }
+            GenericOwner::Enum(id) => {
+                let substs = self.identity_substs(owner);
+                Some(self.interner.intern(TyKind::Adt(AdtId::Enum(id), substs)))
+            }
+            GenericOwner::Trait(_) => Some(self.interner.intern(TyKind::Param(ParamIndex(0)))),
+            GenericOwner::Impl(id) => Some(self.impl_self_ty(id)),
+            GenericOwner::Fn(id) => self.container_self_ty(hir.functions[id].container),
+            GenericOwner::TypeAlias(id) => self.container_self_ty(hir.type_aliases[id].container),
+        }
+    }
+
     /// The type `Self` stands for inside items of `container`.
     fn container_self_ty(&mut self, container: Container) -> Option<Ty> {
         match container {
@@ -199,7 +258,8 @@ impl TyCx<'_> {
         }
     }
 
-    /// The self type of an impl, lowered once.
+    /// The self type of an impl, lowered once. Its elided lifetimes are the
+    /// impl's elided parameters after those of its trait reference.
     pub fn impl_self_ty(&mut self, id: ImplId) -> Ty {
         if let Some(&ty) = self.items.impl_self_tys.get(id) {
             return ty;
@@ -210,10 +270,16 @@ impl TyCx<'_> {
         let mut cx = self.signature_ctx(
             imp.loc.file,
             &generics,
-            RegionMode::Fresh,
+            RegionMode::Fresh(id),
             "implementations",
         );
+        cx.next_anon = first_elided_param(imp) + imp.elided_in_trait_ref;
+        let errors = self.diagnostics.len();
         let ty = self.lower_ty(&mut cx, &imp.self_ty);
+        debug_assert!(
+            self.diagnostics.len() > errors || cx.next_anon as usize == imp.generics.params.len(),
+            "lowering an impl's self type finds the elided lifetimes resolution counted"
+        );
         self.items.impl_self_tys.insert(id, ty);
         ty
     }
@@ -308,4 +374,18 @@ impl TyCx<'_> {
             AdtId::Enum(id) => self.hir.enums[id].name.to_string(),
         }
     }
+}
+
+/// The index in the HIR of an impl's first elided lifetime parameter: they
+/// come after the written ones.
+pub(crate) fn first_elided_param(imp: &bluing_hir::hir::Impl) -> u32 {
+    let elided = (imp.generics.params.iter())
+        .filter(|param| {
+            matches!(
+                param.kind,
+                bluing_hir::hir::GenericParamKind::Lifetime { elided: true, .. }
+            )
+        })
+        .count();
+    (imp.generics.params.len() - elided) as u32
 }

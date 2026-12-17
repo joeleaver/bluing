@@ -1,0 +1,9 @@
+// mir: last_two
+// Slice patterns indexing from the end: the last element is `offset`
+// equal to `min_length` back.
+pub fn last_two(s: &[u16]) -> u32 {
+    match s {
+        [.., a, b] => *a as u32 * 100 + *b as u32,
+        _ => 7,
+    }
+}

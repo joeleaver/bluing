@@ -1,0 +1,120 @@
+fn arms(_1: Option<(u8, u8)>) -> u8 {
+    debug x => _1;
+    let mut _0: u8;
+    let mut _2: &Option<(u8, u8)>;
+    let mut _3: isize;
+    let _4: u8;
+    let _5: &u8;
+    let _6: u8;
+    let _7: &u8;
+    let mut _8: bool;
+    let mut _9: u8;
+    let mut _10: u8;
+    scope 1 {
+        debug a => _4;
+        debug a => _5;
+        debug b => _6;
+        debug b => _7;
+    }
+    scope 2 {
+        let _11: u8;
+        scope 3 {
+            debug a => _11;
+        }
+    }
+
+    bb0: {
+        PlaceMention(_1);
+        _3 = discriminant(_1);
+        switchInt(move _3) -> [0: bb5, 1: bb2, otherwise: bb1];
+    }
+
+    bb1: {
+        FakeRead(ForMatchedPlace(None), _1);
+        unreachable;
+    }
+
+    bb2: {
+        falseEdge -> [real: bb8, imaginary: bb3];
+    }
+
+    bb3: {
+        falseEdge -> [real: bb7, imaginary: bb5];
+    }
+
+    bb4: {
+        goto -> bb1;
+    }
+
+    bb5: {
+        _0 = const 0_u8;
+        goto -> bb13;
+    }
+
+    bb6: {
+        goto -> bb1;
+    }
+
+    bb7: {
+        StorageLive(_11);
+        _11 = copy (((_1 as Some).0: (u8, u8)).0: u8);
+        _0 = copy _11;
+        StorageDead(_11);
+        goto -> bb13;
+    }
+
+    bb8: {
+        StorageLive(_5);
+        _5 = &(((_1 as Some).0: (u8, u8)).0: u8);
+        StorageLive(_7);
+        _7 = &(((_1 as Some).0: (u8, u8)).1: u8);
+        _2 = &fake shallow _1;
+        StorageLive(_8);
+        StorageLive(_9);
+        _9 = copy (*_5);
+        StorageLive(_10);
+        _10 = copy (*_7);
+        _8 = Gt(move _9, move _10);
+        switchInt(move _8) -> [0: bb11, otherwise: bb10];
+    }
+
+    bb9: {
+        goto -> bb3;
+    }
+
+    bb10: {
+        StorageDead(_10);
+        StorageDead(_9);
+        StorageDead(_8);
+        FakeRead(ForMatchGuard, _2);
+        FakeRead(ForGuardBinding, _5);
+        FakeRead(ForGuardBinding, _7);
+        StorageLive(_4);
+        _4 = copy (((_1 as Some).0: (u8, u8)).0: u8);
+        StorageLive(_6);
+        _6 = copy (((_1 as Some).0: (u8, u8)).1: u8);
+        _0 = copy _4;
+        StorageDead(_6);
+        StorageDead(_4);
+        StorageDead(_7);
+        StorageDead(_5);
+        goto -> bb13;
+    }
+
+    bb11: {
+        goto -> bb12;
+    }
+
+    bb12: {
+        StorageDead(_10);
+        StorageDead(_9);
+        StorageDead(_8);
+        StorageDead(_7);
+        StorageDead(_5);
+        goto -> bb9;
+    }
+
+    bb13: {
+        return;
+    }
+}

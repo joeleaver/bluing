@@ -1,0 +1,19 @@
+// bluing: ok
+// rustc: ok
+// options: bin
+// `main` may return `std::process::ExitCode`, which implements
+// `Termination`, and end the process with other statuses through `exit`.
+use std::process::ExitCode;
+fn main() -> ExitCode {
+    let status = code();
+    if status > 0 {
+        std::process::exit(status)
+    }
+    finish()
+}
+fn code() -> i32 {
+    0
+}
+fn finish() -> ExitCode {
+    finish()
+}

@@ -1,0 +1,22 @@
+fn generic() -> i64 {
+    let mut _0: i64;
+    let mut _1: isize;
+    let mut _2: (isize, bool);
+
+    bb0: {
+        StorageLive(_1);
+        _2 = AddWithOverflow(const G::A::{constant#0}, const 1_isize);
+        assert(!move (_2.1: bool), "attempt to compute `{} + {}`, which would overflow", const G::A::{constant#0}, const 1_isize) -> [success: bb1, unwind: bb2];
+    }
+
+    bb1: {
+        _1 = move (_2.0: isize);
+        _0 = move _1 as i64 (IntToInt);
+        StorageDead(_1);
+        return;
+    }
+
+    bb2 (cleanup): {
+        resume;
+    }
+}

@@ -3,6 +3,7 @@ use std::fmt;
 use text_size::TextRange;
 
 use crate::FileId;
+use crate::lint::Lint;
 
 /// What kind of problem a [`Diagnostic`] reports. Every error the compiler
 /// can produce has a code here, so the full list lives in one place.
@@ -48,7 +49,8 @@ pub enum Code {
     /// with a value out of `while`, `return` outside a function, ...
     Control,
     /// The wrong number of generic arguments, or generic arguments where
-    /// none are allowed.
+    /// none are allowed (E0107, ...); lifetime arguments for a function
+    /// with late-bound lifetimes (E0794).
     GenericArgs,
     /// A reference or path without a lifetime where one cannot be elided.
     MissingLifetime,
@@ -80,12 +82,60 @@ pub enum Code {
     Unsized,
     /// An operation that is only allowed in an `unsafe` block or function: using a mutable static, dereferencing a raw pointer, calling an `unsafe` function.
     RequiresUnsafe,
-    /// Code that one of rustc's deny-by-default lints rejects, such as a reference to a mutable static.
-    DeniedLint,
+    /// What one of rustc's lints reports (an error at `deny` or `forbid`,
+    /// a warning at `warn`), such as a reference to a mutable static.
+    Lint,
+    /// An invalid pattern: an empty range, `..` where it is not allowed, a
+    /// binding missing from some alternatives of an or-pattern, `mut` or
+    /// `ref` where the default binding mode forbids it, ...
+    Pattern,
+    /// Patterns that do not cover every value: a `match` without a case for
+    /// some value, or a refutable pattern where only an irrefutable one is
+    /// allowed (`let`, function parameters).
+    NonExhaustive,
+    /// A trait bound that does not hold: a type that does not implement a
+    /// trait an item requires.
+    TraitBound,
+    /// An impl of a trait that does not match the trait: missing or extra
+    /// items, or items whose signatures differ from the trait's.
+    TraitImpl,
+    /// An `as` cast between types it cannot convert.
+    Cast,
+    /// What a constant context (a constant, static or `const fn`) may not
+    /// do: call a function that is not `const`, use a trait's methods,
+    /// compare pointers, drop a value whose destructor may not be `const`.
+    NonConst,
+    /// A constant or static whose evaluation fails: it overflows, divides
+    /// by zero, indexes out of bounds, or ends in an invalid value.
+    ConstEval,
+    /// Generic functions that instantiate each other without end, past
+    /// the recursion limit (`fn f<T>() { f::<Option<T>>() }`).
+    RecursionLimit,
+    /// Values of a type bigger than wasm32 can address, which code
+    /// generation would have to lay out.
+    TooBig,
+    /// A binary crate without a `main` function in its root (E0601).
+    NoMain,
+    /// A `main` function of the wrong kind: with parameters, generics, a
+    /// `where` clause, `unsafe` or `async` (E0580, E0131, E0646, E0752).
+    MainSignature,
+    /// A use of a value after it was moved out of, on some path to the use
+    /// (E0382).
+    Moved,
+    /// A use of a variable, or a part of one, that may not have been
+    /// initialized (E0381).
+    Uninitialized,
+    /// A move out of what cannot be moved out of: from behind a reference
+    /// or pointer (E0507), out of an array or slice by index (E0508).
+    MoveOut,
+    /// A write to what is not mutable: assigning twice to an immutable
+    /// variable (E0384), assigning through or to what is not mutable
+    /// (E0594), borrowing it mutably (E0596).
+    Mutability,
 }
 
 impl Code {
-    pub const ALL: [Code; 33] = [
+    pub const ALL: [Code; 48] = [
         Code::Syntax,
         Code::Unsafe,
         Code::Ffi,
@@ -118,7 +168,22 @@ impl Code {
         Code::MissingFields,
         Code::Unsized,
         Code::RequiresUnsafe,
-        Code::DeniedLint,
+        Code::Lint,
+        Code::Pattern,
+        Code::NonExhaustive,
+        Code::TraitBound,
+        Code::TraitImpl,
+        Code::Cast,
+        Code::NonConst,
+        Code::ConstEval,
+        Code::RecursionLimit,
+        Code::TooBig,
+        Code::NoMain,
+        Code::MainSignature,
+        Code::Moved,
+        Code::Uninitialized,
+        Code::MoveOut,
+        Code::Mutability,
     ];
 
     /// The code whose [`Code::as_str`] is `name`.
@@ -161,7 +226,22 @@ impl Code {
             Code::MissingFields => "missing-fields",
             Code::Unsized => "unsized",
             Code::RequiresUnsafe => "requires-unsafe",
-            Code::DeniedLint => "denied-lint",
+            Code::Lint => "lint",
+            Code::Pattern => "pattern",
+            Code::NonExhaustive => "non-exhaustive",
+            Code::TraitBound => "trait-bound",
+            Code::TraitImpl => "trait-impl",
+            Code::Cast => "cast",
+            Code::NonConst => "non-const",
+            Code::ConstEval => "const-eval",
+            Code::RecursionLimit => "recursion-limit",
+            Code::TooBig => "too-big",
+            Code::NoMain => "no-main",
+            Code::MainSignature => "main-signature",
+            Code::Moved => "moved",
+            Code::Uninitialized => "uninitialized",
+            Code::MoveOut => "move-out",
+            Code::Mutability => "mutability",
         }
     }
 }
@@ -172,7 +252,15 @@ impl fmt::Display for Code {
     }
 }
 
-/// An error found in Bluing source.
+/// How serious a [`Diagnostic`] is: errors stop compilation, warnings
+/// (lints at `warn`) do not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Severity {
+    Error,
+    Warning,
+}
+
+/// A problem found in Bluing source.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Diagnostic {
     pub file: FileId,
@@ -180,16 +268,40 @@ pub struct Diagnostic {
     pub range: TextRange,
     pub code: Code,
     pub message: String,
+    pub severity: Severity,
+    /// The lint that reports it, whose level where it is decides whether
+    /// it is reported and how.
+    pub lint: Option<Lint>,
+    /// Where the lint's level is taken from, when not where the diagnostic
+    /// is (rustc's lint node): a lint constant evaluation reports in a
+    /// function it calls takes the level of the evaluated constant.
+    pub lint_node: Option<(FileId, TextRange)>,
 }
 
 impl Diagnostic {
+    /// An error.
     pub fn new(file: FileId, range: TextRange, code: Code, message: impl Into<String>) -> Self {
         Diagnostic {
             file,
             range,
             code,
             message: message.into(),
+            severity: Severity::Error,
+            lint: None,
+            lint_node: None,
         }
+    }
+
+    /// What `lint` reports at `range`, before its level there is known.
+    pub fn lint(file: FileId, range: TextRange, lint: Lint, message: impl Into<String>) -> Self {
+        Diagnostic {
+            lint: Some(lint),
+            ..Diagnostic::new(file, range, Code::Lint, message)
+        }
+    }
+
+    pub fn is_error(&self) -> bool {
+        self.severity == Severity::Error
     }
 }
 
@@ -233,7 +345,22 @@ mod tests {
             Code::MissingFields => 29,
             Code::Unsized => 30,
             Code::RequiresUnsafe => 31,
-            Code::DeniedLint => 32,
+            Code::Lint => 32,
+            Code::Pattern => 33,
+            Code::NonExhaustive => 34,
+            Code::TraitBound => 35,
+            Code::TraitImpl => 36,
+            Code::Cast => 37,
+            Code::NonConst => 38,
+            Code::ConstEval => 39,
+            Code::RecursionLimit => 40,
+            Code::TooBig => 41,
+            Code::NoMain => 42,
+            Code::MainSignature => 43,
+            Code::Moved => 44,
+            Code::Uninitialized => 45,
+            Code::MoveOut => 46,
+            Code::Mutability => 47,
         }
     }
 

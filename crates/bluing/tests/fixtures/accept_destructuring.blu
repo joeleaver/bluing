@@ -1,0 +1,40 @@
+// bluing: ok
+// rustc: ok
+// Destructuring assignments: tuples, slices, structs, tuple structs, unit
+// structs, `_` and `..`, into locals, fields and indexed places.
+pub struct S {
+    pub x: u8,
+    pub y: u8,
+}
+pub struct T(pub u8, pub u8);
+pub struct U;
+pub enum E {
+    V(u8),
+}
+
+impl T {
+    pub fn swap(&mut self) {
+        let (a, b);
+        Self(a, b) = T(self.1, self.0);
+        (self.0, self.1) = (a, b);
+    }
+}
+
+pub fn destructure(s: S, t: T, e: E) -> u8 {
+    let (a, b, c, d, f, g);
+    let mut v = [0u8; 3];
+    let mut pair = (0u8, 0u8);
+    S { x: a, .. } = s;
+    T(b, ..) = t;
+    [c, .., v[1]] = [1u8, 2, 3];
+    (d, _) = (4u8, 5u8);
+    _ = 6u8;
+    U = U;
+    (pair.0, pair.1) = (pair.1, pair.0);
+    ((f, _), [.., g]) = ((7u8, 8u8), [9u8, 10]);
+    let x;
+    E::V(x) = e;
+    let y;
+    S { y, .. } = S { x: 1, y: 2 };
+    a + b + c + d + f + g + x + y + v[1] + pair.0
+}

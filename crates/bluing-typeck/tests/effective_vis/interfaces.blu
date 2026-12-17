@@ -1,0 +1,39 @@
+// What interfaces leak: types in signatures, bounds, defaults, constants'
+// and statics' types, supertraits, projections, and impls, which are as
+// visible as their type and trait at the outermost level.
+mod hidden { // ev
+    pub struct InConst; // ev
+    pub struct InStatic; // ev
+    pub struct InFnPtr; // ev
+    pub struct InRef; // ev
+    pub struct Arg; // ev
+    pub struct Never; // ev
+    pub trait Super {} // ev
+    pub trait Assoc { // ev
+        type Out; // ev
+        fn get(&self) -> Self::Out; // ev
+    }
+    pub trait Unused {} // ev
+    pub struct Tuple(pub u8); // ev
+    pub enum Variants { // ev
+        One(Arg), // ev
+    }
+    impl Super for InRef {} // ev
+    impl Unused for Never {} // ev
+    impl Assoc for Arg { // ev
+        type Out = InRef; // ev
+        fn get(&self) -> InRef { InRef } // ev
+    }
+    impl InConst { // ev
+        pub fn method(&self) {} // ev
+        pub(crate) fn crate_method(&self) {} // ev
+    }
+}
+pub const C: hidden::InConst = hidden::InConst; // ev
+pub static S: hidden::InStatic = hidden::InStatic; // ev
+pub fn takes(f: fn(hidden::InFnPtr), r: &hidden::InRef) {} // ev
+pub trait Public: hidden::Super {} // ev
+pub fn project<T: hidden::Assoc>(t: T) -> T::Out { loop {} } // ev
+pub fn tuple() -> hidden::Tuple { loop {} } // ev
+pub fn variants(v: hidden::Variants) {} // ev
+pub fn arg<A: hidden::Assoc<Out = hidden::Arg>>() {} // ev

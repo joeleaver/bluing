@@ -3,6 +3,8 @@
 /// The prelude of the 2024 edition.
 pub mod rust_2024 {
     pub use crate::clone::Clone;
+    pub use crate::cmp::{Eq, Ord, PartialEq, PartialOrd};
+    pub use crate::default::Default;
     pub use crate::marker::{Copy, Sized};
     pub use crate::option::Option::{self, None, Some};
     pub use crate::result::Result::{self, Err, Ok};
