@@ -1,0 +1,9 @@
+# The fixture oracle compares Bluing with this rustc, so it is pinned: 1.99.1
+# is the last stable release on which every fixture agrees (1.100 stabilised
+# `!` in types, which `reject_never_type` expects rustc to reject). Adopt a
+# newer Rust deliberately, updating fixtures in the same change.
+[toolchain]
+channel = "1.99.1"
+profile = "minimal"
+components = ["rustfmt", "clippy"]
+targets = ["wasm32-unknown-unknown", "wasm32-wasip1"]

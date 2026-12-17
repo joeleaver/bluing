@@ -22,6 +22,10 @@ Consequences:
 - **rustc is the test oracle.** Conformance tests compile each program with
   both Bluing and rustc and compare the result. Bluing must reject what rustc
   rejects, and should accept what rustc accepts within the supported subset.
+  The oracle's rustc is pinned in `rust-toolchain.toml` (CI installs it from
+  there), so a new stable release cannot turn a fixture red on its own. Adopt
+  a newer Rust deliberately, in one change that bumps the pin and updates the
+  fixtures it disagrees with.
 - For tests that use `unsafe`, **Miri** is the oracle: the rule only covers
   programs without undefined behavior.
 - **Borrow checking targets NLL, not Polonius.** Stable rustc uses NLL
