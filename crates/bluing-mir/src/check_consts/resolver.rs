@@ -97,9 +97,15 @@ impl<Q: Qualif> Analysis for FlowSensitiveAnalysis<'_, '_, '_, Q> {
 
     // The arguments have the qualif if their types may.
     fn initialize_start_block(&mut self, body: &Body, state: &mut State) {
-        for arg in 1..=body.arg_count {
-            let ty = body.local_decls[arg].ty;
-            if Q::in_any_value_of_ty(self.ccx, ty) {
+        // Local 0 is the return place; the arguments are locals 1..=arg_count.
+        for (arg, decl) in body
+            .local_decls
+            .iter()
+            .enumerate()
+            .skip(1)
+            .take(body.arg_count)
+        {
+            if Q::in_any_value_of_ty(self.ccx, decl.ty) {
                 state.qualif.insert(Local(arg as u32));
             }
         }
