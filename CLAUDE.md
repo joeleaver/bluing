@@ -27,7 +27,7 @@ decisions and the roadmap; update it when a decision changes.
   running (`tests/run.rs`, against rustc's `wasm32-wasip1` output).
 - **Dependencies and steps.** The compiler writes wasm modules itself;
   `wasmparser` and `wasmi` are dev-dependencies only, agreed with the user.
-  Each milestone step is one commit after the four checks; propose a split
+  Each milestone step is one commit after the checks; propose a split
   into commits when a step is big, and wait for the user.
 - **Landing.** Work mostly goes straight to `main` with no PR (see "Checks");
   the global rule for PRs and `develop` applies once the project has users.
@@ -89,9 +89,9 @@ for f in examples/*.blu; do cargo run -q -p bluing-cli -- check "$f" && rustc --
 ```
 
 - **Per PR and per landing:** CI (`.github/workflows/ci.yml`, on pull requests
-  and every push to `main`, under a minute for the first four plus the
-  example check) runs the same list: `cargo fmt`, clippy, `cargo test`, the
-  wasm build, and each `examples/*.blu` through `bluing-cli check`. There is
+  and every push to `main`) runs the same list: `cargo fmt`, clippy,
+  `cargo test`, the wasm build, and each `examples/*.blu` through
+  `bluing-cli check` and `rustc --edition 2024`. There is
   no batching and there are no release-only checks.
 - The full local suite takes about 8 minutes (the fixture oracle about 5).
   While working run single binaries: `cargo test -p bluing-codegen`,
